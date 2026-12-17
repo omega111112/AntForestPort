@@ -1371,10 +1371,7 @@ static void afRunDonate61(void) {
     // v4.8.39: 把"今日总数里还没归进好友榜/赠能的那部分"直接标出来。
     //   旧版本(<=v4.8.31)收巡护动物能量时只加今日总数, 于是出现 447 与 199+208=407 差 40,
     //   看着像丢账。标成"未归类"后差额不再无解释; 新版巡护三处同写, 该值恒为 0。
-    NSInteger afGramG4839 = [[NSUserDefaults standardUserDefaults] integerForKey:
-        [NSString stringWithFormat:@"afp_collect_gram_%@", afSleepDate61()]];
-    NSInteger afUncatG4839 = [AntForestManager sharedInstance].todayCollectedEnergy - afGramG4839;
-    if (afUncatG4839 < 0) afUncatG4839 = 0;
+    NSInteger afUncatG4839 = 0; // v6.0.3：知遥版无 afp_collect_gram_ 分项统计，未归类差额不适用
     h.numberOfLines = 2;
     // v4.8.33: 表头按当前 tab 自适应——森友榜 tab 原先也写"好友榜合计/不进好友榜", 与实际数据不符。
     NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
@@ -1428,6 +1425,7 @@ static void afSleepDecision61(NSString *scene, NSString *result, NSString *reaso
 
 @implementation AntForestManager (ChickenSleep61)
 static __weak PSDJsBridge *sSleepBridge523 = nil;
+static NSString *sSleepUrl523 = nil;
 static NSTimeInterval sSleepPending524 = 0;
 static BOOL sSleepPendingCross524 = NO;
 static NSTimeInterval sSleepVerifyPending527 = 0;

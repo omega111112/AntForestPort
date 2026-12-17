@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface AntForestManager : NSObject <WKNavigationDelegate>
 
 +(AntForestManager *)sharedInstance;
++ (NSString *)getNumberRandom:(int)count;
 + (NSLock*)sharedLock;
 + (NSString *)extractNameFromDictionary:(NSDictionary *)dict;
 + (NSString *)extractUserIdFromDictionary:(NSDictionary *)dict;
