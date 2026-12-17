@@ -388,6 +388,46 @@ dispatch_queue_t globalSerialQueueTest;
     return name.length ? name : @"好友";
 }
 
+// ===== v6.0.0 移植：好友黑名单（来源 v5.2.3）=====
+// 命中黑名单的好友：不偷取其能量、不为其浇水（避免打扰熟人/家人）。
+static NSString * const AF_FRIEND_BLACKLIST_KEY = @"afFriendBlacklistKeywords";
+static NSString * const AF_FRIEND_BLACKLIST_UID_KEY = @"afFriendBlacklistUids";
+- (NSArray<NSString *> *)afFriendBlacklistKeywords {
+    NSArray *raw = [[NSUserDefaults standardUserDefaults] arrayForKey:AF_FRIEND_BLACKLIST_KEY];
+    return [raw isKindOfClass:NSArray.class] ? raw : @[];
+}
+- (void)afSetFriendBlacklistKeywords:(NSArray<NSString *> *)keywords {
+    NSArray *safe = [keywords isKindOfClass:NSArray.class] ? keywords : @[];
+    [[NSUserDefaults standardUserDefaults] setObject:safe forKey:AF_FRIEND_BLACKLIST_KEY];
+}
+- (NSArray<NSString *> *)afFriendBlacklistUids {
+    NSArray *raw = [[NSUserDefaults standardUserDefaults] arrayForKey:AF_FRIEND_BLACKLIST_UID_KEY];
+    return [raw isKindOfClass:NSArray.class] ? raw : @[];
+}
+- (void)afSetFriendBlacklistUids:(NSArray<NSString *> *)uids {
+    NSArray *safe = [uids isKindOfClass:NSArray.class] ? uids : @[];
+    [[NSUserDefaults standardUserDefaults] setObject:safe forKey:AF_FRIEND_BLACKLIST_UID_KEY];
+}
+- (BOOL)afIsFriendBlacklisted:(NSString *)uid {
+    if (!uid.length) return NO;
+    if ([uid isEqualToString:self.myUserId]) return NO; // 自己永不列入黑名单
+    NSArray *uids = [self afFriendBlacklistUids];
+    for (NSString *blocked in uids) {
+        if ([blocked isKindOfClass:NSString.class] && [blocked isEqualToString:uid]) return YES;
+    }
+    // 兼容昵称关键词匹配
+    NSArray *keywords = [self afFriendBlacklistKeywords];
+    if (!keywords.count) return NO;
+    NSString *name = [self friendDisplayNameForUser:uid];
+    NSString *nameLower = name.lowercaseString;
+    for (NSString *kw in keywords) {
+        if (![kw isKindOfClass:NSString.class] || !kw.length) continue;
+        if ([nameLower containsString:kw.lowercaseString]) return YES;
+    }
+    return NO;
+}
+
+
 - (nullable NSString *)avatarURLForUser:(NSString *)uid {
     if (!uid.length) return nil;
     NSDictionary *contact = nil;
@@ -1115,6 +1155,8 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     if (waterQueueIndex >= waterQueue.count) { [self waterStopWithReason:[NSString stringWithFormat:@"%@完成", waterRunReason ?: @"浇水"]]; return; }
     waterCurrentUserId = waterQueue[waterQueueIndex];
     if (!waterCurrentUserId.length || [waterCurrentUserId isEqualToString:self.myUserId]) { [self waterFinishCurrentFriendWithStatus:@"无效好友，已跳过"]; return; }
+    // v6.0.0: 黑名单好友跳过浇水
+    if ([self afIsFriendBlacklisted:waterCurrentUserId]) { [self waterFinishCurrentFriendWithStatus:@"黑名单好友，已跳过浇水"]; return; }
     NSInteger done = [waterDailyCounts()[waterCurrentUserId] integerValue];
     NSInteger remaining = MAX(0, 3 - done);
     if (!remaining) { [self waterFinishCurrentFriendWithStatus:@"今日已浇满 3 次，已跳过"]; return; }
@@ -2395,6 +2437,8 @@ static NSTimeInterval lastMyBubblesQueryTime = 0;
         return;
     }
     BOOL isSelf = [userId isEqualToString:self.myUserId];
+    // v6.0.0: 黑名单好友不发包、不偷取能量（自己永不屏蔽）
+    if (!isSelf && [self afIsFriendBlacklisted:userId]) { return; }
     if (isSelf && !self.enableSelfCollect) {
         [self recordStage:@"已跳过本人能量"];
         return;

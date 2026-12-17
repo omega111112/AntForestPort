@@ -281,6 +281,12 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)handleWaterResponse:(id)args;
 -(NSString *)waterDisplayNameForUser:(NSString *)uid;
 -(NSString *)friendDisplayNameForUser:(NSString *)uid;
+// v6.0.0 好友黑名单（来源 v5.2.3）
+- (NSArray<NSString *> *)afFriendBlacklistKeywords;
+- (void)afSetFriendBlacklistKeywords:(NSArray<NSString *> *)keywords;
+- (NSArray<NSString *> *)afFriendBlacklistUids;
+- (void)afSetFriendBlacklistUids:(NSArray<NSString *> *)uids;
+- (BOOL)afIsFriendBlacklisted:(NSString *)uid;
 -(nullable NSString *)avatarURLForUser:(NSString *)uid;
 -(void)ensureFriendProfilesLoaded;
 -(void)mergeContactInfo:(NSDictionary *)info forUserId:(NSString *)uid;

@@ -1679,6 +1679,13 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) NSArray<NSString *> *filteredFriendIds;
 @property (nonatomic, strong) UISearchController *searchController;
 @end
+// v6.0.0 好友黑名单面板（来源 v5.2.3，套用知遥版 RainGrantPanel 模式）
+@interface AntForestBlacklistPanel : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) NSArray<NSString *> *friendIds;
+@property (nonatomic, strong) NSArray<NSString *> *filteredFriendIds;
+@property (nonatomic, strong) UISearchController *searchController;
+@end
 
 @interface AntForestManorHirePanel : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
 @property (nonatomic, strong) UITableView *tableView;
@@ -2486,6 +2493,90 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     else [selected addObject:uid];
     AntForestManager.sharedInstance.energyRainGrantFriends = selected;
     [NSUserDefaults.standardUserDefaults setObject:selected forKey:@"energyRainGrantFriends"];
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    [self.tableView reloadData];
+}
+@end
+
+// v6.0.0 好友黑名单面板实现
+@implementation AntForestBlacklistPanel
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"好友黑名单";
+    afThemeApply(self);
+    self.searchController = [[UISearchController alloc] initWithSearchResultsController:nil];
+    self.searchController.obscuresBackgroundDuringPresentation = NO;
+    self.searchController.searchResultsUpdater = self;
+    self.searchController.searchBar.placeholder = @"搜索好友昵称";
+    self.navigationItem.searchController = self.searchController;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+    self.definesPresentationContext = YES;
+    self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    self.tableView.dataSource = self; self.tableView.delegate = self;
+    self.tableView.backgroundColor = [UIColor clearColor];
+    self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:self.tableView];
+    [NSLayoutConstraint activateConstraints:@[
+        [self.tableView.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.tableView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [self.tableView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [self.tableView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+    ]];
+    portInstallTableHeaderTip(self.tableView, @"勾选的好友将不被收取能量、不被浇水（按 uid 精确屏蔽）。带 ✓ 表示已屏蔽。");
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reloadFriends) name:@"WaterFriendListUpdated" object:nil];
+    [self reloadFriends];
+    if (!self.friendIds.count) [AntForestManager.sharedInstance refreshWaterFriends];
+}
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; portLayoutTableHeaderTip(self.tableView); }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self reloadFriends]; [AntForestManager.sharedInstance ensureFriendProfilesLoaded]; }
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)reloadFriends {
+    self.friendIds = portSortedFriendIdsForSelection(AntForestManager.sharedInstance.afFriendBlacklistUids, NO);
+    [self updateSearchResultsForSearchController:self.searchController];
+}
+- (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    NSString *query = searchController.searchBar.text.lowercaseString;
+    AntForestManager *manager = AntForestManager.sharedInstance;
+    self.filteredFriendIds = query.length ? [self.friendIds filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *uid, __unused NSDictionary *bindings) {
+        NSString *name = [manager friendDisplayNameForUser:uid] ?: @"";
+        return [name.lowercaseString containsString:query];
+    }]] : self.friendIds;
+    [self.tableView reloadData];
+}
+- (void)refreshFriends { [AntForestManager.sharedInstance refreshWaterFriends]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.filteredFriendIds.count; }
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return 50; }
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section { return 46; }
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tableView.bounds.size.width, 46)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(20, 7, header.bounds.size.width - 110, 32)];
+    title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    title.text = [NSString stringWithFormat:@"好友（已屏蔽 %lu 位）", (unsigned long)AntForestManager.sharedInstance.afFriendBlacklistUids.count];
+    title.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; title.textColor = afMutedColor();
+    UIButton *refresh = [UIButton buttonWithType:UIButtonTypeSystem];
+    refresh.frame = CGRectMake(header.bounds.size.width - 84, 4, 68, 36);
+    refresh.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [refresh setTitle:@"刷新" forState:UIControlStateNormal];
+    refresh.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [refresh addTarget:self action:@selector(refreshFriends) forControlEvents:UIControlEventTouchUpInside];
+    [header addSubview:title]; [header addSubview:refresh];
+    return header;
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"blacklistFriend"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"blacklistFriend"];
+    NSString *uid = self.filteredFriendIds[indexPath.row];
+    portConfigureFriendPickerCell(cell, uid, [AntForestManager.sharedInstance.afFriendBlacklistUids containsObject:uid]);
+    return cell;
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    NSString *uid = self.filteredFriendIds[indexPath.row];
+    AntForestManager *m = AntForestManager.sharedInstance;
+    NSMutableArray *selected = [m.afFriendBlacklistUids mutableCopy] ?: NSMutableArray.array;
+    if ([selected containsObject:uid]) [selected removeObject:uid]; else [selected addObject:uid];
+    [m afSetFriendBlacklistUids:selected];
+    NSString *name = [m friendDisplayNameForUser:uid] ?: uid;
+    [m recordStage:[NSString stringWithFormat:@"好友黑名单 · %@「%@」，当前 %lu 位", [selected containsObject:uid] ? @"已屏蔽" : @"已解除", name, (unsigned long)selected.count]];
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     [self.tableView reloadData];
 }
@@ -3344,6 +3435,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     NSString *rainGrantDetail = [NSString stringWithFormat:@"已选 %lu 位好友；森林首页后台满分收能量雨，仅向已选好友赠送以获第 2 场（未选不送）", (unsigned long)rainGrantCount];
     UIButton *rainGrant = [self settingsButtonWithTitle:@"能量雨赠送好友" detail:rainGrantDetail icon:@"cloud.rain.fill" action:@selector(showRainGrant)];
     self.rainGrantButton = rainGrant;
+    UIButton *blacklist = [self settingsButtonWithTitle:@"好友黑名单" detail:@"勾选的好友不收取能量、不浇水" icon:@"hand.raised.fill" action:@selector(showFriendBlacklist)];
     UIButton *reviveSettingsRow = [self settingsButtonWithTitle:@"自动复活设置" detail:[self reviveSettingsDetailText] icon:@"heart.text.square.fill" action:@selector(showReviveSettings)];
     self.reviveSettingsRowButton = reviveSettingsRow;
     UIButton *earn = [self settingsButtonWithTitle:@"赚能量（打地鼠玩法）" detail:@"森林首页后台自动 6 秒拼手速打地鼠（兼容模式），进活动页时继续辅助点击" icon:@"hand.tap.fill" action:nil];
@@ -3977,6 +4069,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)showStepSimulator { afPushCard(self, [[AntForestStepSimulatorPanel alloc] init]); }
 - (void)showWater { afPushCard(self, [[AntForestWaterPanel alloc] init]); }
 - (void)showRainGrant { afPushCard(self, [[AntForestRainGrantPanel alloc] init]); }
+// v6.0.0 好友黑名单入口
+- (void)showFriendBlacklist { afPushCard(self, [[AntForestBlacklistPanel alloc] init]); }
 - (void)toggleRPCCapture:(UISwitch *)sender {
     sRPCCaptureEnabled = sender.on;
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:kRPCCaptureDefaultsKey];
