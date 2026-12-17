@@ -11,6 +11,17 @@
 #import "antforest/DebugTool/UIView+Toast.h"
 #import <mach/mach.h>
 
+// v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
+static NSString *afPortStatsScope(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId;
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"];
+    return (uid.length ? uid : @"__unknown__");
+}
+static NSString *afPortStatsScopedKey(NSString *baseKey) {
+    return [NSString stringWithFormat:@"%@_%@", baseKey, afPortStatsScope()];
+}
+
+
 #pragma mark - 视觉主题：天空蓝渐变 + 毛玻璃卡片
 
 static UIColor *afThemeColor(uint32_t rgb, CGFloat alpha) {
@@ -5007,9 +5018,14 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"logRecord"];
         manager.todayCollectedEnergy = 0;
         manager.totalCollectedEnergy = 0;
+        // v6.0.0: 同时清 scoped key, 否则切号隔离后清空无效/回弹。
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"todayCollectedEnergy")];
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"totalCollectedEnergy")];
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"todayCollectedEnergyDate")];
         [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"todayCollectedEnergy"];
         [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"totalCollectedEnergy"];
         [[NSUserDefaults standardUserDefaults] synchronize];
+        [manager checkAndResetTodayEnergyIfNeeded];
         [weakSelf resetLogReadingState];
         [weakSelf refresh];
         [manager recordStage:@"日志 · 已清空全部运行日志并重置能量统计"];
@@ -5063,9 +5079,14 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     AntForestManager *manager = [AntForestManager sharedInstance];
     manager.todayCollectedEnergy = 0;
     manager.totalCollectedEnergy = 0;
+    // v6.0.0: 同时清 scoped key, 否则切号隔离后清空无效/回弹。
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"todayCollectedEnergy")];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"totalCollectedEnergy")];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(@"todayCollectedEnergyDate")];
     [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"todayCollectedEnergy"];
     [[NSUserDefaults standardUserDefaults] setInteger:0 forKey:@"totalCollectedEnergy"];
     [[NSUserDefaults standardUserDefaults] synchronize];
+    [manager checkAndResetTodayEnergyIfNeeded];
     [self refresh];
     afShowToast(@"今日/累计统计已清零，日志保留");
 }
@@ -7070,25 +7091,35 @@ static void initializeManager(void) {
     manager.friendsName = [unarchiveDataSafe(names, NSDictionary.class) mutableCopy] ?: [NSMutableDictionary dictionary];
     manager.friendsRank = [unarchiveDataSafe(ranks, NSDictionary.class) mutableCopy] ?: [NSMutableDictionary dictionary];
     manager.logRecord = afLoadLogRecords(unarchiveDataSafe(logs, NSArray.class));
-    manager.totalCollectedEnergy = [defaults integerForKey:@"totalCollectedEnergy"];
+    // v6.0.0: 统计按uid读取scoped key, 老裸key一次性迁移。
+    NSString *kTotal60 = afPortStatsScopedKey(@"totalCollectedEnergy");
+    NSString *kToday60 = afPortStatsScopedKey(@"todayCollectedEnergy");
+    NSString *kDate60  = afPortStatsScopedKey(@"todayCollectedEnergyDate");
+    if ([defaults objectForKey:kTotal60] == nil && [defaults objectForKey:@"totalCollectedEnergy"] != nil)
+        [defaults setInteger:[defaults integerForKey:@"totalCollectedEnergy"] forKey:kTotal60];
+    if ([defaults objectForKey:kToday60] == nil && [defaults objectForKey:@"todayCollectedEnergy"] != nil)
+        [defaults setInteger:[defaults integerForKey:@"todayCollectedEnergy"] forKey:kToday60];
+    if ([defaults objectForKey:kDate60] == nil && [defaults objectForKey:@"todayCollectedEnergyDate"] != nil)
+        [defaults setObject:[defaults stringForKey:@"todayCollectedEnergyDate"] forKey:kDate60];
+    manager.totalCollectedEnergy = [defaults integerForKey:kTotal60];
     if (manager.totalCollectedEnergy > 1000000) {
         manager.totalCollectedEnergy = 0;
-        [defaults setInteger:0 forKey:@"totalCollectedEnergy"];
+        [defaults setInteger:0 forKey:kTotal60];
     }
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
     formatter.dateFormat = @"yyyy-MM-dd";
     NSString *today = [formatter stringFromDate:NSDate.date];
-    if ([[defaults stringForKey:@"todayCollectedEnergyDate"] isEqualToString:today]) {
-        manager.todayCollectedEnergy = [defaults integerForKey:@"todayCollectedEnergy"];
+    if ([[defaults stringForKey:kDate60] isEqualToString:today]) {
+        manager.todayCollectedEnergy = [defaults integerForKey:kToday60];
         if (manager.todayCollectedEnergy > 50000) {
             manager.todayCollectedEnergy = 0;
-            [defaults setInteger:0 forKey:@"todayCollectedEnergy"];
+            [defaults setInteger:0 forKey:kToday60];
         }
     } else {
         manager.todayCollectedEnergy = 0;
-        [defaults setInteger:0 forKey:@"todayCollectedEnergy"];
-        [defaults setObject:today forKey:@"todayCollectedEnergyDate"];
+        [defaults setInteger:0 forKey:kToday60];
+        [defaults setObject:today forKey:kDate60];
         [defaults synchronize];
     }
     // 知遥版：自动收取（好友能量）与后台循环默认关闭。

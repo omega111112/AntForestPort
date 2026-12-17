@@ -15,6 +15,17 @@
 
 @implementation AntForestManager
 
+// ===== v6.0.0 移植：统计按账号UID隔离（来源 v5.2.3，去掉Keychain备份部分）=====
+// 支付宝同进程切号；统计key不带uid会让大号能量灌进小号。统一以 myUserId/lastKnownUserId 作用域。
+static NSString *afStatsScope(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId;
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"];
+    return (uid.length ? uid : @"__unknown__");
+}
+static NSString *afStatsScopedKey(NSString *baseKey) {
+    return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
+}
+
 static AntForestManager *afm = nil;
 static NSDate *lastCollectStartedAt = nil;
 static NSString *lastScheduledMinute = nil;
@@ -1677,12 +1688,22 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
     NSString *today = getCurrentDateString();
     if (!today.length) return;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *savedDate = [defaults stringForKey:@"todayCollectedEnergyDate"];
+    // v6.0.0: 统计按uid隔离 —— scoped key, 老裸key一次性迁移, 避免切号串味。
+    NSString *kToday60 = afStatsScopedKey(@"todayCollectedEnergy");
+    NSString *kTotal60 = afStatsScopedKey(@"totalCollectedEnergy");
+    NSString *kDate60  = afStatsScopedKey(@"todayCollectedEnergyDate");
+    if ([defaults objectForKey:kTotal60] == nil && [defaults objectForKey:@"totalCollectedEnergy"] != nil)
+        [defaults setInteger:[defaults integerForKey:@"totalCollectedEnergy"] forKey:kTotal60];
+    if ([defaults objectForKey:kToday60] == nil && [defaults objectForKey:@"todayCollectedEnergy"] != nil)
+        [defaults setInteger:[defaults integerForKey:@"todayCollectedEnergy"] forKey:kToday60];
+    if ([defaults objectForKey:kDate60] == nil && [defaults objectForKey:@"todayCollectedEnergyDate"] != nil)
+        [defaults setObject:[defaults stringForKey:@"todayCollectedEnergyDate"] forKey:kDate60];
+    NSString *savedDate = [defaults stringForKey:kDate60];
     if (!savedDate.length || ![savedDate isEqualToString:today]) {
-        BOOL hadEnergy = (self.todayCollectedEnergy != 0 || [defaults integerForKey:@"todayCollectedEnergy"] != 0);
+        BOOL hadEnergy = (self.todayCollectedEnergy != 0 || [defaults integerForKey:kToday60] != 0);
         self.todayCollectedEnergy = 0;
-        [defaults setInteger:0 forKey:@"todayCollectedEnergy"];
-        [defaults setObject:today forKey:@"todayCollectedEnergyDate"];
+        [defaults setInteger:0 forKey:kToday60];
+        [defaults setObject:today forKey:kDate60];
         if (savedDate.length) {
             [defaults removeObjectForKey:@"oceanLimitReachedToday"];
             [defaults removeObjectForKey:@"oceanCleanedFriendsToday"];
@@ -7466,8 +7487,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         NSUserDefaults *defaultsE = NSUserDefaults.standardUserDefaults;
                         self.totalCollectedEnergy += energyGram;
                         self.todayCollectedEnergy += energyGram;
-                        [defaultsE setInteger:self.totalCollectedEnergy forKey:@"totalCollectedEnergy"];
-                        [defaultsE setInteger:self.todayCollectedEnergy forKey:@"todayCollectedEnergy"];
+                        [defaultsE setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
+                        [defaultsE setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                         [defaultsE synchronize];
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】获得 %ldg 能量（今日累计 %ldg）", cardName, (long)energyGram, (long)self.todayCollectedEnergy]];
                     } else {
@@ -10130,6 +10151,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     [[NSUserDefaults standardUserDefaults] synchronize];
     if (changed) {
         [self loadFriendCacheSnapshotForUid:_myUserId];
+        // v6.0.0: 切号后立即按新uid重载统计, 避免沿用上一个号的今日/累计数字。
+        [self checkAndResetTodayEnergyIfNeeded];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAccountChanged" object:nil];
     }
 }
@@ -15522,8 +15545,8 @@ static BOOL sAFLogFlushScheduled = NO;
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
         self.totalCollectedEnergy += energy.integerValue;
         self.todayCollectedEnergy += energy.integerValue;
-        [defaults setInteger:self.totalCollectedEnergy forKey:@"totalCollectedEnergy"];
-        [defaults setInteger:self.todayCollectedEnergy forKey:@"todayCollectedEnergy"];
+        [defaults setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
+        [defaults setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
         [defaults synchronize];
         BOOL isSelf = [userId isEqualToString:self.myUserId] || isAnimalEnergy;
         NSString *source = @"自己";
@@ -16379,8 +16402,8 @@ static BOOL sAFLogFlushScheduled = NO;
                     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
                     self.totalCollectedEnergy += collected;
                     self.todayCollectedEnergy += collected;
-                    [defaults setInteger:self.totalCollectedEnergy forKey:@"totalCollectedEnergy"];
-                    [defaults setInteger:self.todayCollectedEnergy forKey:@"todayCollectedEnergy"];
+                    [defaults setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
+                    [defaults setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                     [defaults synchronize];
                     [self recordStage:[NSString stringWithFormat:@"收取 · 保护地巡护动物能量球已成功收取：%ldg（今日累计 %ldg）", (long)collected, (long)self.todayCollectedEnergy]];
                 } else if ([resResultCode isEqualToString:@"ENERGY_CAN_NOT_COLLECT"] || 
