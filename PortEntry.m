@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.0.6"
+#define AF_VERSION_TAG  @"v6.0.7"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1238,7 +1238,10 @@ static void afRunDonate61(void) {
 
 // ========== v6.0.3 移植模块：小鸡睡觉 + 好友能量榜 ==========
 @interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate>
-@property (nonatomic, strong) UISegmentedControl *segment;
+// v6.0.7: 分段控件在高亮切换上偶发不响应点击，改用两个独立按钮 + 选中索引，点击与高亮完全由代码控制。
+@property (nonatomic, assign) NSInteger afSelectedRank; // 0=好友榜 1=森友榜
+@property (nonatomic, strong) UIButton *afTabFriend;
+@property (nonatomic, strong) UIButton *afTabForest;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *rankRows;
 @end
@@ -1257,12 +1260,27 @@ static void afRunDonate61(void) {
     grabber.layer.cornerRadius = 3;
     grabber.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // v4.8.33: 入口已由"PK榜"更名为"森友能量榜", tab 文案同步, 避免用户以为是两个不同榜单。
-    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"好友榜", @"森友榜"]];
-    seg.selectedSegmentIndex = 0;
-    [seg addTarget:self action:@selector(switchRank:) forControlEvents:UIControlEventValueChanged];
-    seg.translatesAutoresizingMaskIntoConstraints = NO;
-    self.segment = seg;
+    // v6.0.7: 改用两个独立按钮替代 UISegmentedControl —— 分段控件在本页偶发"点了森友榜高亮不动"，
+    //   按钮点击与高亮完全由代码控制，选中态所见即所得，不再依赖系统分段控件的 valueChanged。
+    self.afSelectedRank = 0;
+    UIButton *tabFriend = [UIButton buttonWithType:UIButtonTypeSystem];
+    [tabFriend setTitle:@"好友榜" forState:UIControlStateNormal];
+    tabFriend.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [tabFriend addTarget:self action:@selector(afSwitchRank61:) forControlEvents:UIControlEventTouchUpInside];
+    tabFriend.translatesAutoresizingMaskIntoConstraints = NO;
+    self.afTabFriend = tabFriend;
+
+    UIButton *tabForest = [UIButton buttonWithType:UIButtonTypeSystem];
+    [tabForest setTitle:@"森友榜" forState:UIControlStateNormal];
+    tabForest.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    [tabForest addTarget:self action:@selector(afSwitchRank61:) forControlEvents:UIControlEventTouchUpInside];
+    tabForest.translatesAutoresizingMaskIntoConstraints = NO;
+    self.afTabForest = tabForest;
+
+    UIView *tabBar = [[UIView alloc] init];
+    tabBar.backgroundColor = [UIColor colorWithWhite:0.92 alpha:1.0];
+    tabBar.layer.cornerRadius = 9;
+    tabBar.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *hint = [[UILabel alloc] init];
     hint.text = @"仅展示今日实际收取过能量的好友";
@@ -1281,7 +1299,9 @@ static void afRunDonate61(void) {
     self.tableView = tv;
 
     [self.view addSubview:grabber];
-    [self.view addSubview:seg];
+    [self.view addSubview:tabBar];
+    [tabBar addSubview:tabFriend];
+    [tabBar addSubview:tabForest];
     [self.view addSubview:hint];
     [self.view addSubview:tv];
 
@@ -1289,10 +1309,18 @@ static void afRunDonate61(void) {
         [grabber.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:10],
         [grabber.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [grabber.widthAnchor constraintEqualToConstant:44], [grabber.heightAnchor constraintEqualToConstant:6],
-        [seg.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:16],
-        [seg.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
-        [seg.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
-        [hint.topAnchor constraintEqualToAnchor:seg.bottomAnchor constant:10],
+        [tabBar.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:16],
+        [tabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [tabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [tabBar.heightAnchor constraintEqualToConstant:36],
+        [tabFriend.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor constant:3],
+        [tabFriend.topAnchor constraintEqualToAnchor:tabBar.topAnchor constant:3],
+        [tabFriend.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor constant:-3],
+        [tabFriend.widthAnchor constraintEqualToAnchor:tabForest.widthAnchor],
+        [tabForest.trailingAnchor constraintEqualToAnchor:tabBar.trailingAnchor constant:-3],
+        [tabForest.topAnchor constraintEqualToAnchor:tabBar.topAnchor constant:3],
+        [tabForest.bottomAnchor constraintEqualToAnchor:tabBar.bottomAnchor constant:-3],
+        [hint.topAnchor constraintEqualToAnchor:tabBar.bottomAnchor constant:10],
         [hint.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
         [hint.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
         [tv.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:10],
@@ -1300,11 +1328,29 @@ static void afRunDonate61(void) {
         [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:0],
         [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:0],
     ]];
+    [self afApplyTabStyle];
     [self loadRank];
 }
 
-- (void)switchRank:(UISegmentedControl *)sender {
+// v6.0.7: 按钮切换榜——显式改选中索引、更新高亮、记一条诊断日志、重读对应榜数据。
+- (void)afSwitchRank61:(UIButton *)sender {
+    NSInteger target = (sender == self.afTabForest) ? 1 : 0;
+    self.afSelectedRank = target;
+    [self afApplyTabStyle];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"排行榜：已切换到%@", target == 0 ? @"好友榜" : @"森友榜"]];
     [self loadRank];
+}
+
+// v6.0.7: 选中按钮绿底白字，未选中灰底深字，高亮由代码直接控制，所见即所得。
+- (void)afApplyTabStyle {
+    self.afTabFriend.backgroundColor = (self.afSelectedRank == 0) ? afAccentGreen() : [UIColor clearColor];
+    [self.afTabFriend setTitleColor:(self.afSelectedRank == 0) ? UIColor.whiteColor : [UIColor darkTextColor] forState:UIControlStateNormal];
+    self.afTabFriend.layer.cornerRadius = 7;
+    self.afTabFriend.clipsToBounds = YES;
+    self.afTabForest.backgroundColor = (self.afSelectedRank == 1) ? afAccentGreen() : [UIColor clearColor];
+    [self.afTabForest setTitleColor:(self.afSelectedRank == 1) ? UIColor.whiteColor : [UIColor darkTextColor] forState:UIControlStateNormal];
+    self.afTabForest.layer.cornerRadius = 7;
+    self.afTabForest.clipsToBounds = YES;
 }
 
 - (void)loadRank {
@@ -1314,7 +1360,7 @@ static void afRunDonate61(void) {
     // v4.8.60: 删除 loadRank 双向归位迁移整段——彻底回退到 v3.2.43 行为:
     //   面板打开时直接读两榜持久键展示, 不再用动态队伍名单反复归位历史能量。
     //   跨天由 checkAndResetTodayEnergyIfNeeded 正常清零, 不依赖迁移。
-    NSString *key = (self.segment.selectedSegmentIndex == 0) ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
+    NSString *key = (self.afSelectedRank == 0) ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
     NSDictionary *raw = [[NSUserDefaults standardUserDefaults] dictionaryForKey:key] ?: @{};
     NSMutableArray *rows = [NSMutableArray array];
     [raw enumerateKeysAndObjectsUsingBlock:^(id uid, id obj, BOOL *stop) {
@@ -1374,7 +1420,7 @@ static void afRunDonate61(void) {
     NSInteger afUncatG4839 = 0; // v6.0.3：知遥版无 afp_collect_gram_ 分项统计，未归类差额不适用
     h.numberOfLines = 2;
     // v4.8.33: 表头按当前 tab 自适应——森友榜 tab 原先也写"好友榜合计/不进好友榜", 与实际数据不符。
-    NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
+    NSString *afRankName4833 = (self.afSelectedRank == 1) ? @"森友榜" : @"好友榜";
     h.text = [NSString stringWithFormat:@"  共 %lu 位 · %@合计 %ld g\n  今日赠能/巡护 %ld g（单列 · 不进榜）%@", (unsigned long)self.rankRows.count, afRankName4833, (long)total, (long)afGiftG,
         afUncatG4839 > 0 ? [NSString stringWithFormat:@" · 另 %ld g 未归类", (long)afUncatG4839] : @""];
     h.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
@@ -3972,6 +4018,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
+                @"【排行榜切换修复】v6.0.7 好友榜/森友榜切换改用独立按钮，修复原分段控件偶发“点森友榜高亮不动”的问题；切换即写日志便于诊断。",
             ]
         },
         @{
