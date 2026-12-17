@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.0.5"
+#define AF_VERSION_TAG  @"v6.0.6"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -6207,10 +6207,18 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     afPushCard(self, [[AntForestChangelogPanel alloc] init]);
 }
 
-// v6.0.4: 日志面板点"今日能量"打开收取排行榜（本类自有方法，勿复用设置页的 showFriendRank61）。
+// v6.0.5: 日志面板点"今日能量"打开收取排行榜（本类自有方法，勿复用设置页的 showFriendRank61）。
+// 关键：日志面板是裸 present 出来的、没有 navigationController，不能用 afPushCard（会静默返回=点了没反应）。
+// 必须像 showSettings 一样把榜单包进 UINavigationController 再 present，榜单才有导航栏可返回。
 - (void)showFriendRankFromLog604 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
-    afPushCard(self, [[AntForestFriendRankPanel61 alloc] init]);
+    AntForestFriendRankPanel61 *rankPanel = [[AntForestFriendRankPanel61 alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:rankPanel];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+    }
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
