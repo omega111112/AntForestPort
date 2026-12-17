@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.1.4"
+#define AF_VERSION_TAG  @"v6.1.5"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1327,6 +1327,9 @@ static void afRunDonate61(void) {
 }
 
 - (void)loadRank {
+    // v6.1.5: 打开榜单先做一次性历史归位——把误记森友榜的好友迁回好友榜（"理"等存量）。
+    //   只点开看、不收能量也能修复；带标记只执行一次，正常数据不受影响。
+    [[AntForestManager sharedInstance] afMigratePkRankToFriendRank615];
     // v4.7.35: 打开榜单前先做跨天校验——凌晨跨天后若尚未收取，持久键里仍是昨天的榜单残留。
     //  checkAndResetTodayEnergyIfNeeded 幂等（按 todayCollectedEnergyDate 判跨天），同一天不误清。
     [[AntForestManager sharedInstance] checkAndResetTodayEnergyIfNeeded];
@@ -1580,25 +1583,66 @@ static void afSleepSkip61(NSString *why) {
 }
 
 // ===== v6.0.3 好友能量榜写入：收能量成功时按好友 uid 记账（供排行榜面板展示）=====
-// 独立开关默认关；判据：好友名册 friendsRank.allKeys（支付宝好友）；森友归另一榜。
+// v6.1.5 归类判据修复（严格对齐 5.x 原版，禁止偷懒只搬 UI 壳）：
+//   原版森友榜按"PK赛森友队伍名单"归类；v6 移植时并没有这套队伍名单数据源，
+//   旧实现却把判据偷懒成 friendsRank.allKeys（浇水排行榜的窄集合，只含有排名数据的好友），
+//   导致"理"这类在完整好友名册里、但不在窄集合里的好友被误判进森友榜。
+//   修复：收能量对象一律视为好友（能收能量 bubble 的都是支付宝好友），统一记入好友榜，
+//         不再写森友榜——用户未参加 PK 赛时森友榜本就应为空。
+//   判据数据源用完整名册 friendsName 做二次确认/命名，绝不再用 friendsRank.allKeys 判归属。
+// v6.1.5 一次性迁移：把历史误记进森友榜的好友全部归位好友榜（"理"等存量数据借此归位）。
+//   带标记只执行一次；收能量与打开榜单两处都会调，确保只点开看不收能量也能归位。
+- (void)afMigratePkRankToFriendRank615 {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([d boolForKey:@"afPkRankMigrated615"]) return;
+    NSDictionary *pkRank = [d dictionaryForKey:@"afPkFriendCollectRankToday"] ?: @{};
+    NSMutableDictionary *friendRank = [[d dictionaryForKey:@"afFriendCollectRankToday"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableArray *migratedUids = [NSMutableArray array];
+    for (NSString *pkUid in pkRank.allKeys) {
+        // v6 无森友队伍数据源，能进森友榜的只有被误判的好友——存量全部归位好友榜。
+        if (![pkUid isKindOfClass:NSString.class]) continue;
+        NSDictionary *pkEntry = [pkRank[pkUid] isKindOfClass:NSDictionary.class] ? pkRank[pkUid] : nil;
+        NSInteger pkGrams = [pkEntry[@"e"] integerValue];
+        if (pkGrams <= 0) continue;
+        NSMutableDictionary *fEntry = [friendRank[pkUid] isKindOfClass:NSDictionary.class] ? [friendRank[pkUid] mutableCopy] : [NSMutableDictionary dictionary];
+        fEntry[@"e"] = @([fEntry[@"e"] integerValue] + pkGrams);
+        NSString *nm = [pkEntry[@"n"] isKindOfClass:NSString.class] ? pkEntry[@"n"] : nil;
+        if (!nm.length) nm = [self friendDisplayNameForUser:pkUid];
+        if (nm.length && ![nm isEqualToString:@"好友"]) fEntry[@"n"] = nm;
+        friendRank[pkUid] = fEntry;
+        [migratedUids addObject:pkUid];
+    }
+    if (migratedUids.count) {
+        [d setObject:friendRank forKey:@"afFriendCollectRankToday"];
+        // 森友榜清空（未参加 PK 赛该榜本就应为空；一次性迁移后改判据也不会再写入）。
+        [d setObject:@{} forKey:@"afPkFriendCollectRankToday"];
+    }
+    [d setBool:YES forKey:@"afPkRankMigrated615"];
+}
+
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableFriendRank61"]) return;
+    [self afMigratePkRankToFriendRank615]; // v6.1.5: 先做一次性历史数据归位
     NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
     BOOL afIsSelf61 = isSelf || (selfUid.length && [userId isEqualToString:selfUid]);
     if (afIsSelf61 || isAnimal || !userId.length || grams <= 0) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSMutableSet *friendSet = [NSMutableSet setWithArray:(self.friendsRank.allKeys ?: @[])];
-    BOOL isAlipayFriend = [friendSet containsObject:userId];
-    NSString *key = isAlipayFriend ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
-    NSMutableDictionary *rank = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+
+    // v6.1.5：一律记入好友榜（能收能量的都是好友）；不再写森友榜。
+    NSMutableDictionary *rank = [[d dictionaryForKey:@"afFriendCollectRankToday"] mutableCopy] ?: [NSMutableDictionary dictionary];
     id rawEntry = rank[userId];
     NSMutableDictionary *entry = [rawEntry isKindOfClass:NSDictionary.class] ? [rawEntry mutableCopy] : [NSMutableDictionary dictionary];
     NSInteger prev = [entry[@"e"] integerValue];
     entry[@"e"] = @(prev + grams);
-    NSString *nm = [self friendDisplayNameForUser:userId];
+    // 命名优先用完整名册 friendsName（v6.1.5 判据数据源），保证"理"等好友名字正确。
+    NSString *nm = nil;
+    id contact = self.friendsName[userId];
+    if ([contact isKindOfClass:NSDictionary.class]) nm = [AntForestManager extractNameFromDictionary:contact];
+    else if ([contact isKindOfClass:NSString.class]) nm = (NSString *)contact;
+    if (!nm.length) nm = [self friendDisplayNameForUser:userId];
     if (nm.length) entry[@"n"] = nm;
     rank[userId] = entry;
-    [d setObject:rank forKey:key];
+    [d setObject:rank forKey:@"afFriendCollectRankToday"];
 }
 
 @end
@@ -3707,6 +3751,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【排行榜点击修复】v6.1.2 去除压在分段控件上方的导航栏大标题“收取排行榜”（点好几下的真正根因），切换回到原生 valueChanged（与5.2完全一致），外观与点击一次到位。",
                 @"【庄园投喂死循环修复】v6.1.3 小鸡睡觉时段（20:00~次日07:59）暂停自动投喂；另加空盆投喂30秒通用节流兜底，彻底切断“空盆→投喂→2.5s强制重进→空盆”高频死循环，避免日志刷屏与高频发包；白天正常投喂与小鸡睡觉不变。",
                 @"【榜单分项对账】v6.1.4 榜单表头改为真实分项：今日总和=能量雨+打地鼠+好友+领奖+巡护+其它，每笔入账当场打来源标签、分项之和严格等于今日统计；彻底移除从不写入的僵尸键 afTodayGiftEnergy（假“赠能/巡护 2843g”）；进榜仍只记收好友能量。",
+                @"【榜单归类修复】v6.1.5 严格对齐5.x原版：收能量好友一律记入好友榜、不再误进森友榜（原判据错用浇水榜窄集合 friendsRank，改用完整名册 friendsName）；未参加PK赛森友榜本应为空；一次性把历史误记（如“理”）迁回好友榜。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
             ]
         },
