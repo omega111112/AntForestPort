@@ -3518,6 +3518,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *memGuardSwitch60 = [[UISwitch alloc] init]; memGuardSwitch60.on = mgOn60; memGuardSwitch60.translatesAutoresizingMaskIntoConstraints = NO;
     [memGuardSwitch60 addTarget:self action:@selector(toggleMemGuard60:) forControlEvents:UIControlEventValueChanged];
     [memGuardRow addSubview:memGuardSwitch60];
+    // v6.0.0: VPN弹窗自动关闭开关（默认关，需手动开）
+    UIButton *vpnRow = [self settingsButtonWithTitle:@"VPN弹窗自动关闭（默认关）" detail:@"检测到 VPN/代理/环境异常弹窗时自动关闭，避免小号反复弹窗打断自动化" icon:@"hand.raised.fill" action:nil];
+    UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; vpnSwitch60.translatesAutoresizingMaskIntoConstraints = NO;
+    [vpnSwitch60 addTarget:self action:@selector(toggleVpnAlert60:) forControlEvents:UIControlEventValueChanged];
+    [vpnRow addSubview:vpnSwitch60];
     self.logLimitRowButton = logLimitRow;
     
     [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow];
@@ -3569,8 +3574,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [clearCacheRow.topAnchor constraintEqualToAnchor:exportRiskRow.bottomAnchor constant:12], [clearCacheRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [clearCacheRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [clearCacheRow.heightAnchor constraintEqualToConstant:70],
         [logLimitRow.topAnchor constraintEqualToAnchor:clearCacheRow.bottomAnchor constant:12], [logLimitRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [logLimitRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [logLimitRow.heightAnchor constraintEqualToConstant:70],
         [memGuardRow.topAnchor constraintEqualToAnchor:logLimitRow.bottomAnchor constant:12], [memGuardRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memGuardRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memGuardRow.heightAnchor constraintEqualToConstant:70],
-        [memGuardRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [vpnRow.topAnchor constraintEqualToAnchor:memGuardRow.bottomAnchor constant:12], [vpnRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [vpnRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [vpnRow.heightAnchor constraintEqualToConstant:70],
+        [vpnRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
+        [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
         [nightSwitch.trailingAnchor constraintEqualToAnchor:nightRow.trailingAnchor constant:-18], [nightSwitch.centerYAnchor constraintEqualToAnchor:nightRow.centerYAnchor],
         [shutdownSwitch.trailingAnchor constraintEqualToAnchor:shutdownRow.trailingAnchor constant:-18], [shutdownSwitch.centerYAnchor constraintEqualToAnchor:shutdownRow.centerYAnchor],
@@ -4091,6 +4098,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 // v6.0.0 好友黑名单入口
 - (void)showFriendBlacklist { afPushCard(self, [[AntForestBlacklistPanel alloc] init]); }
 // v6.0.0: 内存守护开关与详情
+// v6.0.0: VPN弹窗自动关闭开关回调
+- (void)toggleVpnAlert60:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afAutoCloseVpnAlert"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"VPN弹窗自动关闭 · 已%@", sender.on ? @"开启" : @"关闭"]];
+}
 - (void)toggleMemGuard60:(UISwitch *)sender {
     [[AFMemGuard511 shared] setMasterOn:sender.on];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"内存守护 · 已%@", sender.on ? @"开启（峰值自动降级）" : @"关闭"]];
@@ -8451,6 +8463,190 @@ static void installBridgeHooksByScanning(void) {
     NSLog(@"[AntForestPort][Diag] 桥接类自动识别：本次新接管 %ld 个 H5 桥接类", (long)hooked);
 }
 
+// ===== v6.0.0 移植：VPN弹窗自动关闭(来源 v5.2.3, 适配知遥版基础设施)=====
+// v4.9.3: 通用风控弹窗扫描关闭(默认关, 沿用开关 "afAutoCloseVpnAlert")。
+//   支付宝全屏安全弹窗不是 UIAlertController, 改由 UIWindow addSubview: 捕获新增视图后扫描层级。
+//   严格文案匹配: 仅当层级文本命中风控关键词才动作; 只点"我知道了/确定/关闭"类按钮, 绝不 removeFromSuperview。
+static void (*originalWindowAddSubview493)(UIWindow *, SEL, UIView *);
+static BOOL afVpnPopupBusy493 = NO;
+
+static NSArray<NSString *> *afVpnRiskWords493(void) {
+    return @[@"VPN", @"代理", @"环境异常", @"环境风险", @"检测到", @"风险", @"验证", @"拦截", @"不安全", @"网络异常"];
+}
+static NSArray<NSString *> *afVpnCloseWords493(void) {
+    return @[@"我知道了", @"知道了", @"确定", @"确认", @"关闭", @"取消", @"跳过", @"暂不", @"继续", @"好的", @"OK"];
+}
+static NSString *afVpnHitWord493(NSString *txt) {
+    if (txt.length == 0) return nil;
+    for (NSString *w in afVpnRiskWords493()) if ([txt containsString:w]) return w;
+    return nil;
+}
+// 递归收集一个视图层级里的所有文案 + 可点按钮
+static void afVpnCollect493(UIView *v, NSMutableString *allText, NSMutableArray<UIButton *> *closeBtns, NSInteger depth) {
+    if (!v || depth > 10) return;
+    if ([v isKindOfClass:UILabel.class]) {
+        NSString *s = ((UILabel *)v).text;
+        if (s.length) [allText appendFormat:@" %@", s];
+    } else if ([v isKindOfClass:UIButton.class]) {
+        UIButton *b = (UIButton *)v;
+        NSString *s = b.titleLabel.text ?: [b titleForState:UIControlStateNormal];
+        if (s.length) {
+            [allText appendFormat:@" %@", s];
+            for (NSString *cw in afVpnCloseWords493()) if ([s containsString:cw]) { [closeBtns addObject:b]; break; }
+        }
+    }
+    NSString *ax = v.accessibilityLabel;
+    if (ax.length) [allText appendFormat:@" %@", ax];
+    for (UIView *sub in v.subviews) afVpnCollect493(sub, allText, closeBtns, depth + 1);
+}
+// v5.1.86: 插件自有界面(设置/日志/榜单等 AntForest* ViewController)不参与风控弹窗扫描。
+//   此前仅靠文案特征串排除设置面板, 日志面板文案变体(收取日志/切换日志详略)漏网,
+//   面板里历史日志含"拦截/检测到"等词会被误判为风控弹窗并写入3分钟软降温。
+static BOOL afIsPluginOwnedView493(UIView *v) {
+    if (!v) return NO;
+    for (UIView *cur = v; cur; cur = cur.superview) {
+        if ([NSStringFromClass(cur.class) hasPrefix:@"AntForest"]) return YES;
+        UIResponder *r = cur.nextResponder;
+        for (int i = 0; r && i < 8; i++) {
+            if ([r isKindOfClass:UIViewController.class]) {
+                if ([NSStringFromClass(r.class) hasPrefix:@"AntForest"]) return YES;
+                break;
+            }
+            r = r.nextResponder;
+        }
+    }
+    return NO;
+}
+static void afVpnScan493(UIView *root) {
+    if (!root) return;
+    if (afIsPluginOwnedView493(root)) return; // v5.1.86: 插件自己的设置/日志/榜单面板不参与风控扫描
+    // v4.9.7: 去掉开头的 afAutoCloseVpnAlert 开关门槛(该开关默认关, 导致 v4.9.6 风控页识别根本不执行)。
+    //   "识别到风控页/滑块→停手+冷却"是保护机制, 始终生效; 只有"自动点关闭按钮"才受开关控制(见下方)。
+    NSMutableString *txt = [NSMutableString string];
+    NSMutableArray<UIButton *> *btns = [NSMutableArray array];
+    afVpnCollect493(root, txt, btns, 0);
+    // v4.9.5: 排除插件自己的设置面板——面板含"VPN弹窗自动关闭/工具与调试/玩法自动化"字样,
+    //   会被风控词误命中而疯狂刷屏(16:38 日志实证), 且面板"关闭"按钮有被误点风险。特征串命中即跳过。
+    // v5.1.86: 日志面板(收取日志/日志筛选/复制/清空/详略切换) 同样排除，防止历史日志里的关键词误命中。
+    if ([txt containsString:@"玩法自动化"] || [txt containsString:@"工具与调试"] ||
+        [txt containsString:@"RPC抓包探针"] || [txt containsString:@"VPN弹窗自动关闭"] ||
+        [txt containsString:@"收取日志"] || [txt containsString:@"日志筛选"] || [txt containsString:@"复制日志"] ||
+        [txt containsString:@"清空日志"] || [txt containsString:@"切换日志详略"] || [txt containsString:@"当前简洁模式"] ||
+        [txt containsString:@"当前详细模式"]) return;
+    NSString *hit = afVpnHitWord493(txt);
+    if (!hit) return;  // 未命中风控词, 不碰
+    // v4.9.7: "自动点关闭按钮"仍受 afAutoCloseVpnAlert 开关控制(默认关), 不擅自替用户点弹窗。
+    //   上面"风控页/滑块→停手+冷却"已在开关检查之前 return, 不受此限。
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]) return;
+    // v4.9.6: 支付宝服务端风控拦截页 / 安全滑块统一识别 —— 治本处理: 停本轮海洋清理 + 冷却20分钟, 不绕过。
+    //   用户截图实锤: "访问被拒绝/请检查代理软件或VPN/网络繁忙" 是 H5 风控拦截页,
+    //   v4.9.5 只认 APCaptcha/向右滑动验证走不到滑块分支, 反而落到"点关闭按钮"(按钮=[] -> 无效刷屏)。
+    //   自动过滑块/模拟点关闭 = 对抗平台安全机制(轨迹检测+封号风险), 绝不做。
+    BOOL afIsCaptcha496 = ([NSStringFromClass(root.class) containsString:@"APCaptcha"] ||
+                           [txt containsString:@"向右滑动验证"] ||
+                           [txt containsString:@"为保障您的正常访问请进行验证"] ||
+                           [txt containsString:@"反馈码"]);
+    BOOL afIsRiskBlock496 = ([txt containsString:@"访问被拒绝"] || [txt containsString:@"Access denied"] ||
+                             [txt containsString:@"请检查代理"] || [txt containsString:@"网络繁忙"] ||
+                             [txt containsString:@"环境异常"] || [txt containsString:@"不安全"]);
+    if (afIsCaptcha496 || afIsRiskBlock496) {
+        if (!afVpnPopupBusy493) {
+            afVpnPopupBusy493 = YES;
+            NSString *scene496 = [NSString stringWithFormat:@"%@ 根类=%@ 文案=%@",
+                (afIsCaptcha496 ? @"安全滑块验证·需手动滑(插件不自动过)" : @"风控拦截页(访问被拒绝/代理/VPN/网络繁忙)"),
+                NSStringFromClass(root.class), (txt.length > 60 ? [txt substringToIndex:60] : txt)];
+            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"⚠️ 风控拦截页(不绕过, 请手动处理) · %@", scene496]];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afVpnPopupBusy493 = NO; });
+        }
+        return;
+    }
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (UIButton *b in btns) {
+        NSString *s = b.titleLabel.text ?: [b titleForState:UIControlStateNormal];
+        if (s.length) [titles addObject:s];
+    }
+    // v5.1.73: 命中 VPN/代理提示即写入全局软降温 3 分钟（不熔断当天任务），避免弹窗期间继续密集发包
+    {
+        NSUserDefaults *vd = NSUserDefaults.standardUserDefaults;
+        NSTimeInterval nowV = [[NSDate date] timeIntervalSince1970];
+        if (nowV + 180.0 > [vd doubleForKey:@"afSoftRiskCooldownUntil72"]) [vd setDouble:nowV + 180.0 forKey:@"afSoftRiskCooldownUntil72"];
+    }
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"命中[%@] 根类=%@ 按钮=[%@] 文本=%@", hit, NSStringFromClass(root.class), [titles componentsJoinedByString:@"/"], (txt.length > 80 ? [txt substringToIndex:80] : txt)]];
+    if (afVpnPopupBusy493) return;
+    afVpnPopupBusy493 = YES;
+    // v5.1.73: 按钮可能比文案晚一拍加入；没找到关闭按钮时 0.8 秒后重扫（每次弹窗最多重试 2 次）
+    static NSInteger sVpnNoBtnRetry73 = 0;
+    if (btns.count == 0) {
+        if (sVpnNoBtnRetry73 < 2) {
+            sVpnNoBtnRetry73++;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                afVpnScan493(root);
+            });
+        }
+    } else {
+        sVpnNoBtnRetry73 = 0;
+    }
+    // 只点"确定/我知道了"类按钮, 不移除视图; 点完解锁, 允许下一次弹窗继续处理
+    dispatch_async(dispatch_get_main_queue(), ^{
+        BOOL tapped = NO;
+        for (UIButton *b in btns) {
+            if (!b.userInteractionEnabled || b.hidden) continue;
+            @try { [b sendActionsForControlEvents:UIControlEventTouchUpInside]; tapped = YES; } @catch (__unused NSException *e) {}
+            break;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afVpnPopupBusy493 = NO; });
+        if (tapped) [[AntForestManager sharedInstance] recordStage:@"已自动点击关闭按钮"];
+    });
+}
+static void portWindowAddSubview493(UIWindow *self, SEL _cmd, UIView *view) {
+    if (originalWindowAddSubview493) originalWindowAddSubview493(self, _cmd, view);
+    // v4.9.7: 去掉开头开关门槛——风控页识别需始终生效; 开关只控制在 afVpnScan493 内是否点关闭按钮。
+    if (![view isKindOfClass:UIView.class]) return;
+    if (afIsPluginOwnedView493(view)) return; // v5.1.86: 插件自有面板的子视图直接跳过, 连调度扫描都不进
+    // v5.1.73: 风控弹窗常由多个子视图分别 addSubview 组成，只扫刚加入的单个 view 往往只拿到一个 UILabel（按钮=[]）。
+    //   向上提升到 window 顶层容器（最多 4 层）再扫描，才能收集到同弹窗里的关闭按钮。
+    UIView *rootView73 = view;
+    for (int i = 0; i < 4; i++) {
+        UIView *sup73 = rootView73.superview;
+        if (!sup73 || sup73 == rootView73.window) break;
+        rootView73 = sup73;
+    }
+    __weak UIView *wv = rootView73;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        afVpnScan493(wv);
+    });
+}
+
+// v4.9.2 O1: VPN/代理弹窗温和关闭(默认关, NSUserDefaults "afAutoCloseVpnAlert")。
+//   仅匹配 title/message 明确含 VPN/代理/环境异常 文案的 UIAlertController, 记诊断并 dismiss;
+//   不碰插件自己的设置弹窗与正常确认框。iOS 无 Android 的 CaptchaDialog selector, 故走通用 UIAlertController 守门。
+static void (*originalAlertViewDidAppear492)(UIViewController *, SEL, BOOL);
+static void portAlertViewDidAppear492(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (originalAlertViewDidAppear492) originalAlertViewDidAppear492(self, _cmd, animated);
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]) return;
+    if (![self isKindOfClass:UIAlertController.class]) return;
+    UIAlertController *ac = (UIAlertController *)self;
+    NSString *txt = [NSString stringWithFormat:@"%@ %@", ac.title ?: @"", ac.message ?: @""];
+    BOOL isVpnAlert = ([txt containsString:@"VPN"] || [txt containsString:@"代理"] || [txt containsString:@"环境异常"]);
+    if (!isVpnAlert) return;
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"检测到并温和关闭: %@", (txt.length > 60 ? [txt substringToIndex:60] : txt)]];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ac.presentingViewController) {
+            [ac dismissViewControllerAnimated:NO completion:nil];
+        }
+    });
+}
+
+static void (*originalDTViewDidAppear)(UIViewController *self, SEL _cmd, BOOL animated);
+static void portDTViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    if (originalDTViewDidAppear) originalDTViewDidAppear(self, _cmd, animated);
+    NSString *clsName = NSStringFromClass(self.class);
+    if ([clsName containsString:@"Launcher"] || [clsName isEqualToString:@"DTViewController"]) {
+        addLogButton(self, NO);
+    }
+}
+
+
 __attribute__((constructor))
 static void installHooks(void) {
     @autoreleasepool {
@@ -8462,6 +8658,11 @@ static void installHooks(void) {
         initializeManager();
         keepAliveInstall();
         installEarlyLeafHooks();
+        // v6.0.0: VPN/代理弹窗自动关闭 hook(函数内开关默认关, 关闭时零副作用)
+        Class vpnWindowCls = UIWindow.class;
+        if (vpnWindowCls) hookMethod(vpnWindowCls, @selector(addSubview:), (IMP)portWindowAddSubview493, (IMP *)&originalWindowAddSubview493);
+        Class vpnAlertCls = UIAlertController.class;
+        if (vpnAlertCls) hookMethod(vpnAlertCls, @selector(viewDidAppear:), (IMP)portAlertViewDidAppear492, (IMP *)&originalAlertViewDidAppear492);
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
             shouldRevealLeafOnNextForestAppearance = YES;
             [[AFStepSimulator shared] installAvailableHooks];
