@@ -18811,6 +18811,8 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
     }
 }
 
+@end
+
 
 // ========== v6.0.0 移植·内存守护 AFMemGuard511（移植 3.3.x AFMemoryGuard, 适配本插件）==========
 // 连续 6 次(30s)安全 -> 恢复。轻量期间暂停好友扫描/首页聚合/页面自动化三类重任务。
@@ -19010,7 +19012,5 @@ static NSInteger const kAFMemGuardSafeStreak = 6;
         @try { [[AntForestManager sharedInstance] recordStage:text]; } @catch (NSException *e) {}
     });
 }
-@end
-
 @end
 
