@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.0.3"
+#define AF_VERSION_TAG  @"v6.0.4"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3970,6 +3970,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【收取排行榜】新增好友榜/森友榜面板，按好友维度展示今日收取能量；点开榜单即开始记账，默认关闭。",
                 @"【公益捐赠】v6.0.1 已加入捐蛋/捐步自闭环脚本，真机验证通过。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
+                @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
+                @"【排行榜入口修复】v6.0.4 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）。",
             ]
         },
         @{
@@ -5225,6 +5227,10 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     self.totalLabel.minimumScaleFactor = 0.78;
 
     UIStackView *todayRow = [self compactStatRowWithIcon:@"sun.max.fill" label:self.todayLabel];
+    // v6.0.4 修复：恢复旧版"点今日能量打开收取排行榜"手势（v6.0.3 重写统计栏时漏绑，导致点了没反应）。
+    todayRow.userInteractionEnabled = YES;
+    UITapGestureRecognizer *afRankTap604 = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showFriendRank61)];
+    [todayRow addGestureRecognizer:afRankTap604];
     UIStackView *totalRow = [self compactStatRowWithIcon:@"chart.bar.fill" label:self.totalLabel];
     UIStackView *leftStats = [[UIStackView alloc] initWithArrangedSubviews:@[todayRow, totalRow]];
     leftStats.axis = UILayoutConstraintAxisVertical;

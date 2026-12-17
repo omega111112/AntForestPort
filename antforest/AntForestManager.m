@@ -26,6 +26,21 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// v6.0.4 修复：玩法收益(能量雨/打地鼠)统一入账入口。
+// 与"收取气泡能量"路径(今日累计)口径一致：先做跨天校验，再累加今日+累计并按 uid 作用域持久化。
+// 抽成单一函数避免两处结算各写一遍导致口径漂移；grams<=0 直接忽略。
+static void afAddPlayEnergy61(NSInteger grams) {
+    if (grams <= 0) return;
+    AntForestManager *mgr61 = [AntForestManager sharedInstance];
+    [mgr61 checkAndResetTodayEnergyIfNeeded];
+    mgr61.totalCollectedEnergy += grams;
+    mgr61.todayCollectedEnergy += grams;
+    NSUserDefaults *d61 = NSUserDefaults.standardUserDefaults;
+    [d61 setInteger:mgr61.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
+    [d61 setInteger:mgr61.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
+    [d61 synchronize];
+}
+
 // ===== v6.0.0 移植：限流信号软降温（来源 v5.2.3，只保留短时降速，不引入当天全局熔断）=====
 // 服务端返回"系统繁忙/请稍后再试/操作存在异常"等限流信号时, 不熔断整天, 只做指数退避降温
 // 3→6→12→30分钟封顶(30分钟无命中衰减), 避免集中发包触发VPN/代理风控弹窗。
@@ -4370,7 +4385,9 @@ static NSString *sPendingEnergyRainGrantName = nil;
         sEnergyRainInProgress = NO;
         if (isOk) {
             NSInteger gained = [data[@"saveEnergy"] integerValue] > 0 ? [data[@"saveEnergy"] integerValue] : sPendingEnergyRainSum;
-            [self recordStage:[NSString stringWithFormat:@"能量雨：后台自动满分收取成功，获得 %ldg 绿色能量", (long)gained]];
+            // v6.0.4: 玩法收益计入今日/累计统计(此前只记日志导致"今日=0")。
+            afAddPlayEnergy61(gained);
+            [self recordStage:[NSString stringWithFormat:@"能量雨：后台自动满分收取成功，获得 %ldg 绿色能量（今日累计 %ldg）", (long)gained, (long)self.todayCollectedEnergy]];
         }
         sPendingEnergyRainSum = 0;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4539,7 +4556,9 @@ static BOOL sWhackMoleInProgress = NO;
         sWhackMoleDoneDate = today;
         if (isOk) {
             NSInteger totalEnergy = [data[@"totalEnergy"] integerValue];
-            [self recordStage:[NSString stringWithFormat:@"打地鼠：后台 6 秒拼手速结算成功，共获得 %ldg 绿色能量", (long)totalEnergy]];
+            // v6.0.4: 玩法收益计入今日/累计统计(此前只记日志导致"今日=0")。
+            afAddPlayEnergy61(totalEnergy);
+            [self recordStage:[NSString stringWithFormat:@"打地鼠：后台 6 秒拼手速结算成功，共获得 %ldg 绿色能量（今日累计 %ldg）", (long)totalEnergy, (long)self.todayCollectedEnergy]];
         } else {
             [self recordStage:@"打地鼠：后台 6 秒拼手速本轮已结束"];
         }
