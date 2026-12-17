@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.1.0"
+#define AF_VERSION_TAG  @"v6.1.1"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1245,11 +1245,10 @@ static void afRunDonate61(void) {
 
 
 // ========== v6.0.3 移植模块：小鸡睡觉 + 好友能量榜 ==========
-@interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate>
-// v6.1.0: 按用户要求回到系统原生分段控件（好友榜/森友榜）——iOS 原生外观、整段可点、切换可靠。
-//   防复发：valueChanged + touchUpInside 双通道触发 + afLastAppliedRank 去重，彻底消除"点森友榜高亮不动"。
+@interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
+// v6.1.1: 系统原生分段控件（外观与 5.2 完全一致）；切换改用点击落点判定手势，
+//   绕开 pageSheet 拖拽手势抢占 / UIControl 事件时序导致的"点好几下才切换"。
 @property (nonatomic, strong) UISegmentedControl *segment;
-@property (nonatomic, assign) NSInteger afLastAppliedRank; // 上一次已应用的榜索引，去重避免双通道重复 reload
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *rankRows;
 @end
@@ -1268,16 +1267,18 @@ static void afRunDonate61(void) {
     grabber.layer.cornerRadius = 3;
     grabber.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // v6.1.0: 按用户要求回到系统原生 UISegmentedControl——iOS 原生外观、整段可点、切换可靠。
-    //   防复发：同时监听 valueChanged 与 touchUpInside，配合 afLastAppliedRank 去重，
-    //   既保留原生分段控件的手感与外观，又彻底消除"点森友榜高亮不动"的历史问题。
+    // v6.1.1: 系统原生 UISegmentedControl，外观与 5.2 完全一致（用户已确认样式对了，不动外观）。
+    //   切换不再依赖 UIControl 事件——pageSheet 拖拽手势会抢占 touchUpInside/valueChanged，
+    //   且二者时序不稳 + 去重会把有效点击吞掉，导致"点好几下才切"。改成点击落点判定手势。
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"好友榜", @"森友榜"]];
     seg.selectedSegmentIndex = 0;
-    self.afLastAppliedRank = 0;
-    [seg addTarget:self action:@selector(afSwitchRank61:) forControlEvents:UIControlEventValueChanged];
-    [seg addTarget:self action:@selector(afSwitchRank61:) forControlEvents:UIControlEventTouchUpInside];
     seg.translatesAutoresizingMaskIntoConstraints = NO;
     self.segment = seg;
+    // 点击手势：按落点 x 坐标判断左半=好友榜、右半=森友榜，主动设选中态并重读数据，一次点击必切换。
+    UITapGestureRecognizer *segTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(afSegTap61:)];
+    segTap.delegate = self;
+    segTap.cancelsTouchesInView = NO;
+    [seg addGestureRecognizer:segTap];
 
     UILabel *hint = [[UILabel alloc] init];
     hint.text = @"仅展示今日实际收取过能量的好友";
@@ -1319,14 +1320,23 @@ static void afRunDonate61(void) {
     [self loadRank];
 }
 
-// v6.1.0: 对齐 v5.2 原生分段控件切换——读 selectedSegmentIndex 决定榜单并重读数据。
-//   防复发：valueChanged + touchUpInside 都会进这里；afLastAppliedRank 去重，避免一次点击 reload 两次。
-- (void)afSwitchRank61:(UISegmentedControl *)sender {
-    NSInteger target = sender.selectedSegmentIndex;
-    if (target == self.afLastAppliedRank) return; // 去重：同一索引只应用一次
-    self.afLastAppliedRank = target;
+// v6.1.1: 点击落点判定切换——点左半=好友榜、右半=森友榜，主动设选中态 + 重读数据。
+//   不用 UIControl 事件：pageSheet 拖拽手势会抢占 touchUpInside/valueChanged，导致要点好几下。
+- (void)afSegTap61:(UITapGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateEnded) return;
+    UISegmentedControl *seg = self.segment;
+    if (!seg || seg.bounds.size.width <= 0) return;
+    CGPoint p = [gesture locationInView:seg];
+    NSInteger target = (p.x >= seg.bounds.size.width / 2.0) ? 1 : 0;
+    // 原生控件本身也会随点击更新 selectedSegmentIndex，这里主动再设一次确保所见即所得。
+    [seg setSelectedSegmentIndex:target];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"排行榜：已切换到%@", target == 0 ? @"好友榜" : @"森友榜"]];
     [self loadRank];
+}
+
+// 让榜单点击手势与 pageSheet 的拖拽手势共存，避免点击被 sheet 手势吞掉。
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
 }
 
 - (void)loadRank {
@@ -3688,7 +3698,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
                 @"【排行榜切换修复】v6.0.7 好友榜/森友榜切换改用独立按钮，修复原分段控件偶发“点森友榜高亮不动”的问题；切换即写日志便于诊断。",
-                @"【排行榜样式优化】v6.1.0 严格对齐 5.2：好友榜/森友榜恢复系统原生分段控件（iOS 原样、整段可点、切换可靠），去掉自绘按钮样式；双通道触发+去重，彻底解决“点森友榜高亮不动”。",
+                @"【排行榜样式优化】v6.1.0 严格对齐 5.2：好友榜/森友榜恢复系统原生分段控件（iOS 原样、整段可点、切换可靠），去掉自绘按钮样式。",
+                @"【排行榜切换提速】v6.1.1 榜单切换改为点击落点判定手势（左半好友榜/右半森友榜），与弹窗拖拽手势共存，一次点击必切换，解决要点好几下才切的问题。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
             ]
         },
