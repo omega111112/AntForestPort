@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.1.1"
+#define AF_VERSION_TAG  @"v6.1.2"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1245,9 +1245,9 @@ static void afRunDonate61(void) {
 
 
 // ========== v6.0.3 移植模块：小鸡睡觉 + 好友能量榜 ==========
-@interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate>
-// v6.1.1: 系统原生分段控件（外观与 5.2 完全一致）；切换改用点击落点判定手势，
-//   绕开 pageSheet 拖拽手势抢占 / UIControl 事件时序导致的"点好几下才切换"。
+@interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate>
+// v6.1.2: 系统原生分段控件（外观与 5.2 完全一致），切换用原生 valueChanged。
+//   要点好几下的真正根因是导航栏大标题"收取排行榜"压在分段控件上拦截点击——已在 present 入口隐藏导航栏解决。
 @property (nonatomic, strong) UISegmentedControl *segment;
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) NSArray *rankRows;
@@ -1260,25 +1260,23 @@ static void afRunDonate61(void) {
     // v4.7.35: App 从后台回前台时，面板可能仍开着且 rankRows 缓存了跨天前的数据，自动重载一次。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadRank) name:UIApplicationDidBecomeActiveNotification object:nil];
     self.view.backgroundColor = [UIColor colorWithRed:0.96 green:0.98 blue:0.96 alpha:1.0];
-    self.title = @"收取排行榜";
+    // v6.1.2: 移除导航栏大标题“收取排行榜”——它压在分段控件上方拦截点击，是“要点好几下”的真正根因。
+    //   旧版效果图（用户确认的样式）本就没有此标题，分段控件直接顶到顶部。
+    self.title = nil;
 
     UIView *grabber = [[UIView alloc] init];
     grabber.backgroundColor = [UIColor systemGray3Color];
     grabber.layer.cornerRadius = 3;
     grabber.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // v6.1.1: 系统原生 UISegmentedControl，外观与 5.2 完全一致（用户已确认样式对了，不动外观）。
-    //   切换不再依赖 UIControl 事件——pageSheet 拖拽手势会抢占 touchUpInside/valueChanged，
-    //   且二者时序不稳 + 去重会把有效点击吞掉，导致"点好几下才切"。改成点击落点判定手势。
+    // v6.1.2: 系统原生 UISegmentedControl，外观与 5.2 完全一致（用户已确认样式对了，不动外观）。
+    //   切换回到原生 valueChanged（与 5.2 完全一致）——之前“要点好几下”的真凶是大标题遮挡，
+    //   不是 UIControl 事件。大标题去除后，原生事件一次点即切，无需落点手势。
     UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"好友榜", @"森友榜"]];
     seg.selectedSegmentIndex = 0;
     seg.translatesAutoresizingMaskIntoConstraints = NO;
     self.segment = seg;
-    // 点击手势：按落点 x 坐标判断左半=好友榜、右半=森友榜，主动设选中态并重读数据，一次点击必切换。
-    UITapGestureRecognizer *segTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(afSegTap61:)];
-    segTap.delegate = self;
-    segTap.cancelsTouchesInView = NO;
-    [seg addGestureRecognizer:segTap];
+    [seg addTarget:self action:@selector(afSwitchRank61:) forControlEvents:UIControlEventValueChanged];
 
     UILabel *hint = [[UILabel alloc] init];
     hint.text = @"仅展示今日实际收取过能量的好友";
@@ -1320,23 +1318,12 @@ static void afRunDonate61(void) {
     [self loadRank];
 }
 
-// v6.1.1: 点击落点判定切换——点左半=好友榜、右半=森友榜，主动设选中态 + 重读数据。
-//   不用 UIControl 事件：pageSheet 拖拽手势会抢占 touchUpInside/valueChanged，导致要点好几下。
-- (void)afSegTap61:(UITapGestureRecognizer *)gesture {
-    if (gesture.state != UIGestureRecognizerStateEnded) return;
-    UISegmentedControl *seg = self.segment;
-    if (!seg || seg.bounds.size.width <= 0) return;
-    CGPoint p = [gesture locationInView:seg];
-    NSInteger target = (p.x >= seg.bounds.size.width / 2.0) ? 1 : 0;
-    // 原生控件本身也会随点击更新 selectedSegmentIndex，这里主动再设一次确保所见即所得。
-    [seg setSelectedSegmentIndex:target];
+// v6.1.2: 原生 valueChanged 切换——与 5.2 完全一致。大标题遮挡去除后，原生事件一次点即切。
+//   selectedSegmentIndex 已由系统随点击更新，这里只记日志 + 重读对应榜数据。
+- (void)afSwitchRank61:(UISegmentedControl *)sender {
+    NSInteger target = sender.selectedSegmentIndex;
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"排行榜：已切换到%@", target == 0 ? @"好友榜" : @"森友榜"]];
     [self loadRank];
-}
-
-// 让榜单点击手势与 pageSheet 的拖拽手势共存，避免点击被 sheet 手势吞掉。
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    return YES;
 }
 
 - (void)loadRank {
@@ -3699,7 +3686,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
                 @"【排行榜切换修复】v6.0.7 好友榜/森友榜切换改用独立按钮，修复原分段控件偶发“点森友榜高亮不动”的问题；切换即写日志便于诊断。",
                 @"【排行榜样式优化】v6.1.0 严格对齐 5.2：好友榜/森友榜恢复系统原生分段控件（iOS 原样、整段可点、切换可靠），去掉自绘按钮样式。",
-                @"【排行榜切换提速】v6.1.1 榜单切换改为点击落点判定手势（左半好友榜/右半森友榜），与弹窗拖拽手势共存，一次点击必切换，解决要点好几下才切的问题。",
+                @"【排行榜点击修复】v6.1.2 去除压在分段控件上方的导航栏大标题“收取排行榜”（点好几下的真正根因），切换回到原生 valueChanged（与5.2完全一致），外观与点击一次到位。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
             ]
         },
@@ -5943,6 +5930,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
     AntForestFriendRankPanel61 *rankPanel = [[AntForestFriendRankPanel61 alloc] init];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:rankPanel];
+    // v6.1.2: 隐藏导航栏——旧版效果图榜单顶部只有小横条+分段控件，无导航栏/大标题（下拉即可关闭）。
+    nav.navigationBarHidden = YES;
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     if (@available(iOS 15.0, *)) {
         nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
