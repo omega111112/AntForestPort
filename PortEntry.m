@@ -3515,12 +3515,12 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     // v6.0.0: 内存守护开关（默认开），点击左侧进详情调档位
     BOOL mgOn60 = [[AFMemGuard511 shared] masterOn];
     UIButton *memGuardRow = [self settingsButtonWithTitle:@"内存守护（峰值自动降级）" detail:@"内存紧张时自动清缓存并暂停耗内存任务，保留本人收能量" icon:@"memorychip.fill" action:@selector(showMemGuardDetail60)];
-    UISwitch *memGuardSwitch60 = [[UISwitch alloc] init]; memGuardSwitch60.on = mgOn60; memGuardSwitch60.translatesAutoresizingMaskIntoConstraints = NO;
+    UISwitch *memGuardSwitch60 = [[UISwitch alloc] init]; memGuardSwitch60.on = mgOn60; afFixSwitchAutoLayoutSize(memGuardSwitch60);
     [memGuardSwitch60 addTarget:self action:@selector(toggleMemGuard60:) forControlEvents:UIControlEventValueChanged];
     [memGuardRow addSubview:memGuardSwitch60];
     // v6.0.0: VPN弹窗自动关闭开关（默认关，需手动开）
     UIButton *vpnRow = [self settingsButtonWithTitle:@"VPN弹窗自动关闭（默认关）" detail:@"检测到 VPN/代理/环境异常弹窗时自动关闭，避免小号反复弹窗打断自动化" icon:@"hand.raised.fill" action:nil];
-    UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; vpnSwitch60.translatesAutoresizingMaskIntoConstraints = NO;
+    UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; afFixSwitchAutoLayoutSize(vpnSwitch60);
     [vpnSwitch60 addTarget:self action:@selector(toggleVpnAlert60:) forControlEvents:UIControlEventValueChanged];
     [vpnRow addSubview:vpnSwitch60];
     self.logLimitRowButton = logLimitRow;
