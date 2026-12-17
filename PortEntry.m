@@ -8639,15 +8639,6 @@ static void portAlertViewDidAppear492(UIViewController *self, SEL _cmd, BOOL ani
     });
 }
 
-static void (*originalDTViewDidAppear)(UIViewController *self, SEL _cmd, BOOL animated);
-static void portDTViewDidAppear(UIViewController *self, SEL _cmd, BOOL animated) {
-    if (originalDTViewDidAppear) originalDTViewDidAppear(self, _cmd, animated);
-    NSString *clsName = NSStringFromClass(self.class);
-    if ([clsName containsString:@"Launcher"] || [clsName isEqualToString:@"DTViewController"]) {
-        addLogButton(self, NO);
-    }
-}
-
 
 __attribute__((constructor))
 static void installHooks(void) {
