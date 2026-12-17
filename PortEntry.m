@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.0.7"
+#define AF_VERSION_TAG  @"v6.0.8"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1309,9 +1309,10 @@ static void afRunDonate61(void) {
         [grabber.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:10],
         [grabber.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [grabber.widthAnchor constraintEqualToConstant:44], [grabber.heightAnchor constraintEqualToConstant:6],
+        // v6.0.8: 居中紧凑胶囊（约 260pt 宽），两按钮紧挨，视觉与旧分段控件一致，不再拉满两端。
         [tabBar.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:16],
-        [tabBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
-        [tabBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [tabBar.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [tabBar.widthAnchor constraintEqualToConstant:260],
         [tabBar.heightAnchor constraintEqualToConstant:36],
         [tabFriend.leadingAnchor constraintEqualToAnchor:tabBar.leadingAnchor constant:3],
         [tabFriend.topAnchor constraintEqualToAnchor:tabBar.topAnchor constant:3],
@@ -4019,6 +4020,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
                 @"【排行榜切换修复】v6.0.7 好友榜/森友榜切换改用独立按钮，修复原分段控件偶发“点森友榜高亮不动”的问题；切换即写日志便于诊断。",
+                @"【排行榜样式优化】v6.0.8 榜单切换按钮改为居中紧凑胶囊，视觉回归旧版分段控件。",
+                @"【小鸡睡觉修复】v6.0.8 修复 enterFarm 回包用全局发包变量判断导致睡觉从不触发的问题，改用当前回包 operationType/callbackId 判断。",
             ]
         },
         @{
@@ -9155,15 +9158,25 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
             // v6.0.3 小鸡睡觉回包路由（独立开关默认关；afSleepOn61 内部再判一次）
             if (afSleepOn61()) {
                 NSString *cb61 = [NSString stringWithFormat:@"%@", dict[@"callbackId"] ?: (dict[@"responseId"] ?: @"")];
-                NSString *op61 = [NSString stringWithFormat:@"%@", gLastRpcOperationType ?: @""];
-                // enterFarm 回包任意一次即尝试（内部有时段/每日/3次封顶门禁）
-                if ([op61 containsString:@"enterFarm"]) {
+                // v6.0.8 修复：op 必须用【当前回包自己的】operationType，不能用全局 gLastRpcOperationType。
+                //   后者是"最后一次发包"的全局值，回包时可能已被覆盖/为空/手动进庄园没走发包 hook，
+                //   导致 enterFarm 判断几乎不成立——日志实证开启小鸡睡觉一小时无任何发包记录。
+                //   对齐旧版 v5.2.3：dict[@"operationType"] ?: resData[@"operationType"]。
+                NSString *op61 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
+                // 回包里 operationType 可能藏在 requestData/顶层不一，拼上 callbackId 一起判断更稳。
+                NSString *sig61 = [NSString stringWithFormat:@"%@ %@", op61, cb61];
+                // enterFarm 回包任意一次即尝试（内部有时段/每日/3次封顶门禁）。
+                //   callbackId 兜底：手动进庄园是 rpc_1797xxx / rpc_manor_bg_enter_xxx，未必带 operationType。
+                BOOL isEnterFarm61 = ([sig61 containsString:@"enterFarm"] ||
+                                      [cb61 containsString:@"manor_bg_enter"] ||
+                                      [cb61 containsString:@"rpc_1797"]);
+                if (isEnterFarm61) {
                     [manager afTryChickenSleep61WithRaw:(dict ?: resData) bridge:self];
                 }
                 // queryLoveCabin/enterFamily/queryFamilyInfo 回包 → 缓存家庭信息 + 回包驱动补发家庭 sleep
                 if ([cb61 containsString:@"rpc_manor_sleepq518_"] || [cb61 containsString:@"rpc_manor_fam526_"] ||
-                    [cb61 containsString:@"rpc_manor_famq526_"] || [op61 containsString:@"queryLoveCabin"] ||
-                    [op61 containsString:@"enterFamily"] || [op61 containsString:@"queryFamilyInfo"]) {
+                    [cb61 containsString:@"rpc_manor_famq526_"] || [sig61 containsString:@"queryLoveCabin"] ||
+                    [sig61 containsString:@"enterFamily"] || [sig61 containsString:@"queryFamilyInfo"]) {
                     [manager afCacheChickenSleep61:dict];
                 }
                 // sleep 发包回包 → 触发端到端状态验证
