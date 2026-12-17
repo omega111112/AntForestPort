@@ -296,6 +296,7 @@ dispatch_queue_t globalSerialQueueTest;
         sDoubleCollectCheckedUsers = [NSMutableSet set];
         afm.rewardTaskStartTime = [[NSUserDefaults standardUserDefaults] stringForKey:@"rewardTaskStartTime"] ?: @"07:00";
         [afm ensureBackgroundPulseTimer];
+        [[AFMemGuard511 shared] startMonitoring]; // v6.0.0: 内存守护启动
         
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationSignificantTimeChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification * _Nonnull note) {
             [afm checkAndResetTodayEnergyIfNeeded];
@@ -1418,6 +1419,10 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     NSArray<NSString *> *friendIds = deferredFriendRankIds.copy;
     [deferredFriendRankIds removeAllObjects];
     deferredRankedFriendIds = nil;
+    if ([[AFMemGuard511 shared] shouldSkipHeavy]) { // v6.0.0: 轻量模式跳过好友全量扫描, 仅本人收取
+        [self recordStage:@"🧠 内存守护轻量模式：跳过好友全量扫描，保留本人收取"];
+        return;
+    }
     [self recordStage:[NSString stringWithFormat:@"本人优先完成，开始好友扫描（%@）", reason]];
     for (NSString *friendId in friendIds) {
         dispatch_async(globalSerialQueueQuery, ^{
@@ -3499,6 +3504,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
 }
 
 - (void)checkAndTriggerPageActionsForUrl:(NSString *)urlStr {
+    if ([[AFMemGuard511 shared] shouldSkipHeavy]) return; // v6.0.0: 内存守护轻量模式暂停页面自动化
     if (!urlStr.length) return;
     NSString *lowerUrl = urlStr.lowercaseString;
     if ([lowerUrl containsString:@"pvphome"] || [lowerUrl containsString:@"pvp"] || [lowerUrl containsString:@"pkcontest"] || [lowerUrl containsString:@"pkfind"] || [lowerUrl containsString:@"challenge"] || [lowerUrl containsString:@"arena"] || [lowerUrl containsString:@"listrank"]) {
@@ -18804,6 +18810,207 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
         [self autoCollectBubblesWithRush:YES];
     }
 }
+
+
+// ========== v6.0.0 移植·内存守护 AFMemGuard511（移植 3.3.x AFMemoryGuard, 适配本插件）==========
+// 连续 6 次(30s)安全 -> 恢复。轻量期间暂停好友扫描/首页聚合/页面自动化三类重任务。
+#import <mach/mach.h>
+#import <mach/mach_host.h>
+#import <mach/task_info.h>
+#import <mach/vm_statistics.h>
+#import <dlfcn.h>
+
+static NSString * const kAFMemGuardMasterKey  = @"AFGuardMasterEnabled";
+static NSString * const kAFMemGuardDeepKey    = @"AFGuardDeepEnabled";
+static NSString * const kAFMemGuardLevelKey   = @"AFGuardThresholdLevel";
+static NSString * const kAFMemGuardCacheDir   = @"AntForestPortGuard";
+static NSTimeInterval const kAFMemGuardSample = 5.0;
+static NSTimeInterval const kAFMemGuardCleanCooldown = 60.0;
+static NSInteger const kAFMemGuardPeakStreak = 2;
+static NSInteger const kAFMemGuardSafeStreak = 6;
+
+@interface AFMemGuard511 () {
+    NSTimer *_mgTimer;
+    NSMutableArray<NSNumber *> *_mgHistory;
+    NSInteger _mgPeakStreak;
+    NSInteger _mgSafeStreak;
+    NSTimeInterval _mgLastCleanAt;
+    NSUInteger _mgFootprint;
+    NSUInteger _mgPhysical;
+    NSUInteger _mgAvailable;
+    NSUInteger _mgCleanCount;
+    BOOL _mgLight;
+}
+@end
+
+@implementation AFMemGuard511
+
++ (instancetype)shared {
+    static AFMemGuard511 *inst = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ inst = [[AFMemGuard511 alloc] init]; });
+    return inst;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+        _mgHistory = [NSMutableArray array];
+        _mgPhysical = [self pPhysical];
+    }
+    return self;
+}
+
+- (BOOL)masterOn {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return [d objectForKey:kAFMemGuardMasterKey] ? [d boolForKey:kAFMemGuardMasterKey] : YES;
+}
+- (BOOL)deepOn {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    return [d objectForKey:kAFMemGuardDeepKey] ? [d boolForKey:kAFMemGuardDeepKey] : YES;
+}
+- (NSInteger)level {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSInteger l = [d objectForKey:kAFMemGuardLevelKey] ? [d integerForKey:kAFMemGuardLevelKey] : 1;
+    return (l >= 0 && l <= 2) ? l : 1;
+}
+- (void)setMasterOn:(BOOL)on {
+    [NSUserDefaults.standardUserDefaults setBool:on forKey:kAFMemGuardMasterKey];
+    if (!on) { _mgLight = NO; _mgPeakStreak = 0; _mgSafeStreak = 0; }
+    [self sample];
+}
+- (void)setDeepOn:(BOOL)on { [NSUserDefaults.standardUserDefaults setBool:on forKey:kAFMemGuardDeepKey]; }
+- (void)setLevel:(NSInteger)l {
+    if (l < 0 || l > 2) l = 1;
+    [NSUserDefaults.standardUserDefaults setInteger:l forKey:kAFMemGuardLevelKey];
+    _mgPeakStreak = 0; _mgSafeStreak = 0;
+    [self sample];
+}
+- (NSUInteger)peakPct {
+    switch (self.level) { case 0: return 40; case 2: return 20; default: return 30; }
+}
+- (NSUInteger)availMB {
+    switch (self.level) { case 0: return 120; case 2: return 300; default: return 200; }
+}
+
+- (NSUInteger)pFootprint {
+    task_vm_info_data_t info = {0};
+    mach_msg_type_number_t cnt = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&info, &cnt) == KERN_SUCCESS && info.phys_footprint > 0) {
+        return (NSUInteger)(info.phys_footprint / (1024ULL * 1024ULL));
+    }
+    return 0;
+}
+- (NSUInteger)pPhysical {
+    unsigned long long b = NSProcessInfo.processInfo.physicalMemory;
+    return b > 0 ? (NSUInteger)(b / (1024ULL * 1024ULL)) : 0;
+}
+- (NSUInteger)pAvailable {
+    typedef size_t (*AvailFn)(void);
+    AvailFn fn = (AvailFn)dlsym(RTLD_DEFAULT, "os_proc_available_memory");
+    if (fn) { size_t a = fn(); if (a > 0) return (NSUInteger)(a / (1024ULL * 1024ULL)); }
+    vm_statistics_data_t vm = {0};
+    mach_msg_type_number_t cnt = HOST_VM_INFO_COUNT;
+    if (host_statistics(mach_host_self(), HOST_VM_INFO, (host_info_t)&vm, &cnt) == KERN_SUCCESS) {
+        vm_size_t page = 0;
+        if (host_page_size(mach_host_self(), &page) != KERN_SUCCESS || page == 0) page = 4096;
+        unsigned long long b = (unsigned long long)(vm.free_count + vm.inactive_count) * page;
+        return (NSUInteger)(b / (1024ULL * 1024ULL));
+    }
+    return 0;
+}
+
+- (void)startMonitoring {
+    if (_mgTimer) return;
+    [self sample];
+    _mgTimer = [NSTimer timerWithTimeInterval:kAFMemGuardSample target:self selector:@selector(tick) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:_mgTimer forMode:NSRunLoopCommonModes];
+}
+- (void)tick { [self sample]; }
+
+- (void)sample {
+    NSUInteger fp = [self pFootprint];
+    NSUInteger ph = _mgPhysical ?: [self pPhysical];
+    NSUInteger av = [self pAvailable];
+    _mgFootprint = fp; _mgPhysical = ph; _mgAvailable = av;
+    [_mgHistory addObject:@(fp)];
+    if (_mgHistory.count > 60) [_mgHistory removeObjectsInRange:NSMakeRange(0, _mgHistory.count - 60)];
+    if (!self.masterOn) return;
+
+    NSUInteger pct = [self peakPct], th = [self availMB];
+    BOOL peak = (ph > 0 && fp * 100 >= ph * pct) || (av > 0 && av <= th);
+    if (peak) { _mgPeakStreak += 1; _mgSafeStreak = 0; }
+    else { _mgPeakStreak = 0; _mgSafeStreak += 1; }
+
+    if (!_mgLight && _mgPeakStreak >= kAFMemGuardPeakStreak) {
+        _mgLight = YES; _mgPeakStreak = 0; _mgSafeStreak = 0;
+        [self mgLog:@"🧠 内存守护：达到峰值，已切换轻量任务模式（暂停好友扫描/聚合调度/页面自动化）"];
+        [self cleanupCacheNow];
+    } else if (_mgLight && _mgSafeStreak >= kAFMemGuardSafeStreak) {
+        _mgLight = NO; _mgSafeStreak = 0; _mgPeakStreak = 0;
+        [self mgLog:@"🧠 内存守护：内存已回落，已恢复正常任务"];
+    }
+    if (_mgLight) {
+        NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+        if (now - _mgLastCleanAt >= kAFMemGuardCleanCooldown) [self cleanupCacheNow];
+    }
+}
+
+- (BOOL)shouldSkipHeavy {
+    return self.masterOn && _mgLight;
+}
+
+- (NSUInteger)cleanupCacheNow {
+    NSUInteger n = 0;
+    _mgLastCleanAt = NSDate.date.timeIntervalSince1970;
+    @try { [[NSURLCache sharedURLCache] removeAllCachedResponses]; n += 1; } @catch (NSException *e) {}
+    @try {
+        NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES).firstObject
+                         stringByAppendingPathComponent:kAFMemGuardCacheDir];
+        NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:NULL];
+        for (NSString *name in files) {
+            if ([NSFileManager.defaultManager removeItemAtPath:[dir stringByAppendingPathComponent:name] error:NULL]) n += 1;
+        }
+    } @catch (NSException *e) {}
+    if (self.deepOn) {
+        @try {
+            Class cls = NSClassFromString(@"WKWebsiteDataStore");
+            SEL ds = @selector(defaultDataStore);
+            if (cls && [cls respondsToSelector:ds]) {
+                id store = ((id (*)(id, SEL))objc_msgSend)(cls, ds);
+                SEL rm = @selector(removeDataOfTypes:modifiedSince:completionHandler:);
+                if (store && [store respondsToSelector:rm]) {
+                    NSSet *types = [NSSet setWithObject:@"WKWebsiteDataStoreDataTypeMemoryCache"];
+                    ((void (*)(id, SEL, NSSet *, NSDate *, void (^)(void)))objc_msgSend)(
+                        store, rm, types, [NSDate dateWithTimeIntervalSince1970:0], ^{});
+                    n += 1;
+                }
+            }
+        } @catch (NSException *e) {}
+    }
+    @try { if (_mgHistory.count) { [_mgHistory removeAllObjects]; n += 1; } } @catch (NSException *e) {}
+    _mgCleanCount += 1;
+    [self mgLog:[NSString stringWithFormat:@"🧹 内存守护：缓存已清理（第 %lu 次 · %lu 项 · %@）",
+                 (unsigned long)_mgCleanCount, (unsigned long)n, self.deepOn ? @"含WK内存缓存" : @"不含WK"]];
+    return n;
+}
+
+- (NSString *)statusText {
+    NSUInteger pct = (_mgPhysical > 0 && _mgFootprint > 0) ? (_mgFootprint * 100 / _mgPhysical) : 0;
+    NSString *mode = !self.masterOn ? @"已关闭" : (_mgLight ? @"轻量（峰值自动）" : @"正常");
+    return [NSString stringWithFormat:@"进程 %luMB / 设备 %luMB（%lu%%）· 可用 %luMB\n阈值：占用≥%lu%% 或 可用≤%luMB · 模式：%@\n累计清理 %lu 次",
+            (unsigned long)_mgFootprint, (unsigned long)_mgPhysical, (unsigned long)pct, (unsigned long)_mgAvailable,
+            (unsigned long)[self peakPct], (unsigned long)[self availMB], mode, (unsigned long)_mgCleanCount];
+}
+
+- (void)mgLog:(NSString *)text {
+    if (!text.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        @try { [[AntForestManager sharedInstance] recordStage:text]; } @catch (NSException *e) {}
+    });
+}
+@end
 
 @end
 

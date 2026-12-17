@@ -15,6 +15,21 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// v6.0.0 移植：内存守护类接口（实现在 AntForestManager.m 末尾）
+@interface AFMemGuard511 : NSObject
++ (instancetype)shared;
+- (void)startMonitoring;
+- (BOOL)shouldSkipHeavy;
+- (NSUInteger)cleanupCacheNow;
+- (NSString *)statusText;
+- (void)setMasterOn:(BOOL)on;
+- (void)setDeepOn:(BOOL)on;
+- (void)setLevel:(NSInteger)level;
+- (BOOL)masterOn;
+- (BOOL)deepOn;
+- (NSInteger)level;
+@end
+
 @interface AntForestManager : NSObject <WKNavigationDelegate>
 
 +(AntForestManager *)sharedInstance;

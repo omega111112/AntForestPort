@@ -3512,6 +3512,12 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
     UIButton *logLimitRow = [self settingsButtonWithTitle:@"日志保留上限" detail:[NSString stringWithFormat:@"当前保留 %ld 条运行日志（可选 100–1000 条）", (long)mgrS.logRetentionLimit] icon:@"list.bullet" action:@selector(showLogRetentionPicker)];
+    // v6.0.0: 内存守护开关（默认开），点击左侧进详情调档位
+    BOOL mgOn60 = [[AFMemGuard511 shared] masterOn];
+    UIButton *memGuardRow = [self settingsButtonWithTitle:@"内存守护（峰值自动降级）" detail:@"内存紧张时自动清缓存并暂停耗内存任务，保留本人收能量" icon:@"memorychip.fill" action:@selector(showMemGuardDetail60)];
+    UISwitch *memGuardSwitch60 = [[UISwitch alloc] init]; memGuardSwitch60.on = mgOn60; memGuardSwitch60.translatesAutoresizingMaskIntoConstraints = NO;
+    [memGuardSwitch60 addTarget:self action:@selector(toggleMemGuard60:) forControlEvents:UIControlEventValueChanged];
+    [memGuardRow addSubview:memGuardSwitch60];
     self.logLimitRowButton = logLimitRow;
     
     [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow];
@@ -3562,7 +3568,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [exportRiskRow.topAnchor constraintEqualToAnchor:manualRow.bottomAnchor constant:12], [exportRiskRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [exportRiskRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [exportRiskRow.heightAnchor constraintEqualToConstant:70],
         [clearCacheRow.topAnchor constraintEqualToAnchor:exportRiskRow.bottomAnchor constant:12], [clearCacheRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [clearCacheRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [clearCacheRow.heightAnchor constraintEqualToConstant:70],
         [logLimitRow.topAnchor constraintEqualToAnchor:clearCacheRow.bottomAnchor constant:12], [logLimitRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [logLimitRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [logLimitRow.heightAnchor constraintEqualToConstant:70],
-        [logLimitRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [memGuardRow.topAnchor constraintEqualToAnchor:logLimitRow.bottomAnchor constant:12], [memGuardRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memGuardRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memGuardRow.heightAnchor constraintEqualToConstant:70],
+        [memGuardRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
         [nightSwitch.trailingAnchor constraintEqualToAnchor:nightRow.trailingAnchor constant:-18], [nightSwitch.centerYAnchor constraintEqualToAnchor:nightRow.centerYAnchor],
         [shutdownSwitch.trailingAnchor constraintEqualToAnchor:shutdownRow.trailingAnchor constant:-18], [shutdownSwitch.centerYAnchor constraintEqualToAnchor:shutdownRow.centerYAnchor],
@@ -4082,6 +4090,21 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)showRainGrant { afPushCard(self, [[AntForestRainGrantPanel alloc] init]); }
 // v6.0.0 好友黑名单入口
 - (void)showFriendBlacklist { afPushCard(self, [[AntForestBlacklistPanel alloc] init]); }
+// v6.0.0: 内存守护开关与详情
+- (void)toggleMemGuard60:(UISwitch *)sender {
+    [[AFMemGuard511 shared] setMasterOn:sender.on];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"内存守护 · 已%@", sender.on ? @"开启（峰值自动降级）" : @"关闭"]];
+}
+- (void)showMemGuardDetail60 {
+    AFMemGuard511 *g = [AFMemGuard511 shared];
+    NSString *msg = [NSString stringWithFormat:@"%@\n\n阈值档位：0宽松(40%%/120MB) 1标准(30%%/200MB) 2敏感(20%%/300MB)，当前 %ld。\n\n标准档：进程占用≥30%% 或 可用≤200MB，连续2次→轻量；连续30秒安全→恢复。轻量时暂停好友扫描/页面自动化，保留本人收能量。", [g statusText], (long)[g level]];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"🧠 内存守护" message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"宽松(0)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [g setLevel:0]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"标准(1)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [g setLevel:1]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"敏感(2)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [g setLevel:2]; }]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"完成" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
 - (void)toggleRPCCapture:(UISwitch *)sender {
     sRPCCaptureEnabled = sender.on;
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:kRPCCaptureDefaultsKey];
