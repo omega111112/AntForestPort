@@ -11,6 +11,10 @@
 #import "antforest/DebugTool/UIView+Toast.h"
 #import <mach/mach.h>
 
+// ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
+#define AF_BRAND_NAME   @"ZL专属版"
+#define AF_VERSION_TAG  @"v6.0.2"
+
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
     NSString *uid = [AntForestManager sharedInstance].myUserId;
@@ -3260,7 +3264,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     badgeIcon.translatesAutoresizingMaskIntoConstraints = NO;
 
     UILabel *verTitle = [[UILabel alloc] init];
-    verTitle.text = @"知遥专属版 · v3.4.0";
+    verTitle.text = [NSString stringWithFormat:@"%@ · %@", AF_BRAND_NAME, AF_VERSION_TAG];
     verTitle.font = [UIFont systemFontOfSize:18 weight:UIFontWeightBold];
     verTitle.textColor = afDeepTeal();
     verTitle.translatesAutoresizingMaskIntoConstraints = NO;
@@ -3727,7 +3731,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:donateRow];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4583,11 +4587,11 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     UIButton *versionButton = [UIButton buttonWithType:UIButtonTypeSystem];
     versionButton.translatesAutoresizingMaskIntoConstraints = NO;
 #if ENABLE_RAIN_CANVAS_PROBE
-    NSString *verTitle = @"当前版本：v3.4.0 能量雨画布探针版";
+    NSString *verTitle = [NSString stringWithFormat:@"当前版本：%@ 能量雨画布探针版", AF_VERSION_TAG];
 #elif ENABLE_PROBE_LOGS
-    NSString *verTitle = @"当前版本：v3.4.0 能量雨探针版";
+    NSString *verTitle = [NSString stringWithFormat:@"当前版本：%@ 能量雨探针版", AF_VERSION_TAG];
 #else
-    NSString *verTitle = @"当前版本：知遥专属版 · v3.4.0";
+    NSString *verTitle = [NSString stringWithFormat:@"当前版本：%@ · %@", AF_BRAND_NAME, AF_VERSION_TAG];
 #endif
     [versionButton setTitle:verTitle forState:UIControlStateNormal];
     [versionButton setTitleColor:afMutedColor() forState:UIControlStateNormal];
