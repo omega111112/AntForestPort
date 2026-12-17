@@ -10349,8 +10349,23 @@ static NSTimeInterval sLastManorSubFarmReceivedAt = 0;
     });
 }
 
+// v6.1.3: 小鸡睡觉时段（20:00~次日07:59，GMT+8）暂停庄园自动投喂。
+//   根因：睡觉中的小鸡不进食，饭盆恒为 foodInTrough=0、无倒计时 → 每次进庄园回包都判“空盆”，
+//   投喂后又 2.5s 强制重进 → 再次空盆 → 再投喂，形成高频死循环（日志几秒刷满200条 + 大量发包）。
+//   口径与 PortEntry.m 的 afSleepOn61/afSleepDate61 完全一致，读同一批 NSUserDefaults key。
+//   仅当「小鸡睡觉模块开」且「当前处于睡眠时段」时暂停；白天 08:00~19:59 逻辑完全不变。
+static BOOL afManorSleepPauseFeed61(void) {
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"]) return NO;
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    NSInteger h = [cal component:NSCalendarUnitHour fromDate:[NSDate date]];
+    return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
+}
+
 - (void)feedManorChicken {
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
+    // v6.1.3: 睡觉时段直接跳过投喂（双保险，防止其他路径直接调用本方法重新点燃循环）。
+    if (afManorSleepPauseFeed61()) return;
     NSInteger knownFoodStock = self.lastManorFoodStock;
     if (knownFoodStock > 0 && knownFoodStock < 180) {
         static NSTimeInterval lastLowFoodGuardLogAt = 0;
@@ -11517,8 +11532,26 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 }
             } else {
                 NSLog(@"🐔 [蚂蚁庄园·小鸡状态] 饭盆空闲 | 盆内:%ld/%ldg | 饲料存量:%ldg", (long)foodInTrough, (long)foodLimit, (long)foodStock);
+                // v6.1.3: 睡觉时段暂停投喂——从源头切断“空盆→投喂→2.5s强制重进→空盆”死循环。
+                //   睡眠中小鸡不进食、盆内恒0，投喂无效还高频发包；此处直接跳过投喂与强制重进调度。
+                //   日志按 5 分钟节流，避免刷屏（日志条目曾几秒打满 200 条）。
+                if (afManorSleepPauseFeed61()) {
+                    static NSTimeInterval lastSleepPauseLogAt61 = 0;
+                    NSTimeInterval sleepPauseNow61 = [[NSDate date] timeIntervalSince1970];
+                    if (sleepPauseNow61 - lastSleepPauseLogAt61 > 300.0) {
+                        lastSleepPauseLogAt61 = sleepPauseNow61;
+                        [self recordStage:@"蚂蚁庄园：小鸡睡觉时段，暂停自动投喂（睡觉不进食，避免空盆重复投喂）"];
+                    }
+                    return;
+                }
                 double feedDelay = didKickThief ? 1.5 : 0.2;
                 if (foodStock >= 180) {
+                    // v6.1.3 通用防刷屏兜底：若 feedAnimal 未生效导致盆内连续为0，最少间隔 30 秒才再发起下一轮
+                    //   “空盆投喂→2.5s强制重进→空盆”。正常投喂成功后盆内有粮会走 isEating 分支，不受影响。
+                    static NSTimeInterval lastEmptyFeedCycleAt61 = 0;
+                    NSTimeInterval emptyCycleNow61 = [[NSDate date] timeIntervalSince1970];
+                    if (emptyCycleNow61 - lastEmptyFeedCycleAt61 < 30.0) return;
+                    lastEmptyFeedCycleAt61 = emptyCycleNow61;
                     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：检测到小鸡在家且饭盆空闲（盆内 %ldg / 背包存量 %ldg），正在自动投喂 180g 饲料...", (long)foodInTrough, (long)foodStock]];
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(feedDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [self feedManorChicken];
