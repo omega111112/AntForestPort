@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.1.3"
+#define AF_VERSION_TAG  @"v6.1.4"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1386,24 +1386,42 @@ static void afRunDonate61(void) {
     NSInteger total = 0;
     for (NSDictionary *r in self.rankRows) total += [r[@"e"] integerValue];
     UILabel *h = [[UILabel alloc] init];
-    NSInteger afGiftG = [[NSUserDefaults standardUserDefaults] integerForKey:@"afTodayGiftEnergy"];
-    // v4.8.39: 把"今日总数里还没归进好友榜/赠能的那部分"直接标出来。
-    //   旧版本(<=v4.8.31)收巡护动物能量时只加今日总数, 于是出现 447 与 199+208=407 差 40,
-    //   看着像丢账。标成"未归类"后差额不再无解释; 新版巡护三处同写, 该值恒为 0。
-    NSInteger afUncatG4839 = 0; // v6.0.3：知遥版无 afp_collect_gram_ 分项统计，未归类差额不适用
-    h.numberOfLines = 2;
-    // v4.8.33: 表头按当前 tab 自适应——森友榜 tab 原先也写"好友榜合计/不进好友榜", 与实际数据不符。
+
+    // v6.1.4 分项对账：读每笔入账时打的来源标签，展示今日能量真实构成。
+    //   旧版表头那行"今日赠能/巡护 2843g"读的是一个只写不读的僵尸键——
+    //   该键全代码只被读取、从无写入，数字是历史残留的假值，本次已彻底移除。
+    NSUserDefaults *afHd61 = NSUserDefaults.standardUserDefaults;
+    NSDictionary *bd = [afHd61 dictionaryForKey:afPortStatsScopedKey(@"afTodayEnergyBreakdown61")] ?: @{};
+    NSInteger rain = [bd[@"rain"] integerValue];
+    NSInteger mole = [bd[@"mole"] integerValue];
+    NSInteger friendG = [bd[@"friend"] integerValue];
+    NSInteger reward = [bd[@"reward"] integerValue];
+    NSInteger animal = [bd[@"animal"] integerValue];
+    NSInteger selfG = [bd[@"self"] integerValue];
+    NSInteger sumBreakdown = rain + mole + friendG + reward + animal + selfG;
+    // 今日总和以内存统计为准（最准）；分项缺失部分(老数据/未打标签)归入"其它"兜底，
+    //   保证明细相加严格等于今日总和，不再出现"对不上"。
+    NSInteger todayTotal = [AntForestManager sharedInstance].todayCollectedEnergy;
+    NSInteger other = todayTotal - sumBreakdown;
+    if (other < 0) other = 0;
+
     NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
-    h.text = [NSString stringWithFormat:@"  共 %lu 位 · %@合计 %ld g\n  今日赠能/巡护 %ld g（单列 · 不进榜）%@", (unsigned long)self.rankRows.count, afRankName4833, (long)total, (long)afGiftG,
-        afUncatG4839 > 0 ? [NSString stringWithFormat:@" · 另 %ld g 未归类", (long)afUncatG4839] : @""];
-    h.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    NSMutableString *line2 = [NSMutableString stringWithFormat:@"今日 %ld g = 能量雨 %ld + 打地鼠 %ld + 好友 %ld", (long)todayTotal, (long)rain, (long)mole, (long)friendG];
+    if (reward > 0) [line2 appendFormat:@" + 领奖 %ld", (long)reward];
+    if (animal > 0) [line2 appendFormat:@" + 巡护 %ld", (long)animal];
+    if (selfG > 0) [line2 appendFormat:@" + 自己 %ld", (long)selfG];
+    if (other > 0) [line2 appendFormat:@" + 其它 %ld", (long)other];
+
+    h.numberOfLines = 3;
+    h.text = [NSString stringWithFormat:@"  共 %lu 位 · %@合计 %ld g（进榜=收好友能量）\n  %@", (unsigned long)self.rankRows.count, afRankName4833, (long)total, line2];
+    h.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
     h.textColor = [UIColor colorWithRed:0.06 green:0.62 blue:0.32 alpha:1.0];
     h.backgroundColor = [UIColor colorWithRed:0.91 green:0.97 blue:0.93 alpha:1.0];
     return h;
 }
 
 - (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
-    return 46;
+    return 62;
 }
 
 @end
@@ -3688,6 +3706,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【排行榜样式优化】v6.1.0 严格对齐 5.2：好友榜/森友榜恢复系统原生分段控件（iOS 原样、整段可点、切换可靠），去掉自绘按钮样式。",
                 @"【排行榜点击修复】v6.1.2 去除压在分段控件上方的导航栏大标题“收取排行榜”（点好几下的真正根因），切换回到原生 valueChanged（与5.2完全一致），外观与点击一次到位。",
                 @"【庄园投喂死循环修复】v6.1.3 小鸡睡觉时段（20:00~次日07:59）暂停自动投喂；另加空盆投喂30秒通用节流兜底，彻底切断“空盆→投喂→2.5s强制重进→空盆”高频死循环，避免日志刷屏与高频发包；白天正常投喂与小鸡睡觉不变。",
+                @"【榜单分项对账】v6.1.4 榜单表头改为真实分项：今日总和=能量雨+打地鼠+好友+领奖+巡护+其它，每笔入账当场打来源标签、分项之和严格等于今日统计；彻底移除从不写入的僵尸键 afTodayGiftEnergy（假“赠能/巡护 2843g”）；进榜仍只记收好友能量。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
             ]
         },

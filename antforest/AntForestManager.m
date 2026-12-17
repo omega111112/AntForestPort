@@ -26,10 +26,26 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// ===== v6.1.4 分项对账：每笔"今日能量"入账时旁路打来源标签，分项之和严格等于今日总和 =====
+// 设计原则：绝不改动 todayCollectedEnergy 本身的累加逻辑（已验证的统计口径保持原样），
+//   只在每处累加的同一位置，额外往分项字典的对应来源 +grams，保证 Σ分项 == 今日总和恒成立。
+// 分项键：rain 能量雨 / mole 打地鼠 / friend 好友气泡 / animal 保护地巡护 / reward 领奖等其它。
+// 持久化按 uid 作用域（切号不串味），并随跨天校验一起清零。
+static NSString * const kAfBreakdown61 = @"afTodayEnergyBreakdown61";
+static void afAddEnergyBreakdown61(NSInteger grams, NSString *source) {
+    if (grams <= 0 || source.length == 0) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *bk = afStatsScopedKey(kAfBreakdown61);
+    NSMutableDictionary *bd = [[d dictionaryForKey:bk] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSInteger prev = [bd[source] integerValue];
+    bd[source] = @(prev + grams);
+    [d setObject:bd forKey:bk];
+}
+
 // v6.0.4 修复：玩法收益(能量雨/打地鼠)统一入账入口。
 // 与"收取气泡能量"路径(今日累计)口径一致：先做跨天校验，再累加今日+累计并按 uid 作用域持久化。
 // 抽成单一函数避免两处结算各写一遍导致口径漂移；grams<=0 直接忽略。
-static void afAddPlayEnergy61(NSInteger grams) {
+static void afAddPlayEnergy61(NSInteger grams, NSString *source) {
     if (grams <= 0) return;
     AntForestManager *mgr61 = [AntForestManager sharedInstance];
     [mgr61 checkAndResetTodayEnergyIfNeeded];
@@ -39,6 +55,7 @@ static void afAddPlayEnergy61(NSInteger grams) {
     [d61 setInteger:mgr61.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
     [d61 setInteger:mgr61.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
     [d61 synchronize];
+    afAddEnergyBreakdown61(grams, source); // v6.1.4 分项旁路：来源由调用点显式传入
 }
 
 // ===== v6.0.0 移植：限流信号软降温（来源 v5.2.3，只保留短时降速，不引入当天全局熔断）=====
@@ -1767,6 +1784,7 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
         self.todayCollectedEnergy = 0;
         [defaults setInteger:0 forKey:kToday60];
         [defaults setObject:today forKey:kDate60];
+        [defaults removeObjectForKey:afStatsScopedKey(kAfBreakdown61)]; // v6.1.4 分项字典随跨天清零，避免累积
         if (savedDate.length) {
             [defaults removeObjectForKey:@"oceanLimitReachedToday"];
             [defaults removeObjectForKey:@"oceanCleanedFriendsToday"];
@@ -4386,7 +4404,8 @@ static NSString *sPendingEnergyRainGrantName = nil;
         if (isOk) {
             NSInteger gained = [data[@"saveEnergy"] integerValue] > 0 ? [data[@"saveEnergy"] integerValue] : sPendingEnergyRainSum;
             // v6.0.4: 玩法收益计入今日/累计统计(此前只记日志导致"今日=0")。
-            afAddPlayEnergy61(gained);
+            // v6.1.4: 传来源标签 rain, 供榜单表头分项对账。
+            afAddPlayEnergy61(gained, @"rain");
             [self recordStage:[NSString stringWithFormat:@"能量雨：后台自动满分收取成功，获得 %ldg 绿色能量（今日累计 %ldg）", (long)gained, (long)self.todayCollectedEnergy]];
         }
         sPendingEnergyRainSum = 0;
@@ -4557,7 +4576,8 @@ static BOOL sWhackMoleInProgress = NO;
         if (isOk) {
             NSInteger totalEnergy = [data[@"totalEnergy"] integerValue];
             // v6.0.4: 玩法收益计入今日/累计统计(此前只记日志导致"今日=0")。
-            afAddPlayEnergy61(totalEnergy);
+            // v6.1.4: 传来源标签 mole, 供榜单表头分项对账。
+            afAddPlayEnergy61(totalEnergy, @"mole");
             [self recordStage:[NSString stringWithFormat:@"打地鼠：后台 6 秒拼手速结算成功，共获得 %ldg 绿色能量（今日累计 %ldg）", (long)totalEnergy, (long)self.todayCollectedEnergy]];
         } else {
             [self recordStage:@"打地鼠：后台 6 秒拼手速本轮已结束"];
@@ -7564,6 +7584,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         [defaultsE setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
                         [defaultsE setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                         [defaultsE synchronize];
+                        afAddEnergyBreakdown61(energyGram, @"reward"); // v6.1.4 分项旁路：领奖类
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】获得 %ldg 能量（今日累计 %ldg）", cardName, (long)energyGram, (long)self.todayCollectedEnergy]];
                     } else {
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】已刮开", cardName]];
@@ -15675,6 +15696,10 @@ static BOOL sAFLogFlushScheduled = NO;
                 ? [NSString stringWithFormat:@"成功收取自己能量：%ld g（今日累计 %ld g）", (long)energy.integerValue, (long)self.todayCollectedEnergy]
                 : [NSString stringWithFormat:@"成功收取%@的能量：%ld g（今日累计 %ld g）", source, (long)energy.integerValue, (long)self.todayCollectedEnergy]);
         [self recordStage:message];
+        // v6.1.4 分项旁路：按来源分流——保护地/能量雨动物→animal，自己→self，好友气泡→friend。
+        //   保证每一笔今日总和累加都有对应分项，Σ分项 == 今日总和。
+        NSString *afBkSrc61 = isAnimalEnergy ? @"animal" : (isSelf ? @"self" : @"friend");
+        afAddEnergyBreakdown61(energy.integerValue, afBkSrc61);
         // v6.0.3 好友能量榜：按好友 uid 记账（内部独立开关默认关，关闭时零开销返回）
         [self afRecordFriendRank61ForUser:userId energy:energy.integerValue isSelf:isSelf isAnimal:isAnimalEnergy];
         // 好友能量正常收取成功时，自动清零风控/繁忙连续命中计数
@@ -16520,6 +16545,7 @@ static BOOL sAFLogFlushScheduled = NO;
                     [defaults setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
                     [defaults setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                     [defaults synchronize];
+                    afAddEnergyBreakdown61(collected, @"animal"); // v6.1.4 分项旁路：保护地巡护
                     [self recordStage:[NSString stringWithFormat:@"收取 · 保护地巡护动物能量球已成功收取：%ldg（今日累计 %ldg）", (long)collected, (long)self.todayCollectedEnergy]];
                 } else if ([resResultCode isEqualToString:@"ENERGY_CAN_NOT_COLLECT"] || 
                            [resResultCode isEqualToString:@"ENERGY_HAS_COLLECTED"] || 
