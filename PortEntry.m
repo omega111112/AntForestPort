@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.0.2"
+#define AF_VERSION_TAG  @"v6.0.3"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1233,6 +1233,648 @@ static void afRunDonate61(void) {
         }
     });
 }
+
+
+
+// ========== v6.0.3 移植模块：小鸡睡觉 + 好友能量榜 ==========
+@interface AntForestFriendRankPanel61 : UIViewController <UITableViewDataSource, UITableViewDelegate>
+@property (nonatomic, strong) UISegmentedControl *segment;
+@property (nonatomic, strong) UITableView *tableView;
+@property (nonatomic, strong) NSArray *rankRows;
+@end
+
+@implementation AntForestFriendRankPanel61
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    // v4.7.35: App 从后台回前台时，面板可能仍开着且 rankRows 缓存了跨天前的数据，自动重载一次。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadRank) name:UIApplicationDidBecomeActiveNotification object:nil];
+    self.view.backgroundColor = [UIColor colorWithRed:0.96 green:0.98 blue:0.96 alpha:1.0];
+    self.title = @"收取排行榜";
+
+    UIView *grabber = [[UIView alloc] init];
+    grabber.backgroundColor = [UIColor systemGray3Color];
+    grabber.layer.cornerRadius = 3;
+    grabber.translatesAutoresizingMaskIntoConstraints = NO;
+
+    // v4.8.33: 入口已由"PK榜"更名为"森友能量榜", tab 文案同步, 避免用户以为是两个不同榜单。
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"好友榜", @"森友榜"]];
+    seg.selectedSegmentIndex = 0;
+    [seg addTarget:self action:@selector(switchRank:) forControlEvents:UIControlEventValueChanged];
+    seg.translatesAutoresizingMaskIntoConstraints = NO;
+    self.segment = seg;
+
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = @"仅展示今日实际收取过能量的好友";
+    hint.font = [UIFont systemFontOfSize:12];
+    hint.textColor = [UIColor secondaryLabelColor];
+    hint.textAlignment = NSTextAlignmentCenter;
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UITableView *tv = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
+    tv.dataSource = self;
+    tv.delegate = self;
+    tv.rowHeight = 54;
+    tv.backgroundColor = [UIColor clearColor];
+    tv.tableFooterView = [UIView new];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    self.tableView = tv;
+
+    [self.view addSubview:grabber];
+    [self.view addSubview:seg];
+    [self.view addSubview:hint];
+    [self.view addSubview:tv];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [grabber.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:10],
+        [grabber.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [grabber.widthAnchor constraintEqualToConstant:44], [grabber.heightAnchor constraintEqualToConstant:6],
+        [seg.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:16],
+        [seg.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [seg.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [hint.topAnchor constraintEqualToAnchor:seg.bottomAnchor constant:10],
+        [hint.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [hint.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [tv.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:10],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:0],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:0],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:0],
+    ]];
+    [self loadRank];
+}
+
+- (void)switchRank:(UISegmentedControl *)sender {
+    [self loadRank];
+}
+
+- (void)loadRank {
+    // v4.7.35: 打开榜单前先做跨天校验——凌晨跨天后若尚未收取，持久键里仍是昨天的榜单残留。
+    //  checkAndResetTodayEnergyIfNeeded 幂等（按 todayCollectedEnergyDate 判跨天），同一天不误清。
+    [[AntForestManager sharedInstance] checkAndResetTodayEnergyIfNeeded];
+    // v4.8.60: 删除 loadRank 双向归位迁移整段——彻底回退到 v3.2.43 行为:
+    //   面板打开时直接读两榜持久键展示, 不再用动态队伍名单反复归位历史能量。
+    //   跨天由 checkAndResetTodayEnergyIfNeeded 正常清零, 不依赖迁移。
+    NSString *key = (self.segment.selectedSegmentIndex == 0) ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
+    NSDictionary *raw = [[NSUserDefaults standardUserDefaults] dictionaryForKey:key] ?: @{};
+    NSMutableArray *rows = [NSMutableArray array];
+    [raw enumerateKeysAndObjectsUsingBlock:^(id uid, id obj, BOOL *stop) {
+        if (![obj isKindOfClass:NSDictionary.class]) return;
+        // v4.8.60: 删除森友榜显示剔除——彻底回退到 v3.2.43: 记账时进哪个榜就显示在哪,
+        //   面板只读对应键, 不再二次过滤。
+        NSInteger grams = [obj[@"e"] integerValue];
+        if (grams <= 0) return;
+        // v4.7.76: 兜底剔除自己——写入/捕获时 myUserId 未就绪会把本人当好友记入榜单，显示层按 uid 再过滤一次
+        NSString *afRankSelfUid76 = AntForestManager.sharedInstance.myUserId ?: ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+        if ([uid isKindOfClass:NSString.class] && [(NSString *)uid isEqualToString:afRankSelfUid76]) return;
+        NSString *name = [obj[@"n"] isKindOfClass:NSString.class] ? obj[@"n"] : @"好友";
+        // v3.2.51: 历史排行榜记录名为"好友"占位时, 用 uid 实时回查 friendsName 补真名(当前数据立即生效)。
+        if ([name isEqualToString:@"好友"] && [uid isKindOfClass:NSString.class]) {
+            id afLiveContact = AntForestManager.sharedInstance.friendsName[uid];
+            NSString *afLiveName = nil;
+            if ([afLiveContact isKindOfClass:NSString.class]) afLiveName = (NSString *)afLiveContact;
+            else afLiveName = [AntForestManager extractNameFromDictionary:afLiveContact];
+            if (afLiveName.length && ![afLiveName isEqualToString:@"好友"]) name = afLiveName;
+        }
+        [rows addObject:@{@"n": name, @"e": @(grams)}];
+    }];
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        return [b[@"e"] compare:a[@"e"]];
+    }];
+    self.rankRows = rows;
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return self.rankRows.count;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    static NSString *cid = @"afFriendRankCell";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cid];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:cid];
+    NSDictionary *row = self.rankRows[indexPath.row];
+    NSInteger rank = indexPath.row + 1;
+    NSString *badge = [NSString stringWithFormat:@"%ld", (long)rank];
+    cell.textLabel.text = [NSString stringWithFormat:@"%@  %@", badge, row[@"n"]];
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld g", (long)[row[@"e"] integerValue]];
+    cell.detailTextLabel.textColor = [UIColor colorWithRed:0.06 green:0.62 blue:0.32 alpha:1.0];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+- (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
+    NSInteger total = 0;
+    for (NSDictionary *r in self.rankRows) total += [r[@"e"] integerValue];
+    UILabel *h = [[UILabel alloc] init];
+    NSInteger afGiftG = [[NSUserDefaults standardUserDefaults] integerForKey:@"afTodayGiftEnergy"];
+    // v4.8.39: 把"今日总数里还没归进好友榜/赠能的那部分"直接标出来。
+    //   旧版本(<=v4.8.31)收巡护动物能量时只加今日总数, 于是出现 447 与 199+208=407 差 40,
+    //   看着像丢账。标成"未归类"后差额不再无解释; 新版巡护三处同写, 该值恒为 0。
+    NSInteger afGramG4839 = [[NSUserDefaults standardUserDefaults] integerForKey:
+        [NSString stringWithFormat:@"afp_collect_gram_%@", afSleepDate61()]];
+    NSInteger afUncatG4839 = [AntForestManager sharedInstance].todayCollectedEnergy - afGramG4839;
+    if (afUncatG4839 < 0) afUncatG4839 = 0;
+    h.numberOfLines = 2;
+    // v4.8.33: 表头按当前 tab 自适应——森友榜 tab 原先也写"好友榜合计/不进好友榜", 与实际数据不符。
+    NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
+    h.text = [NSString stringWithFormat:@"  共 %lu 位 · %@合计 %ld g\n  今日赠能/巡护 %ld g（单列 · 不进榜）%@", (unsigned long)self.rankRows.count, afRankName4833, (long)total, (long)afGiftG,
+        afUncatG4839 > 0 ? [NSString stringWithFormat:@" · 另 %ld g 未归类", (long)afUncatG4839] : @""];
+    h.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    h.textColor = [UIColor colorWithRed:0.06 green:0.62 blue:0.32 alpha:1.0];
+    h.backgroundColor = [UIColor colorWithRed:0.91 green:0.97 blue:0.93 alpha:1.0];
+    return h;
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForHeaderInSection:(NSInteger)section {
+    return 46;
+}
+
+@end
+
+// ===== v6.0.3 小鸡睡觉（端到端验证+3次封顶，移植自 v5.2.3，方法名加 61 后缀避免冲突）=====
+// 设计：独立开关默认关；20:00~次日07:59 生效；发包后回读 countDown/hasSleepToday/sleepStatus 才认成功；
+//       失败 3 次/天封顶；跳过日志不去重。全部逻辑走庄园 manorBridge，不碰森林首页发包。
+static NSString *afSleepDate61(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    return [fmt stringFromDate:[NSDate date]];
+}
+static BOOL afSleepOn61(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
+}
+// 轻量任务决策记账（对齐 v5.2.3 recordTaskDecision 口径，独立 key 不污染知遥版任务历史）
+static void afSleepDecision61(NSString *scene, NSString *result, NSString *reason) {
+    if (!scene.length) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = [@"afSleepDecision61_" stringByAppendingString:afSleepDate61()];
+    NSMutableArray *arr = [[d arrayForKey:key] mutableCopy] ?: [NSMutableArray array];
+    [arr addObject:[NSString stringWithFormat:@"%@ | %@ | %@", scene, result, (reason.length ? reason : @"-")]];
+    if (arr.count > 120) [arr removeObjectsInRange:NSMakeRange(0, arr.count - 120)];
+    [d setObject:arr forKey:key];
+}
+
+
+@interface AntForestManager (ChickenSleep61)
+- (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge;
+- (void)afCacheChickenSleep61:(NSDictionary *)raw;
+- (void)afChickenSleepFallback61;
+- (void)afHandleSleepVerify61:(NSDictionary *)raw;
+- (void)afHandleChickenSleepResult61:(NSDictionary *)raw;
+- (void)afChickenSleepTick61;
+@end
+
+
+@implementation AntForestManager (ChickenSleep61)
+static __weak PSDJsBridge *sSleepBridge523 = nil;
+static NSTimeInterval sSleepPending524 = 0;
+static BOOL sSleepPendingCross524 = NO;
+static NSTimeInterval sSleepVerifyPending527 = 0;
+static BOOL sSleepAwaitFamily525 = NO;
+static NSString *sSleepAwaitDay525 = nil;
+static __weak PSDJsBridge *sSleepAwaitBridge525 = nil;
+static NSString *sSleepAwaitUrl525 = nil;
+
+static NSString *afSleepFind61(id o, NSString *key, NSInteger depth) {
+    if (!o || depth > 4) return @"";
+    if ([o isKindOfClass:NSDictionary.class]) {
+        NSDictionary *dd525 = (NSDictionary *)o;
+        id v = dd525[key];
+        if ([v isKindOfClass:NSString.class] && [((NSString *)v) length]) return v;
+        if ([v isKindOfClass:NSNumber.class]) return [v stringValue];
+        // v5.1.54: allKeys 顺序无保证 → 同名 key 埋在多个子字典时可能取到随机来源(结果不可复现)。
+        //   改成"业务字段优先 + 其余按字典序"固定遍历, 同一份回包永远取到同一个值。
+        NSArray *pri525 = @[@"subFarmVO", @"familyInfo", @"loveCabinInfo", @"ownAnimal",
+                            @"sleepInfo", @"sleepNotifyInfo", @"farmInfo", @"groupInfo", @"cabinInfo"];
+        for (NSString *pk525 in pri525) {
+            id pv525 = dd525[pk525];
+            if (!pv525) continue;
+            NSString *r = afSleepFind61(pv525, key, depth + 1);
+            if (r.length) return r;
+        }
+        for (NSString *k in [dd525.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+            if ([pri525 containsObject:k]) continue;
+            NSString *r = afSleepFind61(dd525[k], key, depth + 1);
+            if (r.length) return r;
+        }
+    } else if ([o isKindOfClass:NSArray.class]) {
+        for (id x in (NSArray *)o) {
+            NSString *r = afSleepFind61(x, key, depth + 1);
+            if (r.length) return r;
+        }
+    }
+    return @"";
+}
+
+static BOOL afSleepBridgeAlive61(id b) {
+    if (!b) return NO;
+    @try {
+        if ([b respondsToSelector:@selector(contentView)]) {
+            id cv = ((id (*)(id, SEL))objc_msgSend)(b, @selector(contentView));
+            if (!cv) return NO;
+            if ([cv respondsToSelector:@selector(webView)]) {
+                id wv = ((id (*)(id, SEL))objc_msgSend)(cv, @selector(webView));
+                if (!wv) return NO;
+            }
+        }
+        return YES;
+    } @catch (__unused NSException *e) { return NO; }
+}
+
+static void afSleepSkip61(NSString *why) {
+    if (!why.length) why = @"未知";
+    NSUserDefaults *d522 = NSUserDefaults.standardUserDefaults;
+    NSString *k522 = [NSString stringWithFormat:@"afSleepSkip61_%@_%@", afSleepDate61(), why];
+    [d522 setBool:YES forKey:k522];
+    afSleepDecision61(@"小鸡睡觉", @"跳过", why);
+    // v5.1.30: 跳过原因改走 recordStage(普通日志可见) —— 之前只写 detail 行,
+    //   用户导出的日志不含 detail, 于是"模块未启用"等跳过完全看不到, 才一直误以为在尝试。
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🐣 小鸡睡觉：跳过（%@）", why]];
+}
+
+- (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge {
+    if (!self.enableAutoManor) { afSleepSkip61(@"蚂蚁庄园开关关闭"); return; }
+    if (!afSleepOn61()) { afSleepSkip61(@"小鸡睡觉模块未启用"); return; }
+    NSCalendar *cal518 = [NSCalendar currentCalendar];
+    NSDateComponents *cc518 = [cal518 components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
+    NSInteger hm518 = cc518.hour * 60 + cc518.minute;
+    // v5.1.19: 睡眠时段放宽为 20:00~次日07:59(对齐安卓 20:01 睡590分钟跨到早上);
+    //   白天 08:00~19:59 完全不动作。hm>=1200(20:00-23:59) 或 hm<480(00:00-07:59) 才睡。
+    if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
+    NSString *day518 = afSleepDate61();
+    NSString *dk518 = [NSString stringWithFormat:@"afChickenSleep518_%@", day518];
+    // v5.1.25: 当日锁不再"睡过就锁死全天" —— 23:26 日志实证: 22:53 在爱心小屋(个人)睡成功后
+    //   dk518=YES, 之后整晚每次 tick 都在这里静默 return, 家庭别墅一次都没被尝试过。
+    //   现按模式判定: ①已睡家庭 → 直接结束; ②已睡个人 → 允许"升级重睡家庭"一次(今日仅一次)。
+    NSUserDefaults *u525 = NSUserDefaults.standardUserDefaults;
+    BOOL sleptToday525 = [u525 boolForKey:dk518];
+    BOOL upgradeFamily525 = NO;
+    if (sleptToday525) {
+        NSString *mm525 = [u525 stringForKey:@"afSleepModeDay525"] ?: @"";
+        if (!mm525.length) mm525 = @"personal";   // 旧版没记模式; 22:53 那次睡的是个人小屋, 按 personal 处理
+        if ([mm525 isEqualToString:@"family"]) return;
+        // v5.1.26: key 换 526 —— 用户今天已被 v5.1.25 用掉"升级一次", 不换 key 装上也不再试
+        NSString *uk525 = [NSString stringWithFormat:@"afSleepUpgrade527_%@", day518];
+        if ([u525 boolForKey:uk525]) return;
+        [u525 setBool:YES forKey:uk525];
+        [u525 synchronize];
+        upgradeFamily525 = YES;
+        [self recordStage:@"🐣 小鸡睡觉：已在爱心小屋睡过 → 本次尝试升级到家庭别墅（今日一次）"];
+        [self recordStage:@"小鸡睡觉：升级重睡（个人小屋 → 亲密家庭，今日仅一次）"];
+    }
+    // v5.1.24: 桥必须存活且优先"庄园页" —— antfarm.* 只在庄园容器放行。
+    //   旧版 manorBridge 若失效就直接 fallback 森林首页, 而森林首页不放行 antfarm.*
+    //   → 消息被 H5 静默拒绝(无抓包/无回包), 却仍打印"已睡", 这就是"既没睡家庭也没睡小屋"的真相。
+    PSDJsBridge *b518 = (PSDJsBridge *)bridge;
+    if (!b518 || !afSleepBridgeAlive61(b518)) b518 = (PSDJsBridge *)self.manorBridge;
+    BOOL afCrossContainer524 = NO;
+    if (!b518 || !afSleepBridgeAlive61(b518)) {
+        b518 = (PSDJsBridge *)self.jsBridge;   // 跨容器尝试: 保留机会, 但会由 4s 回包确认判死
+        afCrossContainer524 = YES;
+    }
+    if (!b518) b518 = (PSDJsBridge *)self.rewardTaskBridge;
+    if (!b518) { afSleepSkip61(@"无JS Bridge（未进森林/庄园页）"); return; }
+    NSDictionary *data518 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : (raw ?: @{});
+    NSDictionary *sub518 = [data518[@"subFarmVO"] isKindOfClass:NSDictionary.class] ? data518[@"subFarmVO"] : data518;
+    NSDictionary *own518 = [data518[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? data518[@"ownAnimal"] : nil;
+    NSString *gid518 = [NSString stringWithFormat:@"%@", sub518[@"groupId"] ?: (own518[@"groupId"] ?: (data518[@"groupId"] ?: @""))];
+    if ([gid518 isEqualToString:@"(null)"]) gid518 = @"";
+    NSString *space518 = [NSString stringWithFormat:@"%@", own518[@"spaceType"] ?: (data518[@"spaceType"] ?: @"")];
+    if ([space518 isEqualToString:@"(null)"]) space518 = @"";
+    // v5.1.22: raw 里没有家庭信息时(串行 tick/森林首页触发)用 queryLoveCabin 回包缓存补全
+    if (!space518.length) space518 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveSpace522"] ?: @"";
+    if (!gid518.length) gid518 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveGroup522"] ?: @"";
+    // v5.1.23: 家庭别墅优先 —— 安卓 Sesame-GR(AntFarm.animalSleepNow) 用 queryLoveCabin 顶层 groupId
+    //   判定"在亲密家庭"; 旧版只认 spaceType==ChickFamily(该字段只在家庭页回包里出现, 森林首页/串行tick
+    //   永远取不到), 于是即便用户在亲密家庭里, 也一直睡了个人小屋。groupId 存在即视为家庭, spaceType 仅作补充。
+    BOOL family518 = (gid518.length > 0) || [space518 isEqualToString:@"ChickFamily"];
+    // v5.1.24: url 必须与桥"当前页面"一致 —— manorH5Url 只记最后一次进庄园的 URL, 而庄园有
+    //   66666674.h5app 与 180020010001247569 两层页面(探针实证两层都在发 enterFarm), 一旦与桥当前页
+    //   不符, _doFlushMessageQueue 会把消息投给不存在的页面 → 静默丢弃(同样表现为无抓包/无回包)。
+    NSString *url518 = [self effectiveUrlForBridge:b518];
+    if (!url518.length) url518 = self.manorH5Url;
+    if (!url518.length) url518 = @"https://66666674.h5app.alipay.com/www/index.html";
+    NSString *uid518 = self.myUserId.length ? self.myUserId : @"";
+    NSString *ts518 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    // v5.1.26: 家庭 ID 的权威来源是 enterFamily / queryFamilyInfo, 不是 queryLoveCabin。
+    //   用户 23:41 反馈"日志说不在亲密家庭, 但实际在" ⇒ queryLoveCabin 对部分账号根本不回 groupId,
+    //   只回 ownAnimal/sleepNotifyInfo, 于是永远判成"不在家庭"→ 只能睡爱心小屋。
+    //   安卓 Sesame-GR(AntFarm.family) 正是用 enterFamily 回包的顶层 groupId 落 ownerGroupId,
+    //   queryLoveCabin(getFamilyGroupId) 仅在帮喂好友时作备用。两个都发, 都是 NORMAL/H5, 无副作用。
+    NSString *famJs526 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.enterFamily\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"fromAnn\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_fam526_%@.%@\"}]", ts518, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:b518 message:famJs526 url:url518];
+    NSString *famQ526 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryFamilyInfo\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_famq526_%@.%@\"}]", ts518, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:b518 message:famQ526 url:url518];
+    // 前置 queryLoveCabin（安卓是先查 canSleep 后睡）
+    NSString *qa518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepq518_%@.%@\"}]", uid518, ts518, [AntForestManager getNumberRandom:12]];
+    afSleepDecision61(@"小鸡睡觉", @"执行", family518 ? @"家庭小屋·queryLoveCabin→sleep" : @"个人小屋·queryLoveCabin→sleep");
+    [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：开始（%@，groupId=%@）", (family518 ? @"亲密家庭" : @"个人小屋"), (gid518.length ? gid518 : @"-")]];
+    [self safeFlushBridge:b518 message:qa518 url:url518];
+    __weak typeof(self) weakSelf = self;
+    // v5.1.26: 1.0s -> 2.8s —— 现在要等 queryLoveCabin + enterFamily + queryFamilyInfo 三个回包,
+    //   1s 常常只到第一个, groupId 还没写进缓存就发 sleep, 又会睡成爱心小屋。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self2 = weakSelf; if (!self2) return;
+        // v5.1.23: queryLoveCabin 回包刚写入缓存(比 1s 前的 raw 新), 以缓存为准改判家庭别墅。
+        //   旧版在发 query 之前就把 family518 定死, 森林首页/串行tick 拿不到 spaceType 时永远走个人小屋。
+        NSString *gidNow523 = gid518.length ? gid518 : ([NSUserDefaults.standardUserDefaults stringForKey:@"afLoveGroup522"] ?: @"");
+        BOOL familyNow523 = (gidNow523.length > 0);
+        // v5.1.25: 升级重睡时若 queryLoveCabin 仍没给 groupId, 直接放弃(不再重复睡个人小屋),
+        //   并把"不在亲密家庭"这个真实原因写进消息列表 —— 用户不用再猜。
+        if (upgradeFamily525 && !familyNow523) {
+            [self2 recordStage:@"小鸡睡觉：升级重睡未取到 groupId —— 账号不在亲密家庭, 保持个人小屋"];
+            [self2 recordStage:@"🐣 小鸡睡觉：无法升级家庭别墅（enterFamily / queryFamilyInfo / queryLoveCabin 均未返回 groupId）"];
+            [NSUserDefaults.standardUserDefaults setObject:@"personal" forKey:@"afSleepModeDay525"];
+            [NSUserDefaults.standardUserDefaults synchronize];
+            return;
+        }
+        if (familyNow523 != family518) {
+            [self2 recordStage:[NSString stringWithFormat:@"小鸡睡觉：按 queryLoveCabin 回包改判为%@（groupId=%@）",
+                (familyNow523 ? @"亲密家庭" : @"个人小屋"), (gidNow523.length ? gidNow523 : @"-")]];
+        }
+        // v5.1.22: 对标 Sesame-GR —— queryLoveCabin 明确 canSleep=0 时不再硬发 sleep
+        NSUserDefaults *uc522 = NSUserDefaults.standardUserDefaults;
+        NSString *cd522 = [uc522 stringForKey:@"afLoveCanSleepDay522"];
+        // v5.1.25: 升级重睡时必须忽略 canSleep=0 —— 当天已睡过的账号 canSleep 必然为 0,
+        //   若仍按它拦截, "升级家庭"这条路径永远走不到(这正是 22:53 之后整晚没日志的另一半原因)。
+        if (!upgradeFamily525 && [cd522 isEqualToString:afSleepDate61()] && ![uc522 boolForKey:@"afLoveCanSleep522"]) {
+            afSleepDecision61(@"小鸡睡觉", @"跳过", @"服务端 canSleep=0");
+            [self2 recordStage:@"小鸡睡觉：服务端返回 canSleep=0（今日不可睡），已放弃"];
+            return;
+        }
+        // v5.1.23: 家庭别墅优先; 只有 groupId 为空(不在亲密家庭)才退回个人小屋
+        NSString *args518 = familyNow523
+            ? [NSString stringWithFormat:@"[{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}]", gidNow523]
+            : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
+        // 记录本次模式与桥: 家庭下发失败时由 afHandleChickenSleepResult61 原地回退个人小屋补睡
+        [NSUserDefaults.standardUserDefaults setObject:(familyNow523 ? @"family" : @"personal") forKey:@"afSleepLastMode523"];
+        sSleepBridge523 = b518; sSleepUrl523 = url518;
+        // v5.1.25: 这次若只能睡个人小屋, 记住桥与 URL; queryLoveCabin 回包一到立即补发家庭 sleep
+        // v5.1.26: 首次就睡个人小屋时也留一条可见说明, 避免用户以为"又静默失败"
+        if (!familyNow523) {
+            NSString *pz526 = [NSString stringWithFormat:@"afSleepPersonalHint527_%@", day518];
+            NSUserDefaults *uz526 = NSUserDefaults.standardUserDefaults;
+            if (![uz526 boolForKey:pz526]) {
+                [uz526 setBool:YES forKey:pz526];
+                [uz526 synchronize];
+                [self2 recordStage:@"🛌 小鸡睡觉：本次睡爱心小屋（未取到家庭 ID，见上方「家庭信息」诊断）"];
+            }
+        }
+        sSleepAwaitFamily525 = !familyNow523;
+        sSleepAwaitDay525 = day518;
+        sSleepAwaitBridge525 = b518;
+        sSleepAwaitUrl525 = url518;
+        NSString *a518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]", args518, ts518, [AntForestManager getNumberRandom:12]];
+        [self2 safeFlushBridge:b518 message:a518 url:url518];
+        // v5.1.22: 只在真正发出 sleep 后才占当日名额; 回包失败会由 afHandleChickenSleepResult61 放开重试
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk518];
+        // v5.1.24: 不再"发出即报已睡" —— 先挂 4s 回包确认, 收到 rpc_manor_sleepdo518_ 成功回包才报。
+        sSleepPending524 = [[NSDate date] timeIntervalSince1970];
+        sSleepPendingCross524 = afCrossContainer524;
+        [self2 recordStage:[NSString stringWithFormat:@"小鸡睡觉：sleep 已发出（%@ / 桥=%@ / url=%@ / 家庭=%@）",
+            (familyNow523 ? @"亲密家庭" : @"个人小屋"),
+            (afCrossContainer524 ? @"森林首页·跨容器" : @"庄园页"),
+            ([url518 length] > 56 ? [[url518 substringToIndex:56] stringByAppendingString:@"…"] : url518),
+            (gidNow523.length ? gidNow523 : @"-")]];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (sSleepPending524 <= 0) return;             // 已收到回包(成功或失败), 由回包分支处理
+            sSleepPending524 = 0;
+            // 无回包 = 消息没被执行。放开当日额度, 下次进庄园(拿到庄园桥)时自动补睡。
+            [NSUserDefaults.standardUserDefaults setBool:NO forKey:
+                [NSString stringWithFormat:@"afChickenSleep518_%@", afSleepDate61()]];
+            [NSUserDefaults.standardUserDefaults synchronize];
+            [[AntForestManager sharedInstance] recordStage:(sSleepPendingCross524
+                ? @"⏭ 小鸡睡觉：森林首页跨容器发包未被接收（需先进一次蚂蚁庄园）"
+                : @"⏭ 小鸡睡觉：庄园页发包 4s 无回包，已放开额度待重试")];
+            [[AntForestManager sharedInstance] recordStage:(sSleepPendingCross524
+                ? @"小鸡睡觉：跨容器无回包 —— 森林首页不放行 antfarm.sleep（探针实证），必须由庄园页发出"
+                : @"小鸡睡觉：庄园页 4s 无回包 —— 桥可能已销毁, 下次 enterFarm 回包重试")];
+        });
+    });
+}
+
+- (void)afCacheChickenSleep61:(NSDictionary *)raw {
+    if (![raw isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *d522 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    if (![d522 isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *own522 = [d522[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? d522[@"ownAnimal"] : nil;
+    NSDictionary *nt522 = [d522[@"sleepNotifyInfo"] isKindOfClass:NSDictionary.class] ? d522[@"sleepNotifyInfo"] : nil;
+    NSUserDefaults *u522 = NSUserDefaults.standardUserDefaults;
+    NSString *space522 = [NSString stringWithFormat:@"%@", d522[@"spaceType"] ?: (own522[@"spaceType"] ?: @"")];
+    if ([space522 isEqualToString:@"(null)"]) space522 = @"";
+    // v5.1.25: 递归取 groupId —— 旧版只认顶层与 ownAnimal.groupId, 回包把 groupId 埋在
+    //   subFarmVO / familyInfo / loveCabinInfo 时一律取空, 于是永远判"不在亲密家庭"→ 只能睡个人小屋。
+    NSString *gid522 = afSleepFind61(d522, @"groupId", 0);
+    if ([gid522 isEqualToString:@"(null)"]) gid522 = @"";
+    if (space522.length) [u522 setObject:space522 forKey:@"afLoveSpace522"];
+    if (gid522.length) {
+        [u522 setObject:gid522 forKey:@"afLoveGroup522"];
+        // v5.1.26: 记录来源 —— 诊断里显示 groupId 是哪个接口给的(enterFamily / queryFamilyInfo / queryLoveCabin)
+        NSString *src526 = [NSString stringWithFormat:@"%@", raw[@"callbackId"] ?: (raw[@"operationType"] ?: @"")];
+        if (src526.length) [u522 setObject:src526 forKey:@"afLoveGidSrc526"];
+    }
+    if (nt522) {
+        id cs522 = nt522[@"canSleep"];
+        BOOL can522 = [cs522 respondsToSelector:@selector(boolValue)] ? [cs522 boolValue] : YES;
+        [u522 setBool:can522 forKey:@"afLoveCanSleep522"];
+        [u522 setObject:afSleepDate61() forKey:@"afLoveCanSleepDay522"];
+    }
+    // v5.1.25: 每天一条"家庭信息"可见诊断 —— 一眼看出到底在不在亲密家庭, 不用再猜
+    NSString *diag525 = [NSString stringWithFormat:@"afSleepDiag527_%@", afSleepDate61()];
+    if (![u522 boolForKey:diag525]) {
+        [u522 setBool:YES forKey:diag525];
+        [u522 synchronize];
+        NSString *cs525 = nt522 ? [NSString stringWithFormat:@"%@", nt522[@"canSleep"] ?: @"?"] : @"?";
+        NSString *hs525 = nt522 ? [NSString stringWithFormat:@"%@", nt522[@"hasSleepToday"] ?: @"?"] : @"?";
+        NSString *srcShow526 = [u522 stringForKey:@"afLoveGidSrc526"] ?: @"";
+        if (srcShow526.length > 28) srcShow526 = [srcShow526 substringToIndex:28];
+        // v5.1.26: 诊断"没取到"时直接说明是三个接口都没给, 而不是笼统写"不在亲密家庭"
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+            @"🐣 小鸡睡觉·家庭信息：groupId=%@ / spaceType=%@ / canSleep=%@ / 今日已睡=%@ / 来源=%@",
+            (gid522.length ? gid522 : @"空(enterFamily/queryFamilyInfo/queryLoveCabin 均未返回)"),
+            (space522.length ? space522 : @"-"), cs525, hs525, (srcShow526.length ? srcShow526 : @"无")]];
+    }
+    // v5.1.25: 回包驱动补发 —— 本次先睡了个人小屋, 现在拿到 groupId, 立刻补发家庭 sleep
+    if (sSleepAwaitFamily525 && gid522.length && sSleepAwaitBridge525 && sSleepAwaitUrl525.length) {
+        NSString *ad525 = [NSString stringWithFormat:@"afSleepFamilyUp525_%@",
+                           (sSleepAwaitDay525.length ? sSleepAwaitDay525 : afSleepDate61())];
+        if (![u522 boolForKey:ad525]) {
+            [u522 setBool:YES forKey:ad525];
+            [u522 synchronize];
+            sSleepAwaitFamily525 = NO;
+            NSString *ts525 = [NSString stringWithFormat:@"%lld",
+                               (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+            NSString *ar525 = [NSString stringWithFormat:
+                @"[{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}]", gid522];
+            NSString *js525 = [NSString stringWithFormat:
+                @"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]",
+                ar525, ts525, [AntForestManager getNumberRandom:12]];
+            sSleepBridge523 = sSleepAwaitBridge525;
+            sSleepUrl523 = sSleepAwaitUrl525;
+            [NSUserDefaults.standardUserDefaults setObject:@"family" forKey:@"afSleepLastMode523"];
+            [[AntForestManager sharedInstance] safeFlushBridge:sSleepAwaitBridge525 message:js525 url:sSleepAwaitUrl525];
+            [[AntForestManager sharedInstance] recordStage:@"🐣 小鸡睡觉：拿到亲密家庭 groupId，已补发家庭别墅睡眠"];
+            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+                @"小鸡睡觉：回包驱动补发家庭 sleep（groupId=%@）", gid522]];
+        }
+    }
+}
+
+- (void)afChickenSleepFallback61 {
+    NSUserDefaults *u523 = NSUserDefaults.standardUserDefaults;
+    NSString *fk523 = [NSString stringWithFormat:@"afSleepFallback523_%@", afSleepDate61()];
+    if ([u523 boolForKey:fk523]) return;
+    PSDJsBridge *b523 = sSleepBridge523;
+    NSString *url523 = sSleepUrl523.length ? sSleepUrl523 : [self effectiveUrlForBridge:b523];
+    // v5.1.54: 额度标记后置 + 桥存活校验 —— 旧版先写 afSleepFallback523_YES 再校验桥,
+    //   桥失效直接 return, 当日回退额度被白耗, 之后整晚再也不会回退补睡。
+    if (!b523 || !afSleepBridgeAlive61(b523) || !url523.length) {
+        [self recordStage:@"小鸡睡觉：家庭失败但桥已失效，暂不消耗今日回退额度"];
+        return;
+    }
+    [u523 setBool:YES forKey:fk523];
+    NSString *ts523 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *args523 = @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
+    NSString *js523 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]", args523, ts523, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:b523 message:js523 url:url523];
+    [u523 setObject:@"personal" forKey:@"afSleepLastMode523"];
+    [self recordStage:@"小鸡睡觉：家庭别墅未成功，已回退个人小屋补睡一次"];
+    // v5.1.27: 回退这次也只是"已发包", 不报已睡 —— 由 sleep 回包 → 验证查询决定
+    [self recordStage:@"🛌 小鸡睡觉：家庭未成功，已改发爱心小屋（待验证）"];
+}
+
+- (void)afHandleSleepVerify61:(NSDictionary *)raw {
+    if (sSleepVerifyPending527 <= 0) return;      // 不是本次验证的回包
+    sSleepVerifyPending527 = 0;
+    NSDictionary *d527 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    NSString *cd527 = afSleepFind61(d527, @"countDown", 0);
+    NSString *hs527 = afSleepFind61(d527, @"hasSleepToday", 0);
+    NSString *st527 = afSleepFind61(d527, @"sleepStatus", 0);
+    BOOL asleep527 = (cd527.integerValue > 0) ||
+                     [hs527 isEqualToString:@"1"] || [hs527.lowercaseString isEqualToString:@"true"] ||
+                     [st527.lowercaseString containsString:@"sleep"];
+    NSString *mode527 = [NSUserDefaults.standardUserDefaults stringForKey:@"afSleepLastMode523"];
+    if (asleep527) {
+        afSleepDecision61(@"小鸡睡觉", @"完成", @"服务端确认 countDown/hasSleepToday");
+        {
+            NSString *afMd527 = [NSUserDefaults.standardUserDefaults stringForKey:@"afSleepLastMode523"];
+            [NSUserDefaults.standardUserDefaults setObject:(afMd527.length ? afMd527 : @"personal")
+                                                    forKey:@"afSleepModeDay525"];
+            [NSUserDefaults.standardUserDefaults synchronize];
+        }
+        sSleepAwaitFamily525 = NO;
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+            @"蚂蚁庄园：小鸡睡觉🛌%@（已确认 countDown=%@）",
+            [mode527 isEqualToString:@"family"] ? @"·亲密家庭" : @"·个人小屋",
+            (cd527.length ? cd527 : hs527)]];
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+            @"小鸡睡觉：状态验证通过 countDown=%@ hasSleepToday=%@ sleepStatus=%@", cd527, hs527, st527]];
+    } else {
+        // 受理了但状态没变 → 真实失败。放开当日额度, 让后续 tick 换方式继续试(不写 modeDay)
+        // v5.1.54: 加 3 次/天上限 —— tick 15 分钟一轮, 旧版无上限会整晚反复发 sleep 包(徒增风控暴露)。
+        //   注意: "4s 无回包"分支不设限(那是桥/容器问题, 进一次庄园即可恢复, 限次反而害人)。
+        afSleepDecision61(@"小鸡睡觉", @"失败", @"sleep 受理但状态未生效");
+        NSUserDefaults *uv522 = NSUserDefaults.standardUserDefaults;
+        NSString *cv522 = [NSString stringWithFormat:@"afChickenSleepVerifyFail527_%@", afSleepDate61()];
+        NSInteger nv522 = [uv522 integerForKey:cv522] + 1;
+        [uv522 setInteger:nv522 forKey:cv522];
+        if (nv522 <= 3) {
+            [uv522 setBool:NO forKey:
+                [NSString stringWithFormat:@"afChickenSleep518_%@", afSleepDate61()]];
+        }
+        [uv522 synchronize];
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+            @"❌ 小鸡睡觉：服务端受理但状态未生效（今日第 %ld 次，%@",
+            (long)nv522, (nv522 <= 3 ? @"今晚会继续重试）" : @"已达上限不再重试）")]];
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:
+            @"小鸡睡觉：受理但未生效 countDown=%@ hasSleepToday=%@ sleepStatus=%@（今日第 %ld 次）",
+            cd527, hs527, st527, (long)nv522]];
+    }
+}
+
+- (void)afHandleChickenSleepResult61:(NSDictionary *)raw {
+    if (![raw isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *d522 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    BOOL ok522 = [d522[@"success"] respondsToSelector:@selector(boolValue)] ? [d522[@"success"] boolValue] : NO;
+    NSString *rc522 = [NSString stringWithFormat:@"%@", d522[@"resultCode"] ?: (d522[@"resCode"] ?: @"")];
+    if ([rc522 isEqualToString:@"100"] || [rc522 isEqualToString:@"SUCCESS"] || [rc522 isEqualToString:@"0000"]) ok522 = YES;
+    NSString *msg522 = [NSString stringWithFormat:@"%@", d522[@"resultDesc"] ?: (d522[@"memo"] ?: (d522[@"resultMsg"] ?: @""))];
+    if (ok522) {
+        // v5.1.27: "回包成功"≠"真的睡了" —— 23:42 用户实测: 日志显示已睡, 小鸡在游戏里没躺下,
+        //   而且当日额度已被占掉, 之后整晚不再重试。改为端到端验证: 立刻回查 queryLoveCabin,
+        //   只有 sleepInfo.countDown>0 或 sleepNotifyInfo.hasSleepToday=true 才认成功。
+        afSleepDecision61(@"小鸡睡觉", @"发包成功", @"等待服务端状态验证");
+        sSleepPending524 = 0;
+        sSleepVerifyPending527 = [[NSDate date] timeIntervalSince1970];
+        PSDJsBridge *bv527 = sSleepBridge523;
+        NSString *uv527 = sSleepUrl523.length ? sSleepUrl523 : [self effectiveUrlForBridge:bv527];
+        NSString *uidv527 = self.myUserId.length ? self.myUserId : @"";
+        NSString *tsv527 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        if (bv527 && uv527.length) {
+            NSString *qv527 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepv527_%@.%@\"}]", uidv527, tsv527, [AntForestManager getNumberRandom:12]];
+            [self safeFlushBridge:bv527 message:qv527 url:uv527];
+        } else {
+            [[AntForestManager sharedInstance] recordStage:@"小鸡睡觉：验证查询无可用桥, 无法确认状态"];
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (sSleepVerifyPending527 <= 0) return;
+            sSleepVerifyPending527 = 0;
+            // 验证回包没到: 只报"已发包", 不谎报已睡; 额度保持占用, 避免反复硬发
+            [[AntForestManager sharedInstance] recordStage:@"❔ 小鸡睡觉：已发包但 5s 未取到服务端状态，无法确认是否睡着（以游戏内为准）"];
+            [[AntForestManager sharedInstance] recordStage:@"小鸡睡觉：验证回包超时 —— 不谎报已睡"];
+        });
+    } else {
+        afSleepDecision61(@"小鸡睡觉", @"失败", (msg522.length ? msg522 : @"sleep 回包非成功"));
+        // 失败放开当日重试, 但最多 3 次/天, 避免回包异常时每轮都硬发
+        NSUserDefaults *u522 = NSUserDefaults.standardUserDefaults;
+        NSString *ck522 = [NSString stringWithFormat:@"afChickenSleepFail522_%@", afSleepDate61()];
+        NSInteger cf522 = [u522 integerForKey:ck522];
+        // v5.1.54: 计数改真实累计(旧版停在 3, 日志永远显示"今日已失败 4 次"); 重试仍限 3 次。
+        NSInteger cfN522 = cf522 + 1;
+        [u522 setInteger:cfN522 forKey:ck522];
+        if (cf522 < 3) {
+            [u522 setBool:NO forKey:[NSString stringWithFormat:@"afChickenSleep518_%@", afSleepDate61()]];
+        }
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡睡觉：sleep 回包失败（%@），今日已失败 %ld 次%@",
+            (msg522.length ? msg522 : @"未知"), (long)cfN522, (cf522 < 3 ? @"，稍后重试" : @"，不再重试")]];
+        // v5.1.23: 失败的是"家庭别墅"这次 → 立刻回退个人小屋补睡(每天一次)
+        NSString *afSleepMode523 = [u522 stringForKey:@"afSleepLastMode523"];
+        if ([afSleepMode523 isEqualToString:@"family"]) {
+            [[AntForestManager sharedInstance] afChickenSleepFallback61];
+        }
+    }
+}
+
+- (void)afChickenSleepTick61 {
+    if (!self.enableDailyTasks) return; // v5.1.57 自动任务总开关兜底
+    [self afTryChickenSleep61WithRaw:nil bridge:nil];
+}
+
+// ===== v6.0.3 好友能量榜写入：收能量成功时按好友 uid 记账（供排行榜面板展示）=====
+// 独立开关默认关；判据：好友名册 friendsRank.allKeys（支付宝好友）；森友归另一榜。
+- (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal {
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableFriendRank61"]) return;
+    NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+    BOOL afIsSelf61 = isSelf || (selfUid.length && [userId isEqualToString:selfUid]);
+    if (afIsSelf61 || isAnimal || !userId.length || grams <= 0) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSMutableSet *friendSet = [NSMutableSet setWithArray:(self.friendsRank.allKeys ?: @[])];
+    BOOL isAlipayFriend = [friendSet containsObject:userId];
+    NSString *key = isAlipayFriend ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
+    NSMutableDictionary *rank = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    id rawEntry = rank[userId];
+    NSMutableDictionary *entry = [rawEntry isKindOfClass:NSDictionary.class] ? [rawEntry mutableCopy] : [NSMutableDictionary dictionary];
+    NSInteger prev = [entry[@"e"] integerValue];
+    entry[@"e"] = @(prev + grams);
+    NSString *nm = [self friendDisplayNameForUser:userId];
+    if (nm.length) entry[@"n"] = nm;
+    rank[userId] = entry;
+    [d setObject:rank forKey:key];
+}
+
+@end
+
 
 static NSURL *urlFromController(id controller) {
     if (!controller) return nil;
@@ -3323,6 +3965,16 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             ]
         },
         @{
+            @"title": @"ZL专属版 v6.0.3",
+            @"icon": @"sparkles",
+            @"items": @[
+                @"【小鸡睡觉】每晚20:00~次日07:59自动让小鸡睡觉；发包后回读服务端状态确认才报成功，失败每日3次封顶，默认关闭。",
+                @"【收取排行榜】新增好友榜/森友榜面板，按好友维度展示今日收取能量；点开榜单即开始记账，默认关闭。",
+                @"【公益捐赠】v6.0.1 已加入捐蛋/捐步自闭环脚本，真机验证通过。",
+                @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
+            ]
+        },
+        @{
             @"title": @"知遥版 v3.4.0（本版新增）",
             @"icon": @"sparkles",
             @"items": @[
@@ -3729,9 +4381,12 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [vpnRow addSubview:vpnSwitch60];
     UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；前端自闭环发包，命中限流即停（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
+    UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
+    UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
+    UIButton *rankRow61 = [self settingsButtonWithTitle:@"收取排行榜（好友/森友）" detail:@"点开即开始记录今日按好友收取的能量排行" icon:@"chart.bar.fill" action:@selector(showFriendRank61)];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -3784,8 +4439,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [memGuardRow.topAnchor constraintEqualToAnchor:logLimitRow.bottomAnchor constant:12], [memGuardRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memGuardRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memGuardRow.heightAnchor constraintEqualToConstant:70],
         [vpnRow.topAnchor constraintEqualToAnchor:memGuardRow.bottomAnchor constant:12], [vpnRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [vpnRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [vpnRow.heightAnchor constraintEqualToConstant:70],
         [donateRow.topAnchor constraintEqualToAnchor:vpnRow.bottomAnchor constant:12], [donateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [donateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [donateRow.heightAnchor constraintEqualToConstant:70],
-        [donateRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [donateSwitch61.trailingAnchor constraintEqualToAnchor:donateRow.trailingAnchor constant:-18], [donateSwitch61.centerYAnchor constraintEqualToAnchor:donateRow.centerYAnchor],
+        [sleepRow61.topAnchor constraintEqualToAnchor:donateRow.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
+        [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
+        [rankRow61.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [rankRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [rankRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [rankRow61.heightAnchor constraintEqualToConstant:70],
+        [rankRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -4316,6 +4974,14 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleDonate61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableDonate61"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠(捐蛋+捐步) · 已%@", sender.on ? @"开启（每日各1次，下次脉冲尝试）" : @"关闭"]];
+}
+- (void)toggleChickenSleep61:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickenSleep61"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡睡觉 · 已%@", sender.on ? @"开启（每晚20:00~次日07:59，进一次蚂蚁庄园更容易发包成功）" : @"关闭"]];
+}
+- (void)showFriendRank61 {
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
+    afPushCard(self, [[AntForestFriendRankPanel61 alloc] init]);
 }
 - (void)toggleMemGuard60:(UISwitch *)sender {
     [[AFMemGuard511 shared] setMasterOn:sender.on];
@@ -8419,6 +9085,29 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 });
             }
             [manager handleManorResponse:dict ?: resData];
+            // v6.0.3 小鸡睡觉回包路由（独立开关默认关；afSleepOn61 内部再判一次）
+            if (afSleepOn61()) {
+                NSString *cb61 = [NSString stringWithFormat:@"%@", dict[@"callbackId"] ?: (dict[@"responseId"] ?: @"")];
+                NSString *op61 = [NSString stringWithFormat:@"%@", gLastRpcOperationType ?: @""];
+                // enterFarm 回包任意一次即尝试（内部有时段/每日/3次封顶门禁）
+                if ([op61 containsString:@"enterFarm"]) {
+                    [manager afTryChickenSleep61WithRaw:(dict ?: resData) bridge:self];
+                }
+                // queryLoveCabin/enterFamily/queryFamilyInfo 回包 → 缓存家庭信息 + 回包驱动补发家庭 sleep
+                if ([cb61 containsString:@"rpc_manor_sleepq518_"] || [cb61 containsString:@"rpc_manor_fam526_"] ||
+                    [cb61 containsString:@"rpc_manor_famq526_"] || [op61 containsString:@"queryLoveCabin"] ||
+                    [op61 containsString:@"enterFamily"] || [op61 containsString:@"queryFamilyInfo"]) {
+                    [manager afCacheChickenSleep61:dict];
+                }
+                // sleep 发包回包 → 触发端到端状态验证
+                if ([cb61 containsString:@"rpc_manor_sleepdo518_"]) {
+                    [manager afHandleChickenSleepResult61:dict];
+                }
+                // 状态验证回包（queryLoveCabin 回查）→ 只有它确认才报"已睡"
+                if ([cb61 containsString:@"rpc_manor_sleepv527_"]) {
+                    [manager afHandleSleepVerify61:dict];
+                }
+            }
         }
         BOOL isVillage = (ctrlUrl && [AntForestManager isVillageURL:ctrlUrl]) || [AntForestManager isVillageResponse:value];
         if (isVillage && manager.enableAutoAntVillage) {

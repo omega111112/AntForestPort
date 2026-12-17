@@ -7,7 +7,7 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.0.2"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.0.3"' "$entry_file"
 grep -Fq 'verTitle.text = [NSString stringWithFormat:@"%@ · %@", AF_BRAND_NAME, AF_VERSION_TAG];' "$entry_file"
 grep -Fq '@"title": @"知遥版 v3.4.0（本版新增）",' "$entry_file"
 grep -Fq '【长按绿叶，常驻后台】' "$entry_file"

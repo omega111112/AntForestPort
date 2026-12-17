@@ -333,6 +333,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// v6.0.3 新增能力（实现在 PortEntry.m）
+@interface AntForestManager (AF61Additions)
+- (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal;
+- (void)afChickenSleepTick61;
+@end
+
 @interface AntForestManager (CustomSettings)
 - (NSString *)quietWindowsDescription;
 - (void)resetQuietWindowsToDefault;

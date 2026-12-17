@@ -15058,6 +15058,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [steps addObject:^{
                         [self checkAndRunManorAutomations];
                     }];
+                    // v6.0.3 小鸡睡觉 tick（内部有时段/每日/开关/3次封顶门禁，关闭时零开销）
+                    [steps addObject:^{
+                        [self afChickenSleepTick61];
+                    }];
                     // 蚂蚁庄园装扮抽抽乐作为紧随其后的独立串行步骤：先日常池（含新解锁任务复刷），彻底结束后再 IP 池，绝不与其他模块交错
                     [steps addObject:^{
                         [self runManorDrawMachineBackground];
@@ -15619,6 +15623,8 @@ static BOOL sAFLogFlushScheduled = NO;
                 ? [NSString stringWithFormat:@"成功收取自己能量：%ld g（今日累计 %ld g）", (long)energy.integerValue, (long)self.todayCollectedEnergy]
                 : [NSString stringWithFormat:@"成功收取%@的能量：%ld g（今日累计 %ld g）", source, (long)energy.integerValue, (long)self.todayCollectedEnergy]);
         [self recordStage:message];
+        // v6.0.3 好友能量榜：按好友 uid 记账（内部独立开关默认关，关闭时零开销返回）
+        [self afRecordFriendRank61ForUser:userId energy:energy.integerValue isSelf:isSelf isAnimal:isAnimalEnergy];
         // 好友能量正常收取成功时，自动清零风控/繁忙连续命中计数
         if (!isSelf && !isAnimalEnergy) {
             sForestRiskStrikeCount = 0;
