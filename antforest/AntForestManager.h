@@ -338,6 +338,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface AntForestManager (AF61Additions)
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal;
 - (void)afChickenSleepTick61;
+- (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge; // v6.0.9: 森林首页高频触发入口
 @end
 
 @interface AntForestManager (CustomSettings)
