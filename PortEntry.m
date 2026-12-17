@@ -1030,6 +1030,206 @@ static id findWebViewInController(id controller) {
     return nil;
 }
 
+
+// ===== v6.0.1 公益捐赠：捐蛋 + 捐步（自闭环 JS 移植，来源 v5.2.3 AntForestExtModules）=====
+// 设计：只用前端 window.AlipayJSBridge.call('rpc') 发包，回包 JS 自己处理并写 localStorage，
+//       不触碰知遥版原生回包分发；挂后台脉冲定时器，默认关；按 UID+北京时间去重，命中限流即停。
+static NSString *AFDonateBody61(NSString *mid) {
+    if ([mid isEqualToString:@"eggsdonate"]) {
+        // v4.7.3 修复：①DK 去重标记只在 donation 明确成功后才写（旧版在 query 回包就无条件写，
+        //   导致"查询成功即视为今日已捐"，之后每轮直接早退——这正是捐蛋发包0的根因）。
+        //   ②DK key 加 v473 前缀，升级后旧的错误标记自动失效，当天可重新尝试一次。
+        //   ③活动列表/活动id/结果码均加多候选兜底，兼容 iOS 回包结构差异。
+        // v4.7.46: DK key v473->v476，升级后当天可重新尝试一次，绕开旧版可能残留的"今日已捐"标记。
+        // v4.7.64: ①原 toISOString() 是 UTC，北京时间 00:00~08:00 仍是前一天，
+        //   导致"跨天恢复"要等到早八点；改用 UTC+8 的北京时间日期。
+        //   ②key v477->v478，升级后旧的(可能被误判写入的)"今日已捐"标记自动失效，当天可真正重试。
+        return @"var DK='__afeg_v478_eggs_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);" // v5.1.79: DK按账号UID隔离
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日已捐蛋(成功)',fin:1});return;}}catch(e){}"
+               @"push('com.alipay.antfarm.listActivityInfo',[{requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',version:'1.8.2302070202.46'}],function(r){"
+               @"var acts=first(r,'activityInfos',null)||first(r,'activities',null)||first(r,'activityList',null)||[];"
+               @"if(Object.prototype.toString.call(acts)!=='[object Array]')acts=[];var picked=0;"
+               @"var asum='';try{asum='活动数'+(acts.length||0);if(acts.length&&acts[0]){var a0=acts[0];asum+='|首个:'+String(first(a0,'memo',''))+',类型:'+String(first(a0,'projectType',''))+',限:'+String(first(a0,'donationLimit',''))+'/'+String(first(a0,'donationTotal',''))+',id:'+String(first(a0,'activityId',''));}}catch(e){asum='摘要异常';}"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'捐蛋检测·'+asum});"
+               @"for(var i=0;i<acts.length&&picked<1;i++){var a=acts[i];try{"
+               @"if(a.projectType==='SOLDBY')continue;"
+               @"var lim=Number(first(a,'donationLimit',0)),tot=Number(first(a,'donationTotal',0));if(lim-tot<=0)continue;"
+               @"var aid=first(a,'activityId','')||first(a,'id','');if(!aid)continue;"
+               @"push('com.alipay.antfarm.donation',[{activityId:aid,donationAmount:1,requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',version:'1.8.2302070202.46'}],function(dr){"
+               @"var dstr='';try{dstr=JSON.stringify(dr).slice(0,140);}catch(e){dstr=String(dr).slice(0,80);}"
+               @"var rc=String(first(dr,'resultCode',''));var mem=String(first(dr,'memo',''));"
+               // v4.7.64: 去掉 first(dr,'donation',null)!==null —— 失败回包常带 donation 状态对象，
+               //   旧判定会把"已捐过/失败"误判为成功并写 DK，此后每天早退显示"今日已捐过"却没真捐。
+               //   只认明确成功码(memo/resultCode/success)，与 v4.7.4 严格判定一致。
+               @"var ok=dr&&(mem==='SUCCESS'||mem==='成功'||rc==='SUCCESS'||rc==='100'||first(dr,'success',false)===true||first(dr,'success',false)==='true');"
+               // v5.1.29: 回包 ok 不等于真捐出。再查一次活动列表, 比对同一 activityId 的
+               //   donationTotal 是否 +1 —— 只有核实通过才 CLAIM++/写 DK, 否则允许下一轮重试。
+               //   00:03 那次"🎗️ 捐蛋成功·今日已捐出"就是只看了回包, 实际没捐出。
+               @"if(!ok){MEMO='捐蛋回包未确认成功·'+dstr;SAVE({act:ACT,claim:CLAIM,memo:MEMO,fin:1});return;}"
+               @"push('com.alipay.antfarm.listActivityInfo',[{requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',version:'1.8.2302070202.46'}],function(vr){"
+               @"var t2=-1;try{var vs=first(vr,'activityInfos',null)||first(vr,'activities',null)||first(vr,'activityList',null)||[];"
+               @"for(var j=0;j<vs.length;j++){var vv=vs[j];var vid=String(first(vv,'activityId','')||first(vv,'id',''));"
+               @"if(vid===String(aid)){t2=Number(first(vv,'donationTotal',-1));break;}}}catch(e){}"
+               @"if(t2>tot){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}MEMO='捐蛋成功·已核实 '+tot+'->'+t2+'·'+dstr;}"
+               @"else {MEMO='捐蛋回包ok但未核实·捐前'+tot+'捐后'+t2+'·'+dstr;}"
+               @"SAVE({act:ACT,claim:CLAIM,memo:MEMO,fin:1});});});"
+               @"picked++;"
+               @"}catch(e){}}"
+               @"if(!picked)SAVE({act:ACT,claim:0,memo:'无可捐蛋活动(列表空/已达标)',fin:1});"
+               @"});";
+    }
+    if ([mid isEqualToString:@"walkdonate"]) {
+        // v4.7.1 修正：行走捐=捐步数做公益，不是捐公益币。链路取自 XQuickEnergy 真实实现：
+        // queryWalkStep → walkDonateSignInfo → home(取 donateToken/activityId) → exchange(捐出步数)。
+        // v4.7.3 修复：①DK 只在 exchange 明确成功后写（旧版在 query 回包无条件写→永久早退）。
+        //   ②步数多候选：produceQuantity / canDonateStep / availableStep / dailyStep 等递归取值。
+        //   ③donateToken/activityId 多候选递归取值，兼容 iOS 回包结构差异。
+        //   ④CLAIM 改为"捐赠成功后+1"（旧版发包即+1，虚报领奖数）。
+        // v4.7.70: DK 日期对齐捐蛋口径——原 toISOString() 是 UTC，北京时间 00:00~08:00 仍是前一天，
+        //   导致凌晨捐步后当天(北京日)去重失效、可能重复发一次捐步包；改用 UTC+8 北京时间日期。
+        //   刻意保留 v474 key 前缀：捐步 DK 只在 exchange 明确成功后写入(无捐蛋式失败误写历史)，旧标记可信；
+        //   升级 key 反而让今天已捐用户的标记失效后多一次无谓发包(服务端会拦)，故不升级。
+        return @"var DK='__afeg_v474_walk_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);" // v5.1.79: 捐步DK同样按UID隔离
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日已捐步(成功)',fin:1});STOP=1;return;}}catch(e){}"
+               @"var FEAT=['DAILY_STEPS_RANK_V2','STEP_BATTLE','CLUB_HOME_CARD','NEW_HOME_PAGE_STATIC','CLOUD_SDK_AUTH','STAY_ON_COMPLETE','EXTRA_TREASURE_BOX','NEW_HOME_PAGE_STATIC','SUPPORT_AI','SUPPORT_TAB3','SUPPORT_FLYRABBIT','PROP','PROPV2','ASIAN_GAMES'];"
+               @"push('alipay.antsports.walk.user.queryWalkStep',[{chInfo:'chInfo_ch_appcenter__chsub_9patch',clientOS:'android',features:FEAT,timeZone:'Asia/Shanghai'}],function(r){"
+               @"var dg='';try{dg=JSON.stringify(r).slice(0,260);}catch(e){dg=String(r).slice(0,120);}"
+               @"var steps=Number(first(r,'produceQuantity',0)||first(r,'canDonateStep',0)||first(r,'availableStep',0)||first(r,'canDonateQuantity',0)||first(r,'produceStep',0)||0);"
+               @"if(!(steps>0)&&r&&r.dailyStepModel)steps=Number(first(r.dailyStepModel,'produceQuantity',0)||first(r.dailyStepModel,'stepCount',0)||first(r.dailyStepModel,'consumeQuantity',0)||0);"
+               @"if(!(steps>0)){ABORT('无可捐步数 steps=0 回包:'+dg);return;}"
+               @"push('alipay.charity.mobile.donate.walk.walkDonateSignInfo',[{needDonateAction:false,source:'walkDonateHome',steps:steps,timezoneId:'Asia/Shanghai'}]);"
+               @"push('alipay.charity.mobile.donate.walk.home',[{module:'3',steps:steps,timezoneId:'Asia/Shanghai'}],function(h){"
+               @"var hg='';try{hg=JSON.stringify(h).slice(0,200);}catch(e){}"
+               @"var token=first(h,'donateToken','')||first(h,'token','');"
+               @"var act=first(h,'activityId','')||first(h,'actId','');"
+               @"var exf=first(h,'exchangeFlag',null);"
+               @"if(!token||!act){ABORT('无token/act 回包:'+hg);return;}"
+               @"push('alipay.charity.mobile.donate.walk.exchange',[{actId:act,count:steps,donateToken:token,timezoneId:'Asia/Shanghai',ver:0}],function(dr){"
+               @"var ok=dr&&(first(dr,'isSuccess',false)===true||first(dr,'success',false)===true||first(dr,'resultCode','')==='SUCCESS');"
+               @"if(ok){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}"
+               @"else SAVE({act:ACT,claim:CLAIM,memo:'捐步exchange回包未确认成功',fin:1});});"
+               @"});"
+               @"});";
+    }
+    return @"";
+}
+
+static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appName) {
+    NSString *body = AFDonateBody61(mid);
+    if (!body.length) return nil;
+    NSString *rk = [NSString stringWithFormat:@"__afextActions_%@", mid];
+    NSMutableString *js = [NSMutableString stringWithString:@"(function(){try{"];
+    [js appendFormat:@"var RKEY='%@',B=window.AlipayJSBridge,MEMO='',STOP=0;"
+        @"function SAVE(o){o=o||{};if(MEMO&&!o.memo)o.memo=MEMO;var s=JSON.stringify(o);try{localStorage.setItem(RKEY,s);}catch(e){}try{window[RKEY]=s;}catch(e){}};"
+        @"function ABORT(m){MEMO=String(m||'').slice(0,150);STOP=1;SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});}"
+        @"if(!B||!B.call){SAVE({act:0,claim:0,memo:'页面无AlipayJSBridge',fin:1});return;}"
+        @"var H={source:'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'};"
+        @"var UID='%@',AFAPP='%@';", rk, uid ?: @"", appName ?: @"antfarm"];
+    [js appendString:@"var Q=[],IDX=0,GAP=350,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[];"];
+    [js appendString:@"function walk(o,key,out,d){if(o==null||d>6)return out;if(Object.prototype.toString.call(o)==='[object Array]'){for(var i=0;i<o.length;i++)walk(o[i],key,out,d+1);return out;}if(typeof o!=='object')return out;for(var k in o){if(!Object.prototype.hasOwnProperty.call(o,k))continue;if(k===key)out.push(o[k]);walk(o[k],key,out,d+1);}return out;}"];
+    [js appendString:@"function first(o,key,def){var a=walk(o,key,[],0);return a.length?a[0]:def;}"];
+    [js appendString:@"function strs(o,key,lim){var a=walk(o,key,[],0),r=[],seen={};for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!=='string'||!v||v.length>120)continue;if(seen[v])continue;seen[v]=1;r.push(v);if(lim&&r.length>=lim)break;}return r;}"];
+    // v4.7.6：果园领奖回包判定（resultCode 100/SUCCESS 或 success=true，宽松兜底有数据字段）。
+    // v5.1.23: 领奖真实性 —— 旧版兜底 `Object.keys(x).length>0` 把"任何非空回包"都算成功,
+    //   taskFinish/collectTaskPrize 即使被服务端拒绝(回包带错误字段)也 CLAIM++, 于是日志满屏"已领取奖励"
+    //   实际什么都没领到。现只认明确成功标志; 业务结构无标志时要求 data 里出现领奖特征字段。
+    [js appendString:@"function okr(x){if(!x||typeof x!=='object')return false;var rc=String(first(x,'resultCode','')),su=first(x,'success',false),mm=String(first(x,'memo','')||first(x,'resultMsg',''));if(su===false||su==='false'||rc==='FAIL'||rc==='ERROR'||rc==='FAILED')return false;if(rc==='100'||rc==='SUCCESS'||rc==='0000')return true;if(su===true||su==='true')return true;if(mm==='SUCCESS'||mm==='成功')return true;var d=first(x,'data',null);if(d&&typeof d==='object'){var ks=Object.keys(d);for(var i=0;i<ks.length;i++){if(/prize|award|reward|energy|amount|sendStatus|finish/i.test(ks[i]))return true;}}return false;};"];
+    [js appendString:@"function push(op,req,cb){Q.push({op:op,req:req,cb:cb});}"];
+    // v5.1.23: 领奖具体内容 —— 每次"领取成功"的回包都从业务结构里抽奖励名/数量, 汇总进 SAVE.got,
+    //   简洁日志才能写出「已领取奖励（奖励「金币」、数量「10」）」而不是空泛一句"已领取奖励"。
+    [js appendString:@"var MAP={prizeName:'奖励',awardName:'奖励',prizeDesc:'奖励',awardDesc:'奖励',prizeTitle:'奖励',energyValue:'能量',amount:'数量',count:'数量',num:'数量',tips:'提示',name:'名称',title:'标题'};"];
+    [js appendString:@"function pick(r){var K=['prizeName','awardName','prizeDesc','awardDesc','prizeTitle','energyValue','amount','count','num','tips','name','title'],o='';for(var i=0;i<K.length;i++){var v=first(r,K[i],null);if(v===null||v===undefined||typeof v==='object')continue;var s=String(v);if(!s||s.length>24)continue;if(/^(true|false)$/.test(s))continue;o+=(o?'、':'')+MAP[K[i]]+'「'+s+'」';if(o.length>60)break;}return o;}"];
+    [js appendString:@"function done(){DONE=1;SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),fin:1});}"];
+    // 发包前 ACT++ 并即时落盘；getResponse 统一 true 保证 callback 触发推动队列；回包后再记一次领奖数。
+        // v5.1.72: 回包命中限流关键词立即停止后续连发；发包间隔加 0~500ms 随机抖动
+    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&_g&&GOT.length<6)GOT.push(_g);}var _rs='';try{_rs=JSON.stringify(r)||'';}catch(e){}if(/操作存在异常|请稍后再试|频繁|系统繁忙|系统出错/.test(_rs)){MEMO='服务端限流降温，已停止后续连发';STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
+    [js appendString:@"function run(){SAVE({act:0,claim:0,q:0,run:1});if(Q.length)setTimeout(next,0);else done();}"];
+    [js appendString:body];
+    [js appendString:@"run();}catch(e){SAVE({act:0,claim:0,memo:'脚本异常:'+String(e&&e.message),fin:1});}})()"];
+    return js;
+}
+
+static BOOL afDonateOn61(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"];
+}
+
+// 按“北京时间日期 + UID”去重；与 JS 内 DK 双重保险（JS 只在真捐成功后写 DK）
+static BOOL afDonateRanToday61(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    NSString *key = [NSString stringWithFormat:@"afDonateLastDay61_%@", uid];
+    NSString *prev = [[NSUserDefaults standardUserDefaults] stringForKey:key];
+    if ([prev isEqualToString:day]) return YES;
+    [[NSUserDefaults standardUserDefaults] setObject:day forKey:key];
+    return NO;
+}
+
+// 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
+static void afRunDonate61(void) {
+    if (!afDonateOn61()) return;
+    // 联动阶段1软降温：读同一个 key，限流期不注入（避免跨文件 static 依赖）
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+    if (afDonateRanToday61()) return;
+
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+
+    NSArray *mods = @[@[@"eggsdonate", @"antfarm"], @[@"walkdonate", @"antsports"]];
+    for (NSArray *pair in mods) {
+        NSString *mid = pair[0], *app = pair[1];
+        NSString *js = AFDonateScript61(mid, uid, app);
+        if (!js.length) continue;
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+        } @catch (NSException *e) {}
+        // 注入前清掉上一轮进度残留（localStorage + window），避免旧结果污染本轮日志
+        @try {
+            NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
+        } @catch (NSException *e) {}
+    }
+    [[AntForestManager sharedInstance] recordStage:@"公益捐赠 · 已注入捐蛋/捐步脚本（前端自闭环发包，约12秒后回读）"];
+
+    __weak id weakWV = webView;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        for (NSArray *pair in mods) {
+            NSString *mid = pair[0];
+            NSString *label = [mid isEqualToString:@"eggsdonate"] ? @"捐蛋" : @"捐步";
+            NSString *rk = [NSString stringWithFormat:@"__afextActions_%@", mid];
+            NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('%@')||window.%@||'NONE';}catch(e){return 'ERR';}})()", rk, rk];
+            @try {
+                ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                    NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                    NSString *memo = @"";
+                    NSInteger claim = 0;
+                    if ([raw hasPrefix:@"{"]) {
+                        NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                        if ([jo isKindOfClass:NSDictionary.class]) {
+                            claim = [jo[@"claim"] integerValue];
+                            memo = jo[@"memo"] ?: @"";
+                        }
+                    } else {
+                        memo = @"页面上下文不可用（未进入对应 H5 容器），本轮跳过";
+                    }
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · %@：领奖%ld · %@", label, (long)claim, memo.length ? memo : @"无明细"]];
+                });
+            } @catch (NSException *e) {}
+        }
+    });
+}
+
 static NSURL *urlFromController(id controller) {
     if (!controller) return nil;
     if ([controller respondsToSelector:@selector(curUrl)]) {
@@ -3523,9 +3723,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; afFixSwitchAutoLayoutSize(vpnSwitch60);
     [vpnSwitch60 addTarget:self action:@selector(toggleVpnAlert60:) forControlEvents:UIControlEventValueChanged];
     [vpnRow addSubview:vpnSwitch60];
+    UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；前端自闭环发包，命中限流即停（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
+    UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:donateRow];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -3577,7 +3779,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [logLimitRow.topAnchor constraintEqualToAnchor:clearCacheRow.bottomAnchor constant:12], [logLimitRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [logLimitRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [logLimitRow.heightAnchor constraintEqualToConstant:70],
         [memGuardRow.topAnchor constraintEqualToAnchor:logLimitRow.bottomAnchor constant:12], [memGuardRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memGuardRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memGuardRow.heightAnchor constraintEqualToConstant:70],
         [vpnRow.topAnchor constraintEqualToAnchor:memGuardRow.bottomAnchor constant:12], [vpnRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [vpnRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [vpnRow.heightAnchor constraintEqualToConstant:70],
-        [vpnRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [donateRow.topAnchor constraintEqualToAnchor:vpnRow.bottomAnchor constant:12], [donateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [donateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [donateRow.heightAnchor constraintEqualToConstant:70],
+        [donateRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [donateSwitch61.trailingAnchor constraintEqualToAnchor:donateRow.trailingAnchor constant:-18], [donateSwitch61.centerYAnchor constraintEqualToAnchor:donateRow.centerYAnchor],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -4104,6 +4308,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleVpnAlert60:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afAutoCloseVpnAlert"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"VPN弹窗自动关闭 · 已%@", sender.on ? @"开启" : @"关闭"]];
+}
+- (void)toggleDonate61:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableDonate61"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠(捐蛋+捐步) · 已%@", sender.on ? @"开启（每日各1次，下次脉冲尝试）" : @"关闭"]];
 }
 - (void)toggleMemGuard60:(UISwitch *)sender {
     [[AFMemGuard511 shared] setMasterOn:sender.on];
@@ -8712,6 +8920,11 @@ static void installHooks(void) {
         [NSTimer scheduledTimerWithTimeInterval:600 repeats:YES block:^(__unused NSTimer *timer) {
             [[AntForestManager sharedInstance] performMaintenance:NO];
         }];
+        // v6.0.1: 公益捐赠（捐蛋/捐步）每日检查——默认关，开后每5分钟尝试一次，内部按 UID+日期去重
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) {
+            afRunDonate61();
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDonate61(); });
 
         int classCount = objc_getClassList(NULL, 0);
         if (classCount > 0) {
