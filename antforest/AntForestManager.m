@@ -26,6 +26,49 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// ===== v6.0.0 移植：限流信号软降温（来源 v5.2.3，只保留短时降速，不引入当天全局熔断）=====
+// 服务端返回"系统繁忙/请稍后再试/操作存在异常"等限流信号时, 不熔断整天, 只做指数退避降温
+// 3→6→12→30分钟封顶(30分钟无命中衰减), 避免集中发包触发VPN/代理风控弹窗。
+// 知遥版已有森林硬冷却(30min/2h/24h)+庄园45min, 本机制只针对"偏密限流", 触发条件不同不冲突。
+static BOOL afSoftRiskCooling60(void) {
+    return [NSUserDefaults.standardUserDefaults doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970];
+}
+static BOOL afNoteSoftRisk60(NSString *memo) {
+    if (!memo.length) return NO;
+    NSArray *kws = @[@"操作存在异常", @"请稍后再试", @"频繁", @"系统繁忙", @"系统出错", @"开小差"];
+    BOOL hit = NO;
+    for (NSString *k in kws) { if ([memo containsString:k]) { hit = YES; break; } }
+    if (!hit) return NO;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval prevCool = [d doubleForKey:@"afSoftRiskCooldownUntil72"];
+    if (prevCool > now) { // 降温期内重复命中: 只保底续期3分钟, 不再叠加退避等级
+        if (now + 180.0 > prevCool) [d setDouble:(now + 180.0) forKey:@"afSoftRiskCooldownUntil72"];
+        return NO;
+    }
+    NSInteger dayNum = (NSInteger)((now + 8.0 * 3600.0) / 86400.0);
+    NSInteger streak = 0;
+    if ([d integerForKey:@"afSoftRiskDayNum74"] == dayNum) {
+        streak = [d integerForKey:@"afSoftRiskStreak74"];
+        if (now - [d doubleForKey:@"afSoftRiskLastHit74"] > 1800.0) streak = 0;
+    }
+    [d setInteger:dayNum forKey:@"afSoftRiskDayNum74"];
+    NSInteger step = streak > 4 ? 4 : streak;
+    NSTimeInterval coolSec = 180.0;
+    if (step == 1) coolSec = 360.0;
+    else if (step == 2) coolSec = 720.0;
+    else if (step >= 3) coolSec = 1800.0;
+    NSTimeInterval until = now + coolSec;
+    [d setInteger:streak + 1 forKey:@"afSoftRiskStreak74"];
+    [d setDouble:now forKey:@"afSoftRiskLastHit74"];
+    if (until > [d doubleForKey:@"afSoftRiskCooldownUntil72"]) [d setDouble:until forKey:@"afSoftRiskCooldownUntil72"];
+    if (now - [d doubleForKey:@"afSoftRiskLastLog72"] > 60.0) {
+        [d setDouble:now forKey:@"afSoftRiskLastLog72"];
+        return YES;
+    }
+    return NO;
+}
+
 static AntForestManager *afm = nil;
 static NSDate *lastCollectStartedAt = nil;
 static NSString *lastScheduledMinute = nil;
@@ -2460,6 +2503,8 @@ static NSTimeInterval lastMyBubblesQueryTime = 0;
     BOOL isSelf = [userId isEqualToString:self.myUserId];
     // v6.0.0: 黑名单好友不发包、不偷取能量（自己永不屏蔽）
     if (!isSelf && [self afIsFriendBlacklisted:userId]) { return; }
+    // v6.0.0: 软风控降温期不发起好友偷能量(自己收取保留)
+    if (!isSelf && afSoftRiskCooling60()) { return; }
     if (isSelf && !self.enableSelfCollect) {
         [self recordStage:@"已跳过本人能量"];
         return;
@@ -4213,6 +4258,8 @@ static NSString *sPendingEnergyRainGrantName = nil;
 
 -(void)runBackgroundEnergyRainWithForce:(BOOL)force {
     if (!self.enableAutoRain || !isWithinTaskActiveHours()) return;
+    if (afSoftRiskCooling60() && !force) return; // v6.0.0: 软降温期跳过能量雨后台轮次
+
     PSDJsBridge *bridge = self.jsBridge;
     if (!bridge) return;
     NSString *today = getCurrentDateString();
@@ -4387,6 +4434,8 @@ static BOOL sWhackMoleInProgress = NO;
 
 -(void)runBackgroundWhackMoleWithForce:(BOOL)force {
     if (!self.enableAutoEarn || !isWithinTaskActiveHours()) return;
+    if (afSoftRiskCooling60() && !force) return; // v6.0.0: 软降温期跳过打地鼠后台轮次
+
     PSDJsBridge *bridge = self.jsBridge;
     if (!bridge) return;
     NSString *today = getCurrentDateString();
@@ -15761,6 +15810,8 @@ static BOOL sAFLogFlushScheduled = NO;
             NSString *opType = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: (self.lastRpcOperationType ?: @""))];
             NSString *resultCode = [NSString stringWithFormat:@"%@", resData[@"resultCode"] ?: dict[@"resultCode"] ?: resData[@"resultStatus"] ?: dict[@"resultStatus"] ?: @""];
             NSString *memo = [NSString stringWithFormat:@"%@", resData[@"memo"] ?: dict[@"memo"] ?: resData[@"resultDesc"] ?: dict[@"resultDesc"] ?: resData[@"resultMsg"] ?: dict[@"resultMsg"] ?: resData[@"errorMessage"] ?: @""];
+            // v6.0.0: 限流信号 -> 自动软降温(不熔断当天任务)
+            if (afNoteSoftRisk60(memo)) [self recordStage:@"⏸ 风控降温 · 服务端提示请求偏密，自动降速（不熔断当天任务）"];
             NSString *errCodeStr = [NSString stringWithFormat:@"%@", dict[@"error"] ?: resData[@"error"] ?: @""];
             BOOL isNonForestSubmodule = [AntForestManager isManorResponse:args] ||
                                         [respId hasPrefix:@"rpc_af_gb_"] ||
