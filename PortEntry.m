@@ -1502,7 +1502,7 @@ static void afRunSportsBundle630(void) {
                         // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
                         if (stopped) { afClaimNoteRetry637(mid); }
                         else if (claim > 0) afSportsBundleMarkDone630(mid);
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
                     });
                 } @catch (NSException *e) {}
             });
