@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.7"
+#define AF_VERSION_TAG  @"v6.4.8"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2052,6 +2052,12 @@ static void afSleepSkip61(NSString *why) {
 //   对齐上游 AntFarm.java：sleepNotifyInfo.hasSleepToday / canSleep。
 - (void)afCacheSleepRealCheck646:(NSDictionary *)raw {
     if (![raw isKindOfClass:NSDictionary.class]) return;
+    // v6.4.8 时段门禁：op 兜底会让白天庄园体检的 queryLoveCabin 回包也进这里，
+    //   必须在发包前挡住白天（08:00~19:59），否则会白天误发 sleep 包。与入口 afTry 同一时段口径。
+    NSCalendar *calR646 = [NSCalendar currentCalendar];
+    NSDateComponents *ccR646 = [calR646 components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
+    NSInteger hmR646 = ccR646.hour * 60 + ccR646.minute;
+    if (hmR646 < 20 * 60 && hmR646 >= 8 * 60) return;
     NSDictionary *d646 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
     if (![d646 isKindOfClass:NSDictionary.class]) return;
     // 同时缓存家庭信息（与 afCacheChickenSleep61 同一批 key，供发包选个人/家庭）
@@ -2094,6 +2100,15 @@ static void afSleepSkip61(NSString *why) {
         [self recordStage:@"小鸡睡觉：服务端判定当前无需睡觉（canSleep=0）"];
         return;
     }
+    // v6.4.8 发包节流：op 兜底可能让多个 queryLoveCabin 回包在短时内进来，
+    //   60 秒内只发一次 sleep 包，避免连发撞风控（与真值核查 query 的 30 秒节流互补）。
+    static NSTimeInterval sLastSleepDo646 = 0;
+    NSTimeInterval nowDo646 = [[NSDate date] timeIntervalSince1970];
+    if (nowDo646 - sLastSleepDo646 < 60.0) {
+        afSleepDiag643(@"发包节流", @"60秒内已发过sleep包，本次跳过（防连发）");
+        return;
+    }
+    sLastSleepDo646 = nowDo646;
     // 真值：未睡 + 可睡 → 发 sleep 包（对齐上游 animalSleepNow → animalSleep/familySleep）
     NSString *btime646 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
     NSString *args646 = family646
@@ -4445,6 +4460,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡睡觉真值判据·门禁·起床·定时】v6.4.6 参照上游 Sesame 系（Loveskyfullmoon/Sesame-Lovesky 等）AntFarm.java 判据重写：①方案1真值自愈——不再“发出即算成功”，发包前先查 queryLoveCabin 的 sleepNotifyInfo.hasSleepToday/canSleep，服务端确认今日未睡且可睡才发 sleep 包；本地标记命中时改查真值，发现误报（标记=1但服务端=未睡）自动清标记并重发，sleep 回包判成功才写当日标记，根治“日志说睡了实际没睡”。②canSleep 前置：服务端 canSleep=0 时不发包。③接入门禁：睡觉入口统一接入全局总开关+任务总闸。④补起床：新增 wakeUp（个人 LOVECABIN / 家庭 aixinxiaowutojiating 两种 RPC），按 ownAnimal.sleepInfo.countDown/sleepBeginTime+设定时长判据叫醒。⑤补定时：后台串行链每分钟 tick 驱动，睡眠时段查睡觉、白天查起床，2分钟节流。RPC 判据严格照上游，默认关闭不变。",
                 @"【小鸡睡觉真值路由修复】v6.4.7 修复 v6.4.6 真值判据“发起核查后无任何后续、小鸡不睡”的问题：真值核查 query 包(callbackId=rpc_manor_sleepq646_)由森林首页 bridge 发出，首页回包 isManor=NO，而646回包路由被嵌在 if(isManor) 块内导致 afCacheSleepRealCheck646 永不触发。现将646真值链路（sleepq646/sleepdo646/wakeq646）回包路由移出 isManor 块独立执行，覆盖森林首页/庄园两种来源；误报自愈、真值发包、sleep回包写标记链路恢复生效。",
                 @"【限流命中诊断】v6.4.7 小镇领奖等扩展领奖命中限流降温时，日志附带命中的关键词与原文片段（如“命中[系统繁忙]原文:…”），便于区分服务端真限流与业务文案误伤，判据语义不变。",
+                @"【真值回包兜底修复】v6.4.8 修复 v6.4.6/6.4.7“发起真值核查后无任何后续诊断、小鸡始终不睡”：根因是支付宝 RPC 回包把 callbackId 改写/丢弃，带不回自定义前缀 rpc_manor_sleepq646_，导致回包匹配落空。①646 真值/睡觉发包回包路由补回旧版验证过的 operationType 兜底（queryLoveCabin + 睡眠数据特征字段联合判定，sleep 回包用 antfarm.sleep），不再只靠 callbackId；②给真值回包处理加睡眠时段门禁（白天不发包）+ 60 秒发包节流（防多回包连发撞风控）；③新增[真值回包]/[回包待辨]诊断，回包结构可见。判据仍严格对齐上游 hasSleepToday/canSleep，风控口径不变。",
             ]
         },
         @{
@@ -9835,10 +9851,30 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
         //   改为不依赖 isManor 的独立路由，覆盖森林首页/庄园两种来源。
         if (afSleepOn61()) {
             NSString *cb647 = [NSString stringWithFormat:@"%@", dict[@"callbackId"] ?: (dict[@"responseId"] ?: @"")];
-            if ([cb647 containsString:@"rpc_manor_sleepq646_"]) {
+            // v6.4.8: 回包里 callbackId 常被支付宝 bridge 改写/丢弃，带不回自定义前缀（v6.4.7 只靠前缀匹配 → 全部落空）。
+            //   补回旧版 518 链路验证过的 operationType 兜底：用「当前回包自己的 operationType」+ 回包体睡眠特征字段联合判定，
+            //   避免误伤庄园其它 RPC。op61/resData 在本回调上文已定义，直接复用。
+            NSString *op648 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
+            BOOL isSleepData648 = (resData[@"sleepNotifyInfo"] || resData[@"ownAnimal"] || resData[@"hasSleepToday"] ||
+                                   resData[@"sleepInfo"] || dict[@"sleepNotifyInfo"] || dict[@"ownAnimal"] ||
+                                   dict[@"hasSleepToday"] || dict[@"sleepInfo"]);
+            BOOL isQueryResp648 = [cb647 containsString:@"rpc_manor_sleepq646_"] ||
+                                  ([op648 containsString:@"queryLoveCabin"] && isSleepData648);
+            BOOL isSleepDoResp648 = [cb647 containsString:@"rpc_manor_sleepdo646_"] ||
+                                    ([op648 containsString:@"antfarm.sleep"] && !isQueryResp648);
+            if (isQueryResp648) {
+                afSleepDiag643(@"真值回包", [NSString stringWithFormat:@"已捕获 queryLoveCabin 回包（cb=%@,op=%@,睡眠数据=%@）",
+                    cb647.length > 24 ? [cb647 substringToIndex:24] : cb647, op648, isSleepData648 ? @"有" : @"无"]);
                 [manager afCacheSleepRealCheck646:dict]; // 真值判据：未睡可睡才发包，误报清标记
+            } else if ([op648 containsString:@"queryLoveCabin"] || [cb647 containsString:@"sleepq"]) {
+                // v6.4.8 探针：捕获到睡觉查询回包却没识别到睡眠数据字段 → 打回包结构，便于定位回包体到底长啥样
+                NSString *keys648 = [[dict allKeys] componentsJoinedByString:@","];
+                NSString *resKeys648 = [[resData allKeys] componentsJoinedByString:@","];
+                afSleepDiag643(@"回包待辨", [NSString stringWithFormat:@"op=%@ cb=%@ | dict键=%@ | resData键=%@",
+                    op648, cb647.length > 24 ? [cb647 substringToIndex:24] : cb647,
+                    afCaptureTrim(keys648, 90), afCaptureTrim(resKeys648, 90)]);
             }
-            if ([cb647 containsString:@"rpc_manor_sleepdo646_"]) {
+            if (isSleepDoResp648) {
                 [manager afHandleSleepResult646:dict]; // sleep 回包成功才写当日标记
             }
             if ([cb647 containsString:@"rpc_manor_wakeq646_"]) {
