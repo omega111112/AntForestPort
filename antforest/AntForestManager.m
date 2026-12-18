@@ -17254,6 +17254,9 @@ static BOOL sAFLogFlushScheduled = NO;
 
 @implementation AntForestManager (CustomSettings)
 
+// v6.3.9: 暴露给 PortEntry.m 的跨文件静默期判据入口，直接复用同一 static 函数，零逻辑重复。
+- (BOOL)afEnergyPriorityQuietWindow639 { return isEnergyPriorityQuietWindow(); }
+
 - (NSString *)quietWindowsDescription {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *w1s = self.quietWindow1Start != nil ? self.quietWindow1Start : ([defaults objectForKey:@"quietWindow1Start"] != nil ? [defaults stringForKey:@"quietWindow1Start"] : @"00:00");

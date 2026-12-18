@@ -345,6 +345,7 @@ NS_ASSUME_NONNULL_BEGIN
 @interface AntForestManager (CustomSettings)
 - (NSString *)quietWindowsDescription;
 - (void)resetQuietWindowsToDefault;
+- (BOOL)afEnergyPriorityQuietWindow639; // v6.3.9: 供 PortEntry 跨文件复用静默期判据（内部即 isEnergyPriorityQuietWindow）
 @end
 
 @interface AntForestManager (AntVillage)
