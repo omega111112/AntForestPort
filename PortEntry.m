@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.5"
+#define AF_VERSION_TAG  @"v6.4.6"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1939,10 +1939,11 @@ static void afSleepSkip61(NSString *why) {
 }
 
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge {
-    // v6.0.9: 整体回退到 v5.1.22 简单实现——发出即算成功（发出 sleep 包即占当日名额）。
-    //   历史教训: v5.1.23~27 加了 4s 回包确认/端到端状态验证/桥存活判死/跨容器判死/家庭别墅升级,
-    //   结果森林首页发包时回包被 isManor 门禁挡掉、确认逻辑根本不执行 → 明明真睡了却报"没睡",
-    //   这就是用户说的"5.1.22能睡、后面越改越糟"。本版回到简单模式, 只保留安全门禁。
+    // v6.4.6: 接入全局总开关 + 任务总闸（与 4 组领奖 timer/12 项日常任务同口径，关则整组停）。
+    if (![AntForestManager sharedInstance].enableGlobalAutomation) { afSleepSkip61(@"全局自动化总开关关闭"); return; }
+    if (![AntForestManager sharedInstance].enableDailyTasks) { afSleepSkip61(@"任务总闸关闭"); return; }
+    // v6.4.6: 方案1真值判据——发包前先查服务端 sleepNotifyInfo，不再"发出即算成功"盲发。
+    //   见 afSleepRealCheck646WithBridge：本地标记命中时改查 hasSleepToday/canSleep，误报自愈。
     if (!self.enableAutoManor) { afSleepSkip61(@"蚂蚁庄园开关关闭"); return; }
     if (!afSleepOn61()) { afSleepSkip61(@"小鸡睡觉模块未启用"); return; }
     NSCalendar *cal518 = [NSCalendar currentCalendar];
@@ -1952,8 +1953,11 @@ static void afSleepSkip61(NSString *why) {
     if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
     NSString *day518 = afSleepDate61();
     NSString *dk518 = [NSString stringWithFormat:@"afChickenSleep518_%@", day518];
-    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，直接结束
-        afSleepDiag643(@"今日已睡", @"标记已置位，静默跳过发包（若为误置可清 afChickenSleep518_ 当日键重睡）");
+    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) {
+        // v6.4.6 方案1：本地标记命中不再直接跳过——发 queryLoveCabin 查服务端真值；
+        //   真睡则保留标记、误报则清标记并重新发包（对齐上游 hasSleepToday 判据）。
+        afSleepDiag643(@"今日已睡", @"本地标记=1，发起服务端真值核查（v6.4.6 误报自愈）");
+        [self afSleepRealCheck646WithBridge:bridge];
         return;
     }
 
@@ -1978,25 +1982,18 @@ static void afSleepSkip61(NSString *why) {
     NSString *uid518 = self.myUserId.length ? self.myUserId : @"";
     NSString *ts518 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
 
-    // 前置 queryLoveCabin（安卓是先查 canSleep 后睡；这里只为缓存家庭信息，不拦截发包）
-    NSString *qa518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepq518_%@.%@\"}]", uid518, ts518, [AntForestManager getNumberRandom:12]];
-    afSleepDecision61(@"小鸡睡觉", @"执行", family518 ? @"家庭小屋·queryLoveCabin→sleep" : @"个人小屋·queryLoveCabin→sleep");
-    [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：开始（%@，groupId=%@）", (family518 ? @"亲密家庭" : @"个人小屋"), (gid518.length ? gid518 : @"-")]];
+    // v6.4.6: 发包节流——首页 2 秒级高频触发，30 秒内只发一次真值核查 query，避免刷屏/高频发包。
+    static NSTimeInterval sLastSleepQuery646 = 0;
+    NSTimeInterval nowQ646 = [[NSDate date] timeIntervalSince1970];
+    if (nowQ646 - sLastSleepQuery646 < 30.0) return;
+    sLastSleepQuery646 = nowQ646;
+    // v6.4.6 方案1：改为真值驱动——先发 queryLoveCabin，回包里判 hasSleepToday/canSleep，
+    //   只有服务端确认"今日未睡且可睡"才发 sleep 包，且当日标记只在 sleep 回包成功后才写。
+    //   回调 id 用 rpc_manor_sleepq646_ 与旧 518 链路区分，避免误触旧缓存逻辑。
+    NSString *qa518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepq646_%@.%@\"}]", uid518, ts518, [AntForestManager getNumberRandom:12]];
+    afSleepDecision61(@"小鸡睡觉", @"执行", family518 ? @"家庭小屋·真值核查→sleep" : @"个人小屋·真值核查→sleep");
+    [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：开始真值核查（%@，groupId=%@）", (family518 ? @"亲密家庭" : @"个人小屋"), (gid518.length ? gid518 : @"-")]];
     [self safeFlushBridge:b518 message:qa518 url:url518];
-
-    __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self2 = weakSelf; if (!self2) return;
-        NSString *args518 = family518
-            ? [NSString stringWithFormat:@"[{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}]", gid518]
-            : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
-        NSString *a518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]", args518, ts518, [AntForestManager getNumberRandom:12]];
-        [self2 safeFlushBridge:b518 message:a518 url:url518];
-        // 5.1.22 核心: 发出即占当日名额 + 立即报已睡（不再等 4s 回包/端到端验证）。
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk518];
-        [NSUserDefaults.standardUserDefaults synchronize];
-        [self2 recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡睡觉🛌%@（已发包）", family518 ? @"·亲密家庭" : @"·个人小屋"]];
-    });
 }
 
 - (void)afCacheChickenSleep61:(NSDictionary *)raw {
@@ -2025,6 +2022,196 @@ static void afSleepSkip61(NSString *why) {
     NSString *hasSleep643 = [NSString stringWithFormat:@"%@", d522[@"hasSleepToday"] ?: (own522[@"hasSleepToday"] ?: @"无")];
     afSleepDiag643(@"游戏状态", [NSString stringWithFormat:@"queryLoveCabin: sleepStatus=%@ countDown=%@ hasSleepToday=%@ canSleep=%@",
         sleepStat643, cntDown643, hasSleep643, ([u522 objectForKey:@"afLoveCanSleep522"] ? ([u522 boolForKey:@"afLoveCanSleep522"] ? @"1" : @"0") : @"无")]);
+}
+
+#pragma mark - v6.4.6 方案1：真值判据 + 起床 + 定时
+
+// v6.4.6: 本地标记命中时发起的服务端真值核查。发一个 queryLoveCabin（独立回调 id），
+//   回包由 afCacheSleepRealCheck646 判 hasSleepToday/canSleep：真睡保留标记、误报清标记重发。
+- (void)afSleepRealCheck646WithBridge:(id)bridge {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation || ![AntForestManager sharedInstance].enableDailyTasks) return;
+    if (!afSleepOn61()) return;
+    // 与入口同一节流口径：30 秒内只核查一次，防首页高频重复发包。
+    static NSTimeInterval sLastRealCheck646 = 0;
+    NSTimeInterval nowR646 = [[NSDate date] timeIntervalSince1970];
+    if (nowR646 - sLastRealCheck646 < 30.0) return;
+    sLastRealCheck646 = nowR646;
+    PSDJsBridge *b646 = (PSDJsBridge *)bridge;
+    if (!b646) b646 = (self.manorBridge ?: self.jsBridge);
+    if (!b646) b646 = (PSDJsBridge *)self.rewardTaskBridge;
+    if (!b646) { afSleepDiag643(@"真值核查", @"无JS Bridge，无法核查"); return; }
+    NSString *url646 = self.manorH5Url.length ? self.manorH5Url : [self effectiveUrlForBridge:b646];
+    if (!url646.length) url646 = @"https://66666674.h5app.alipay.com/www/index.html";
+    NSString *uid646 = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+    NSString *ts646 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *qa646 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepq646_%@.%@\"}]", uid646, ts646, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:b646 message:qa646 url:url646];
+}
+
+// v6.4.6: queryLoveCabin 真值回包判据（入口发包前核查、标记命中复核 都走这里）。
+//   对齐上游 AntFarm.java：sleepNotifyInfo.hasSleepToday / canSleep。
+- (void)afCacheSleepRealCheck646:(NSDictionary *)raw {
+    if (![raw isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *d646 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    if (![d646 isKindOfClass:NSDictionary.class]) return;
+    // 同时缓存家庭信息（与 afCacheChickenSleep61 同一批 key，供发包选个人/家庭）
+    [self afCacheChickenSleep61:raw];
+    NSDictionary *own646 = [d646[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? d646[@"ownAnimal"] : nil;
+    NSDictionary *nt646 = [d646[@"sleepNotifyInfo"] isKindOfClass:NSDictionary.class] ? d646[@"sleepNotifyInfo"] : nil;
+    id has646 = d646[@"hasSleepToday"] ?: (own646[@"hasSleepToday"] ?: nt646[@"hasSleepToday"]);
+    BOOL hasSleep646 = [has646 respondsToSelector:@selector(boolValue)] ? [has646 boolValue] : NO;
+    id can646 = nt646[@"canSleep"];
+    BOOL canSleep646 = [can646 respondsToSelector:@selector(boolValue)] ? [can646 boolValue] : YES; // 缺字段按可睡处理，保持原版宽松
+    NSUserDefaults *u646 = NSUserDefaults.standardUserDefaults;
+    NSString *day646 = afSleepDate61();
+    NSString *dk646 = [NSString stringWithFormat:@"afChickenSleep518_%@", day646];
+
+    // 房间判定（与入口一致）：groupId 缓存或个人小屋
+    NSString *gid646 = [NSString stringWithFormat:@"%@", d646[@"groupId"] ?: (own646[@"groupId"] ?: @"")];
+    if ([gid646 isEqualToString:@"(null)"]) gid646 = @"";
+    if (!gid646.length) gid646 = [u646 stringForKey:@"afLoveGroup522"] ?: @"";
+    NSString *sp646 = [NSString stringWithFormat:@"%@", d646[@"spaceType"] ?: (own646[@"spaceType"] ?: @"")];
+    if ([sp646 isEqualToString:@"(null)"]) sp646 = @"";
+    if (!sp646.length) sp646 = [u646 stringForKey:@"afLoveSpace522"] ?: @"";
+    BOOL family646 = (gid646.length > 0) || [sp646 isEqualToString:@"ChickFamily"];
+
+    if (hasSleep646) {
+        // 服务端真值：今天确已睡 → 写标记（补齐误报/漏标），发成功确认日志
+        [u646 setBool:YES forKey:dk646];
+        [u646 synchronize];
+        afSleepDiag643(@"真值确认", @"服务端 hasSleepToday=1，今日确已睡，补齐标记");
+        [self recordStage:@"小鸡睡觉：服务端确认今日已睡🛌（真值判据）"];
+        return;
+    }
+    // 服务端说今天没睡 → 若本地误标了，清掉自愈
+    if ([u646 boolForKey:dk646]) {
+        [u646 removeObjectForKey:dk646];
+        [u646 synchronize];
+        afSleepDiag643(@"误报自愈", @"服务端 hasSleepToday=0 但本地标记=1，已清除误报标记，将重新发包");
+    }
+    if (!canSleep646) {
+        afSleepDiag643(@"无需睡觉", @"服务端 canSleep=0，本次不发包");
+        [self recordStage:@"小鸡睡觉：服务端判定当前无需睡觉（canSleep=0）"];
+        return;
+    }
+    // 真值：未睡 + 可睡 → 发 sleep 包（对齐上游 animalSleepNow → animalSleep/familySleep）
+    NSString *btime646 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *args646 = family646
+        ? [NSString stringWithFormat:@"[{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}]", gid646]
+        : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
+    NSString *a646 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo646_%@.%@\"}]", args646, btime646, [AntForestManager getNumberRandom:12]];
+    PSDJsBridge *b646 = (self.manorBridge ?: self.jsBridge);
+    if (!b646) b646 = (PSDJsBridge *)self.rewardTaskBridge;
+    if (!b646) { afSleepDiag643(@"真值发包", @"无JS Bridge，无法发 sleep 包"); return; }
+    NSString *url646 = self.manorH5Url.length ? self.manorH5Url : [self effectiveUrlForBridge:b646];
+    if (!url646.length) url646 = @"https://66666674.h5app.alipay.com/www/index.html";
+    [self safeFlushBridge:b646 message:a646 url:url646];
+    afSleepDiag643(@"真值发包", [NSString stringWithFormat:@"已发 sleep 包（%@），待回包确认后才写标记", family646 ? @"家庭" : @"个人"]);
+    [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：真值确认未睡，已发 sleep 包（%@，待回包确认）", family646 ? @"亲密家庭" : @"个人小屋"]];
+}
+
+// v6.4.6: sleep 发包回包（646 链路）——只有服务端判成功才写当日标记（对齐上游 animalSleep 的 checkMemo 成功口径）。
+- (void)afHandleSleepResult646:(NSDictionary *)raw {
+    if (![raw isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *d646 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    BOOL ok646 = [d646[@"success"] respondsToSelector:@selector(boolValue)] ? [d646[@"success"] boolValue] : NO;
+    NSString *rc646 = [NSString stringWithFormat:@"%@", d646[@"resultCode"] ?: (d646[@"resCode"] ?: @"")];
+    if ([rc646 isEqualToString:@"100"] || [rc646 isEqualToString:@"SUCCESS"] || [rc646 isEqualToString:@"0000"]) ok646 = YES;
+    afSleepDiag643(@"sleep回包646", [NSString stringWithFormat:@"success=%@ resultCode=%@ → %@",
+        ([d646[@"success"] respondsToSelector:@selector(boolValue)] ? ([d646[@"success"] boolValue] ? @"1" : @"0") : @"无"),
+        rc646.length ? rc646 : @"无", ok646 ? @"服务端判成功" : @"服务端未判成功"]);
+    if (ok646) {
+        NSString *dk646 = [NSString stringWithFormat:@"afChickenSleep518_%@", afSleepDate61()];
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk646];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [self recordStage:@"小鸡睡觉：sleep 回包成功（🛌服务端确认，已写当日标记）"];
+    } else {
+        [self recordStage:@"小鸡睡觉：sleep 回包未明确成功，不写标记，下轮真值核查会复核"];
+    }
+}
+
+// v6.4.6: 起床入口——对齐上游 animalWakeUpNow：先 queryLoveCabin 查 ownAnimal.sleepInfo，回包判 countDown/sleepBeginTime。
+- (void)afTryChickenWakeUp646WithBridge:(id)bridge {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation || ![AntForestManager sharedInstance].enableDailyTasks) return;
+    if (!afSleepOn61()) return;
+    NSCalendar *cal646 = [NSCalendar currentCalendar];
+    NSInteger h646 = [cal646 component:NSCalendarUnitHour fromDate:[NSDate date]];
+    if (h646 >= 20 || h646 < 8) return; // 起床只在白天 08:00~19:59
+    PSDJsBridge *b646 = (PSDJsBridge *)bridge;
+    if (!b646) b646 = (self.manorBridge ?: self.jsBridge);
+    if (!b646) b646 = (PSDJsBridge *)self.rewardTaskBridge;
+    if (!b646) return;
+    NSString *url646 = self.manorH5Url.length ? self.manorH5Url : [self effectiveUrlForBridge:b646];
+    if (!url646.length) url646 = @"https://66666674.h5app.alipay.com/www/index.html";
+    NSString *uid646 = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+    NSString *ts646 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *qa646 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_wakeq646_%@.%@\"}]", uid646, ts646, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:b646 message:qa646 url:url646];
+}
+
+// v6.4.6: 起床查询回包判据——countDown>0 且 sleepBeginTime+时长已到 → 发 wakeUp（个人/家庭）。
+- (void)afCacheWakeUp646:(NSDictionary *)raw {
+    if (![raw isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *d646 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
+    if (![d646 isKindOfClass:NSDictionary.class]) return;
+    NSDictionary *own646 = [d646[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? d646[@"ownAnimal"] : nil;
+    NSDictionary *si646 = [own646[@"sleepInfo"] isKindOfClass:NSDictionary.class] ? own646[@"sleepInfo"] : (d646[@"sleepInfo"]);
+    NSInteger countDown646 = [si646[@"countDown"] respondsToSelector:@selector(integerValue)] ? [si646[@"countDown"] integerValue] : 0;
+    if (countDown646 <= 0) {
+        afSleepDiag643(@"起床查询", @"countDown=0，小鸡未在睡眠，无需起床");
+        return;
+    }
+    long long begin646 = [si646[@"sleepBeginTime"] respondsToSelector:@selector(longLongValue)] ? [si646[@"sleepBeginTime"] longLongValue] : 0;
+    long long now646 = (long long)([[NSDate date] timeIntervalSince1970] * 1000);
+    NSInteger wakeMinutes646 = [[NSUserDefaults standardUserDefaults] integerForKey:@"afChickenSleepMinutes646"];
+    if (wakeMinutes646 <= 0) wakeMinutes646 = 240; // 默认睡 4 小时后叫醒（可配置）
+    // sleepBeginTime 单位是毫秒；若时间戳年代明显不对（秒级）则按已到期处理
+    BOOL due646 = YES;
+    if (begin646 > 100000000000LL) {
+        due646 = (begin646 + (long long)wakeMinutes646 * 60 * 1000) <= now646;
+    }
+    if (!due646) {
+        afSleepDiag643(@"起床查询", @"尚未睡满设定时长，暂不叫醒");
+        return;
+    }
+    NSString *gid646 = [NSString stringWithFormat:@"%@", d646[@"groupId"] ?: (own646[@"groupId"] ?: @"")];
+    if ([gid646 isEqualToString:@"(null)"]) gid646 = @"";
+    if (!gid646.length) gid646 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveGroup522"] ?: @"";
+    NSString *sp646 = [NSString stringWithFormat:@"%@", d646[@"spaceType"] ?: (own646[@"spaceType"] ?: @"")];
+    if ([sp646 isEqualToString:@"(null)"]) sp646 = @"";
+    if (!sp646.length) sp646 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveSpace522"] ?: @"";
+    BOOL family646 = (gid646.length > 0) || [sp646 isEqualToString:@"ChickFamily"];
+    NSString *args646 = family646
+        ? @"[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\"}]"
+        : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
+    NSString *w646 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.wakeUp\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_wakeupdo646_%@.%@\"}]", args646, now646, [AntForestManager getNumberRandom:12]];
+    PSDJsBridge *b646 = (self.manorBridge ?: self.jsBridge);
+    if (!b646) b646 = (PSDJsBridge *)self.rewardTaskBridge;
+    if (!b646) return;
+    NSString *url646 = self.manorH5Url.length ? self.manorH5Url : [self effectiveUrlForBridge:b646];
+    if (!url646.length) url646 = @"https://66666674.h5app.alipay.com/www/index.html";
+    [self safeFlushBridge:b646 message:w646 url:url646];
+    afSleepDiag643(@"起床发包", [NSString stringWithFormat:@"已发 wakeUp（%@）", family646 ? @"家庭" : @"个人"]);
+    [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡起床🔆%@（已发包）", family646 ? @"·亲密家庭" : @"·个人小屋"]];
+}
+
+// v6.4.6: 定时轮询——由后台每分钟 tick 驱动，睡眠时段触发睡觉真值核查、白天触发起床查询。
+- (void)afSleepScheduleTick646 {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation || ![AntForestManager sharedInstance].enableDailyTasks) return;
+    if (!afSleepOn61()) return;
+    static NSTimeInterval sLast646 = 0;
+    NSTimeInterval now646 = [[NSDate date] timeIntervalSince1970];
+    if (now646 - sLast646 < 120.0) return; // 2 分钟节流，避免高频发包
+    sLast646 = now646;
+    id b646 = (self.manorBridge ?: self.jsBridge);
+    if (!b646) b646 = (id)self.rewardTaskBridge;
+    if (!b646) return;
+    NSInteger h646 = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
+    if (h646 >= 20 || h646 < 8) {
+        [self afTryChickenSleep61WithRaw:nil bridge:b646];
+    } else {
+        [self afTryChickenWakeUp646WithBridge:b646];
+    }
 }
 
 - (void)afChickenSleepFallback61 {
@@ -4255,6 +4442,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【榜单分项对账】v6.1.4 榜单表头改为真实分项：今日总和=能量雨+打地鼠+好友+领奖+巡护+其它，每笔入账当场打来源标签、分项之和严格等于今日统计；彻底移除从不写入的僵尸键 afTodayGiftEnergy（假“赠能/巡护 2843g”）；进榜仍只记收好友能量。",
                 @"【榜单归类修复】v6.1.5 严格对齐5.x原版：收能量好友一律记入好友榜、不再误进森友榜（原判据错用浇水榜窄集合 friendsRank，改用完整名册 friendsName）；未参加PK赛森友榜本应为空；一次性把历史误记（如“理”）迁回好友榜。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
+                @"【小鸡睡觉真值判据·门禁·起床·定时】v6.4.6 参照上游 Sesame 系（Loveskyfullmoon/Sesame-Lovesky 等）AntFarm.java 判据重写：①方案1真值自愈——不再“发出即算成功”，发包前先查 queryLoveCabin 的 sleepNotifyInfo.hasSleepToday/canSleep，服务端确认今日未睡且可睡才发 sleep 包；本地标记命中时改查真值，发现误报（标记=1但服务端=未睡）自动清标记并重发，sleep 回包判成功才写当日标记，根治“日志说睡了实际没睡”。②canSleep 前置：服务端 canSleep=0 时不发包。③接入门禁：睡觉入口统一接入全局总开关+任务总闸。④补起床：新增 wakeUp（个人 LOVECABIN / 家庭 aixinxiaowutojiating 两种 RPC），按 ownAnimal.sleepInfo.countDown/sleepBeginTime+设定时长判据叫醒。⑤补定时：后台串行链每分钟 tick 驱动，睡眠时段查睡觉、白天查起床，2分钟节流。RPC 判据严格照上游，默认关闭不变。",
             ]
         },
         @{
@@ -8797,12 +8985,12 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         currentForestHomeController = self;
         [manager recordStage:[NSString stringWithFormat:@"诊断 · 森林首页出现：桥接=%d", manager.jsBridge != nil]];
         // v6.4.4: 小鸡睡觉首页触发——移出 finishForestHomeStart 的收能量开关门槛，
-        //   改为"只要进入本人森林首页就尝试一次"(内部仍有时段/模块开关/今日已睡门禁)。
-        //   此处不能调用后面的静态开关函数(定义靠后会编译错)，改读同一个 defaults key。
+        //   改为"只要进入本人森林首页就尝试一次"。
+        // v6.4.6: 真值判据 + 全局总开关/任务总闸门禁已在 afTryChickenSleep61WithRaw 内部统一接管；
+        //   此处诊断把两道门禁状态一并打出，便于验证。
         BOOL sleepOn644 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
-        BOOL gate644 = manager.enableWaterOnLaunch || manager.enableAutoCollect;
-        afSleepDiag643(@"首页触发", [NSString stringWithFormat:@"小鸡睡觉开关=%@，收能量门槛=%@（v6.4.4已绕过，2秒后进入检查）",
-            sleepOn644 ? @"开" : @"关", gate644 ? @"开" : @"关"]);
+        afSleepDiag643(@"首页触发", [NSString stringWithFormat:@"小鸡睡觉开关=%@，全局总开关=%@，任务总闸=%@（v6.4.6真值判据，2秒后进入检查）",
+            sleepOn644 ? @"开" : @"关", manager.enableGlobalAutomation ? @"开" : @"关", manager.enableDailyTasks ? @"开" : @"关"]);
         if (sleepOn644) {
             id bridge644 = manager.jsBridge ?: pageBridge;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -9635,6 +9823,16 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 // 状态验证回包（queryLoveCabin 回查）→ 只有它确认才报"已睡"
                 if ([cb61 containsString:@"rpc_manor_sleepv527_"]) {
                     [manager afHandleSleepVerify61:dict];
+                }
+                // v6.4.6 方案1 真值链路
+                if ([cb61 containsString:@"rpc_manor_sleepq646_"]) {
+                    [manager afCacheSleepRealCheck646:dict]; // 真值判据：未睡可睡才发包，误报清标记
+                }
+                if ([cb61 containsString:@"rpc_manor_sleepdo646_"]) {
+                    [manager afHandleSleepResult646:dict]; // sleep 回包成功才写当日标记
+                }
+                if ([cb61 containsString:@"rpc_manor_wakeq646_"]) {
+                    [manager afCacheWakeUp646:dict]; // 起床回包判据
                 }
             }
         }

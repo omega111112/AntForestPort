@@ -340,6 +340,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)afMigratePkRankToFriendRank615; // v6.1.5: 一次性把误记森友榜的好友迁回好友榜（打开榜单/收能量时各调一次）
 - (void)afChickenSleepTick61;
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge; // v6.0.9: 森林首页高频触发入口
+// v6.4.6: 方案1真值判据 + 起床 + 定时
+- (void)afSleepRealCheck646WithBridge:(id)bridge; // 查服务端 hasSleepToday/canSleep 决定是否发包（自愈误报）
+- (void)afCacheSleepRealCheck646:(NSDictionary *)raw; // queryLoveCabin 回包：缓存真值并按结果驱动发包/自愈
+- (void)afHandleSleepResult646:(NSDictionary *)raw; // sleep 回包：成功才写当日标记
+- (void)afTryChickenWakeUp646WithBridge:(id)bridge; // 起床入口：查 sleepInfo 后发 wakeUp
+- (void)afCacheWakeUp646:(NSDictionary *)raw; // 起床查询回包判据
+- (void)afSleepScheduleTick646; // 定时睡觉/起床轮询（每分钟由后台 tick 驱动）
 @end
 
 @interface AntForestManager (CustomSettings)

@@ -15143,9 +15143,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [steps addObject:^{
                         [self checkAndRunManorAutomations];
                     }];
-                    // v6.0.3 小鸡睡觉 tick（内部有时段/每日/开关/3次封顶门禁，关闭时零开销）
+                    // v6.4.6 小鸡睡觉/起床统一 tick（自带全局总开关+任务总闸门禁、120秒节流；
+                    //   睡眠时段查真值决定睡觉、白天查 sleepInfo 决定起床，替代旧的单睡觉 tick）
                     [steps addObject:^{
-                        [self afChickenSleepTick61];
+                        [self afSleepScheduleTick646];
                     }];
                     // 蚂蚁庄园装扮抽抽乐作为紧随其后的独立串行步骤：先日常池（含新解锁任务复刷），彻底结束后再 IP 池，绝不与其他模块交错
                     [steps addObject:^{
