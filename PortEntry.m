@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.7"
+#define AF_VERSION_TAG  @"v6.3.8"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1373,6 +1373,7 @@ static void afAiKitchenMarkDone620(void) {
 
 // v6.2.0 小鸡大厨注入：复用森林首页 H5 bridge（antfarm 场景），与捐蛋同容器。
 static void afRunAiKitchen620(void) {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
     if (!afAiKitchenOn620()) return;
     // 软风控降温期不注入（跨文件 static 依赖，用偏好键）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -1453,6 +1454,7 @@ static void afSportsBundleMarkDone630(NSString *mid) {
                                               forKey:[NSString stringWithFormat:@"afSportsBundleLastDay630_%@_%@", mid, uid]];
 }
 static void afRunSportsBundle630(void) {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
     if (!afSportsBundleOn630()) return;
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
     id controller = findAnyForestController();
@@ -1550,6 +1552,7 @@ static NSString *afExtLabel640(NSString *mid) {
     return mid;
 }
 static void afRunExtClaim640(void) {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
@@ -1612,6 +1615,7 @@ static void afRunExtClaim640(void) {
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
+    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
     if (!afDonateOn61()) return;
     // 联动阶段1软降温：读同一个 key，限流期不注入（避免跨文件 static 依赖）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -4184,6 +4188,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【领奖日志明细】v6.3.5 修复扩展领奖/运动商家/小鸡大厨回读日志一律“无明细”：原生补读JS写入的got奖励名字段(扩展BFF奖励字段识别+抽不到时用动作名兜底)，有奖显示具体奖励、无奖才显示限流等状态；公益捐赠日志保持v6.3.2精简不变。",
                 @"【领奖日志实名】v6.3.6 三模块回读日志前缀由笼统的“扩展领奖”改为模块实名：小镇领奖·town / 保障领奖·antinsurance / 芝麻会员·sesame，一眼可辨是哪个模块；仅改日志文案，判据/发包/去重逻辑零改动。",
                 @"【去重与补跑】v6.3.7 修复每日一次任务的两个隐患：①去重标记改为“整条动作链正常跑完且领到奖才写完成标记(DK+_done)”，不再任一子任务成功就锁死当天，避免多子任务模块(小镇/商家/大厨)漏领；②限流中断(stop=1)不占位、按模块记20分钟补跑冷却(按UID隔离)，到期补跑未领子任务、期间不密集重发；③运动/商家去重由模块级改为按子模块独立，限流的子模块不被其它成功标记挡死。判据/RPC动作链不变。",
+                @"【全局总开关联动】v6.3.8 修复“全局自动化已关闭但领奖仍在后台跑”：公益捐赠/小鸡大厨/运动商家/小镇保障芝麻这4组领奖timer入口统一加全局开关门禁，总开关一关整组立即停，与老框架语义一致；各模块独立开关不变。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
