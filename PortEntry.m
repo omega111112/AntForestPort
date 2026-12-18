@@ -8280,10 +8280,18 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
 @end
 
 // ============ v6.4.0 日常任务状态看板（只读诊断，对齐薛宇航 3.3.2） ============
+// 本地计算北京当天日期（yyyy-MM-dd），与日志时间戳前缀一致；零跨文件依赖。
+static NSString *afDailyTaskTodayString640(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    return [fmt stringFromDate:[NSDate date]] ?: @"";
+}
 // 依据当天运行日志判定 12 项日常任务今日是否跑过；能量四开关与定时时刻读真实状态。
 static NSString *afDailyTaskStatusText(void) {
     AntForestManager *mgr = AntForestManager.sharedInstance;
-    NSString *today = getCurrentDateString() ?: @"";
+    NSString *today = afDailyTaskTodayString640();
     // 只取今天写下的日志正文（日志格式：yyyy-MM-dd HH:mm:ss\n正文）
     NSMutableArray<NSString *> *todayBodies = [NSMutableArray array];
     for (id obj in mgr.logRecord) {
