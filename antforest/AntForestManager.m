@@ -1785,6 +1785,10 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
         [defaults setInteger:0 forKey:kToday60];
         [defaults setObject:today forKey:kDate60];
         [defaults removeObjectForKey:afStatsScopedKey(kAfBreakdown61)]; // v6.1.4 分项字典随跨天清零，避免累积
+        // v6.3.3: 榜单是"今日"榜，跨天必须清零——此前漏清导致旧版误记森友榜的残留跨天累积、永不消失。
+        [defaults removeObjectForKey:@"afFriendCollectRankToday"];
+        [defaults removeObjectForKey:@"afPkFriendCollectRankToday"];
+        [defaults removeObjectForKey:@"afPkRankMigrated615"];
         if (savedDate.length) {
             [defaults removeObjectForKey:@"oceanLimitReachedToday"];
             [defaults removeObjectForKey:@"oceanCleanedFriendsToday"];

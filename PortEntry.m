@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.2"
+#define AF_VERSION_TAG  @"v6.3.3"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1840,10 +1840,16 @@ static void afSleepSkip61(NSString *why) {
 //   带标记只执行一次；收能量与打开榜单两处都会调，确保只点开看不收能量也能归位。
 - (void)afMigratePkRankToFriendRank615 {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    if ([d boolForKey:@"afPkRankMigrated615"]) return;
+    // v6.3.3 修复复发：v6.1.5 的一次性迁移有两个漏洞——
+    //   ①清空森友榜锁在 if(migratedUids.count) 块内：若残留数据 uid 异常/grams<=0，
+    //     migratedUids 为空 → 标记设了 YES 但森友榜没清，残留永远留着。
+    //   ②afPkRankMigrated615 一旦 YES 就永不重跑，新残留无法再归位。
+    //   ③跨天重置不清榜单键，残留跨天累积。
+    // 改为幂等归位：每次调用只要森友榜非空，就把有效项并入好友榜后无条件清空，
+    // 不再依赖一次性标记。v6 判据已定：无 PK 队伍数据源，森友榜本应为空，清空安全。
     NSDictionary *pkRank = [d dictionaryForKey:@"afPkFriendCollectRankToday"] ?: @{};
+    if (!pkRank.count) return;  // 森友榜已空，零开销返回
     NSMutableDictionary *friendRank = [[d dictionaryForKey:@"afFriendCollectRankToday"] mutableCopy] ?: [NSMutableDictionary dictionary];
-    NSMutableArray *migratedUids = [NSMutableArray array];
     for (NSString *pkUid in pkRank.allKeys) {
         // v6 无森友队伍数据源，能进森友榜的只有被误判的好友——存量全部归位好友榜。
         if (![pkUid isKindOfClass:NSString.class]) continue;
@@ -1856,13 +1862,10 @@ static void afSleepSkip61(NSString *why) {
         if (!nm.length) nm = [self friendDisplayNameForUser:pkUid];
         if (nm.length && ![nm isEqualToString:@"好友"]) fEntry[@"n"] = nm;
         friendRank[pkUid] = fEntry;
-        [migratedUids addObject:pkUid];
     }
-    if (migratedUids.count) {
-        [d setObject:friendRank forKey:@"afFriendCollectRankToday"];
-        // 森友榜清空（未参加 PK 赛该榜本就应为空；一次性迁移后改判据也不会再写入）。
-        [d setObject:@{} forKey:@"afPkFriendCollectRankToday"];
-    }
+    [d setObject:friendRank forKey:@"afFriendCollectRankToday"];
+    // 无条件清空森友榜（含 uid 异常/grams<=0 的无效残留）——不再锁在条件块内。
+    [d setObject:@{} forKey:@"afPkFriendCollectRankToday"];
     [d setBool:YES forKey:@"afPkRankMigrated615"];
 }
 
@@ -3993,6 +3996,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【运动/商家领奖】v6.3.0 从 5.2.3 移植：每日运动币签到、运动健康领币、商家服务签到/积分球/打卡/任务领奖；三模块严格照原版RPC判据，0/6/12秒串行错峰发包（规避多线齐发撞风控），复用前端自闭环队列、按账号+日期去重、默认关闭，需真机验证。",
                 @"【设置页精简】v6.3.1 移除设置页“收取排行榜”独立入口，榜单功能不变——仍从日志面板点“今日能量”打开（好友榜/森友榜）。",
                 @"【捐赠日志精简】v6.3.2 捐蛋/捐步成功日志只报“已成功”，不再附冗长回包JSON；捐步成功补写明细，告别“无明细”。",
+                @"【森友榜残留修复】v6.3.3 修复旧版误记森友榜的“理/可乐”等残留：归位改为幂等(每次开榜无条件把森友榜残留并入好友榜并清空)，跨天也清零两榜，彻底根治一次性迁移标记失效导致的复发。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
