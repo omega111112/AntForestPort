@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.1"
+#define AF_VERSION_TAG  @"v6.3.2"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1082,7 +1082,7 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"var t2=-1;try{var vs=first(vr,'activityInfos',null)||first(vr,'activities',null)||first(vr,'activityList',null)||[];"
                @"for(var j=0;j<vs.length;j++){var vv=vs[j];var vid=String(first(vv,'activityId','')||first(vv,'id',''));"
                @"if(vid===String(aid)){t2=Number(first(vv,'donationTotal',-1));break;}}}catch(e){}"
-               @"if(t2>tot){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}MEMO='捐蛋成功·已核实 '+tot+'->'+t2+'·'+dstr;}"
+               @"if(t2>tot){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}MEMO='捐蛋成功·已核实';}"
                @"else {MEMO='捐蛋回包ok但未核实·捐前'+tot+'捐后'+t2+'·'+dstr;}"
                @"SAVE({act:ACT,claim:CLAIM,memo:MEMO,fin:1});});});"
                @"picked++;"
@@ -1118,7 +1118,7 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"if(!token||!act){ABORT('无token/act 回包:'+hg);return;}"
                @"push('alipay.charity.mobile.donate.walk.exchange',[{actId:act,count:steps,donateToken:token,timezoneId:'Asia/Shanghai',ver:0}],function(dr){"
                @"var ok=dr&&(first(dr,'isSuccess',false)===true||first(dr,'success',false)===true||first(dr,'resultCode','')==='SUCCESS');"
-               @"if(ok){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}"
+               @"if(ok){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}SAVE({act:ACT,claim:CLAIM,memo:'捐步成功',fin:1});}"
                @"else SAVE({act:ACT,claim:CLAIM,memo:'捐步exchange回包未确认成功',fin:1});});"
                @"});"
                @"});";
@@ -3992,6 +3992,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡大厨·风味季】v6.2.0 从 5.2.3 移植：每日读季节ID与食材库存，用前3种食材自动做菜（最多8次），并自动完成/领取 AI 厨房任务；复用捐蛋同款前端自闭环发包（命中限流即停、连续8包无奖提前停），按账号+日期去重、默认关闭，需真机验证。",
                 @"【运动/商家领奖】v6.3.0 从 5.2.3 移植：每日运动币签到、运动健康领币、商家服务签到/积分球/打卡/任务领奖；三模块严格照原版RPC判据，0/6/12秒串行错峰发包（规避多线齐发撞风控），复用前端自闭环队列、按账号+日期去重、默认关闭，需真机验证。",
                 @"【设置页精简】v6.3.1 移除设置页“收取排行榜”独立入口，榜单功能不变——仍从日志面板点“今日能量”打开（好友榜/森友榜）。",
+                @"【捐赠日志精简】v6.3.2 捐蛋/捐步成功日志只报“已成功”，不再附冗长回包JSON；捐步成功补写明细，告别“无明细”。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
