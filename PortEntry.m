@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.3"
+#define AF_VERSION_TAG  @"v6.4.4"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -868,16 +868,9 @@ static void finishForestHomeStart(id controller, id bridge) {
     }
     startSilentRewardContext(controller);
     [manager runLoveTreeOnForestEnter];
-    // v6.0.9: 小鸡睡觉高频触发——每次森林首页桥就绪就尝试一次（内部有时段/开关/今日已睡门禁）。
-    //   5.1.22 简单模式靠"进庄园回包/整轮任务"触发，用户不进庄园就永远不睡；这里补一个必达触发点。
-    //   注意: 此处不能调用后面的静态开关函数（定义在后面会编译错），改读同一个 defaults key。
-    BOOL sleepOn643 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
-    afSleepDiag643(@"首页触发", sleepOn643 ? @"小鸡睡觉开关=开，2秒后进入检查" : @"小鸡睡觉开关=关，跳过");
-    if (sleepOn643) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [manager afTryChickenSleep61WithRaw:nil bridge:bridge];
-        });
-    }
+    // v6.4.4: 小鸡睡觉触发/诊断已移出本函数，改到 portViewDidAppear 的 isSelfHome 无门槛分支。
+    //   原因: 本函数依赖 ForestHomeStartKey(仅"自动收取/自动浇水"开关开启时才设置)；用户两开关
+    //   都关时本函数第一行即 return，导致睡觉与诊断都被挡住。移出后不受收能量开关门槛影响。
     if (manager.enableWaterOnLaunch) [manager startLaunchWateringThenCollect];
     else if (manager.enableAutoCollect) {
         if (manager.isScanRunning) {
@@ -4250,6 +4243,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【看板入口移到主面板】v6.4.1 按用户要求把“日常任务状态”入口从设置页移到日志面板右上角工具栏(清单图标)，一键直达；顶栏圆钮尺寸/间距微调，6个按钮不挤压左侧统计。日志面板无导航栏，打开看板改为包UINavigationController再present。设置页不再重复放入口。",
                 @"【无奖空跑降温】v6.4.2 修复领奖0模块(运动sports/商家merchant/保障antinsurance等)几分钟一轮反复重发刷屏：整链正常跑完且非限流、但确实无奖可领(claim=0)时，记2小时冷却，期间不再重复注入；限流中断仍走20分钟短冷却、真领到奖仍写当日完成标记，两条原逻辑不变。不写当日标记故服务端稍后补发奖仍可在冷却到期后领到，不会永久漏领。（另说明：此前升级v6.3.7时运动商家去重key由整批拆成按子模块，旧的当日已完成标记读不到，会在升级当天重跑一次，之后稳定不复现。）",
                 @"【小鸡睡觉诊断】v6.4.3 针对“到点了小鸡没睡”：仅加4处可见诊断日志(按渠道20秒节流防刷屏)，不改任何判据/发包。①森林首页触发点(开关开/关)；②今日已睡标记静默拦截；③sleep发包回包success/resultCode；④queryLoveCabin回包真实睡眠状态sleepStatus/countDown/hasSleepToday/canSleep。日志面板搜“小鸡睡觉·诊断”即可确认：包到底发没发、服务端认没认、游戏里真睡没睡、是否被今日标记挡住。",
+                @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -8798,6 +8792,19 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     if (isSelfHome) {
         currentForestHomeController = self;
         [manager recordStage:[NSString stringWithFormat:@"诊断 · 森林首页出现：桥接=%d", manager.jsBridge != nil]];
+        // v6.4.4: 小鸡睡觉首页触发——移出 finishForestHomeStart 的收能量开关门槛，
+        //   改为"只要进入本人森林首页就尝试一次"(内部仍有时段/模块开关/今日已睡门禁)。
+        //   此处不能调用后面的静态开关函数(定义靠后会编译错)，改读同一个 defaults key。
+        BOOL sleepOn644 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
+        BOOL gate644 = manager.enableWaterOnLaunch || manager.enableAutoCollect;
+        afSleepDiag643(@"首页触发", [NSString stringWithFormat:@"小鸡睡觉开关=%@，收能量门槛=%@（v6.4.4已绕过，2秒后进入检查）",
+            sleepOn644 ? @"开" : @"关", gate644 ? @"开" : @"关"]);
+        if (sleepOn644) {
+            id bridge644 = manager.jsBridge ?: pageBridge;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [manager afTryChickenSleep61WithRaw:nil bridge:bridge644];
+            });
+        }
     }
     BOOL revealLeaf = isSelfHome && shouldRevealLeafOnNextForestAppearance;
     if (revealLeaf) shouldRevealLeafOnNextForestAppearance = NO;
