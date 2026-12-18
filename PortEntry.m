@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.9"
+#define AF_VERSION_TAG  @"v6.4.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2690,6 +2690,11 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UILabel *scheduledDetailLabel;
 @end
 
+// v6.4.0: 日常任务状态看板（只读诊断页，对齐薛宇航 3.3.2）
+@interface AFDailyTaskStatusPanel : UIViewController
+@property (nonatomic, strong) UITextView *statusTextView;
+@end
+
 @interface AntForestSchedulePanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
 @property (nonatomic, strong) UITableView *tableView;
 @property (nonatomic, strong) UIDatePicker *picker;
@@ -4198,6 +4203,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【去重与补跑】v6.3.7 修复每日一次任务的两个隐患：①去重标记改为“整条动作链正常跑完且领到奖才写完成标记(DK+_done)”，不再任一子任务成功就锁死当天，避免多子任务模块(小镇/商家/大厨)漏领；②限流中断(stop=1)不占位、按模块记20分钟补跑冷却(按UID隔离)，到期补跑未领子任务、期间不密集重发；③运动/商家去重由模块级改为按子模块独立，限流的子模块不被其它成功标记挡死。判据/RPC动作链不变。",
                 @"【全局总开关联动】v6.3.8 修复“全局自动化已关闭但领奖仍在后台跑”：公益捐赠/小鸡大厨/运动商家/小镇保障芝麻这4组领奖timer入口统一加全局开关门禁，总开关一关整组立即停，与老框架语义一致；各模块独立开关不变。",
                 @"【风控口径对齐知遥】v6.3.9 4组领奖timer再接入“任务总闸(enableDailyTasks)”与“能量优先静默时段”两道门禁，与知遥12项日常任务的三道门(全局/任务总闸/静默)口径完全一致——静默期真正只收能量不领奖；静默判据复用同一函数、零逻辑重复。",
+                @"【日常任务状态看板】v6.4.0 移植薛宇航 3.3.2 的“日常任务状态”只读诊断页：设置页新增入口，一眼查看今日12项日常任务完成打勾、能量四开关(收自己/偷取/复活/浇水)、定时收取时刻表与全局/任务总闸状态，底部可一键复制整份状态文本。纯只读、不发任何请求、不碰“任务”图标现有的单击筛选与长按复制。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -4599,6 +4605,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     self.shutdownRowButton = shutdownRow;
     UISwitch *shutdownSwitch = [[UISwitch alloc] init]; shutdownSwitch.on = mgrS.enableScheduledGlobalShutdown; afFixSwitchAutoLayoutSize(shutdownSwitch); [shutdownSwitch addTarget:self action:@selector(toggleScheduledGlobalShutdown:) forControlEvents:UIControlEventValueChanged]; [shutdownRow addSubview:shutdownSwitch]; self.shutdownSwitch = shutdownSwitch;
     UIButton *keepAliveRow = [self settingsButtonWithTitle:@"常驻后台与真后台状态" detail:@"UIBackgroundModes / 音频会话 / 播放器 / 后台心跳自检，设置定时关闭真后台" icon:@"waveform.path.ecg" action:@selector(showKeepAliveCenter)];
+    UIButton *dailyStatusRow640 = [self settingsButtonWithTitle:@"日常任务状态" detail:@"查看今日 12 项日常任务完成情况、能量开关与定时收取时刻（只读看板，可一键复制）" icon:@"checklist.checked" action:@selector(showDailyTaskStatus)];
     UIButton *helpRow = [self settingsButtonWithTitle:@"使用说明" detail:@"全部功能与隐藏操作：全局开关、四列开关、拖动排序、绿叶手势、日志操作" icon:@"book.fill" action:@selector(showHelp)];
     UIButton *manualRow = [self settingsButtonWithTitle:@"手动操作面板" detail:@"一键立即收好友能量、收自己、浇水、庄园体检、新村、领奖励、1V1、海洋监控" icon:@"hand.tap.fill" action:@selector(showManualPanel)];
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
@@ -4629,7 +4636,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:dailyStatusRow640]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4674,7 +4681,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [nightRow.topAnchor constraintEqualToAnchor:dailyTaskRow.bottomAnchor constant:12], [nightRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [nightRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [nightRow.heightAnchor constraintEqualToConstant:70],
         [shutdownRow.topAnchor constraintEqualToAnchor:nightRow.bottomAnchor constant:12], [shutdownRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [shutdownRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [shutdownRow.heightAnchor constraintEqualToConstant:70],
         [keepAliveRow.topAnchor constraintEqualToAnchor:shutdownRow.bottomAnchor constant:12], [keepAliveRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [keepAliveRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [keepAliveRow.heightAnchor constraintEqualToConstant:70],
-        [helpRow.topAnchor constraintEqualToAnchor:keepAliveRow.bottomAnchor constant:12], [helpRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [helpRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [helpRow.heightAnchor constraintEqualToConstant:70],
+        [dailyStatusRow640.topAnchor constraintEqualToAnchor:keepAliveRow.bottomAnchor constant:12], [dailyStatusRow640.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [dailyStatusRow640.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [dailyStatusRow640.heightAnchor constraintEqualToConstant:70],
+        [helpRow.topAnchor constraintEqualToAnchor:dailyStatusRow640.bottomAnchor constant:12], [helpRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [helpRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [helpRow.heightAnchor constraintEqualToConstant:70],
         [manualRow.topAnchor constraintEqualToAnchor:helpRow.bottomAnchor constant:12], [manualRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [manualRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [manualRow.heightAnchor constraintEqualToConstant:70],
         [exportRiskRow.topAnchor constraintEqualToAnchor:manualRow.bottomAnchor constant:12], [exportRiskRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [exportRiskRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [exportRiskRow.heightAnchor constraintEqualToConstant:70],
         [clearCacheRow.topAnchor constraintEqualToAnchor:exportRiskRow.bottomAnchor constant:12], [clearCacheRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [clearCacheRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [clearCacheRow.heightAnchor constraintEqualToConstant:70],
@@ -4938,6 +4946,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)showManorSettings { afPushCard(self, [[AntForestManorSettingsPanel alloc] init]); }
 - (void)showReviveSettings { afPushCard(self, [[AntForestReviveSettingsPanel alloc] init]); }
 - (void)showKeepAliveCenter { afPushCard(self, [[AFKeepAliveCenterPanel alloc] init]); }
+- (void)showDailyTaskStatus { afPushCard(self, [[AFDailyTaskStatusPanel alloc] init]); } // v6.4.0
 - (void)showHelp { afPushCard(self, [[AntForestHelpPanel alloc] init]); }
 - (void)showManualPanel { afPushCard(self, [[AntForestManualPanel alloc] init]); }
 
@@ -8266,6 +8275,149 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     keepAliveLogEvent(@"已手动重建保活播放器并续播");
     [self refreshStatus];
     afShowToast(sKeepAliveRequested ? @"保活播放器已重建并续播" : @"常驻后台当前未开启，已重置播放器");
+}
+
+@end
+
+// ============ v6.4.0 日常任务状态看板（只读诊断，对齐薛宇航 3.3.2） ============
+// 依据当天运行日志判定 12 项日常任务今日是否跑过；能量四开关与定时时刻读真实状态。
+static NSString *afDailyTaskStatusText(void) {
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+    NSString *today = getCurrentDateString() ?: @"";
+    // 只取今天写下的日志正文（日志格式：yyyy-MM-dd HH:mm:ss\n正文）
+    NSMutableArray<NSString *> *todayBodies = [NSMutableArray array];
+    for (id obj in mgr.logRecord) {
+        NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
+        if (!raw.length) continue;
+        if (![raw hasPrefix:today]) continue;
+        NSRange nl = [raw rangeOfString:@"\n"];
+        NSString *body = nl.location != NSNotFound ? [raw substringFromIndex:nl.location + 1] : raw;
+        [todayBodies addObject:body];
+    }
+    BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
+        for (NSString *b in todayBodies) if ([b containsString:kw]) return YES;
+        return NO;
+    };
+    // 12 项日常任务（展示名 -> 今日日志关键词，任一命中即视为今日已跑过）
+    NSArray<NSArray<NSString *> *> *tasks = @[
+        @[@"能量雨",   @"能量雨"],
+        @[@"打地鼠",   @"打地鼠"],
+        @[@"庄园",     @"蚂蚁庄园"],
+        @[@"农场",     @"芭芭农场"],
+        @[@"金豆",     @"金豆"],
+        @[@"保护地",   @"保护地"],
+        @[@"海洋",     @"海洋"],
+        @[@"物种",     @"物种"],
+        @[@"领奖励",   @"领奖励"],
+        @[@"摸鱼",     @"摸鱼"],
+        @[@"光盘",     @"光盘"],
+        @[@"新村",     @"蚂蚁新村"],
+    ];
+    NSInteger doneCount = 0;
+    NSMutableString *taskLines = [NSMutableString string];
+    for (NSArray<NSString *> *pair in tasks) {
+        BOOL done = didRun(pair[1]);
+        if (done) doneCount++;
+        [taskLines appendFormat:@"  %@ %@\n", pair[0], done ? @"✓" : @"—"];
+    }
+
+    NSString * (^onOff)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
+    NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
+    NSString *timeText = times.count ? [times componentsJoinedByString:@"、"] : @"未设置";
+
+    NSMutableString *text = [NSMutableString string];
+    [text appendFormat:@"日常任务状态（%@）\n", today];
+    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项\n\n", (long)doneCount, (long)tasks.count];
+    [text appendString:@"【今日任务完成情况】\n"];
+    [text appendString:taskLines];
+    [text appendString:@"\n【能量】\n"];
+    [text appendFormat:@"  收自己 %@ ｜ 偷取 %@ ｜ 复活 %@ ｜ 浇水 %@\n",
+        onOff(mgr.enableSelfCollect), onOff(mgr.enableAutoCollect), onOff(mgr.enableAutoRevive), onOff(mgr.enableAutoWater)];
+    [text appendFormat:@"\n【定时收取】%lu 个时刻\n  %@\n", (unsigned long)times.count, timeText];
+    [text appendFormat:@"\n全局自动化 %@ ｜ 任务总闸 %@\n", onOff(mgr.enableGlobalAutomation), onOff(mgr.enableDailyTasks)];
+    return text;
+}
+
+@implementation AFDailyTaskStatusPanel
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"日常任务状态";
+    afThemeApply(self);
+
+    UIScrollView *scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
+    scrollView.alwaysBounceVertical = YES;
+    scrollView.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scrollView];
+
+    UIView *card = [[UIView alloc] init];
+    afGlassCard(card, 20);
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [scrollView addSubview:card];
+
+    UILabel *hint = [[UILabel alloc] init];
+    hint.text = @"一眼查看今日 12 项日常任务完成情况、能量开关与定时收取时刻（只读，不会发起任何任务）";
+    hint.font = [UIFont systemFontOfSize:12];
+    hint.textColor = afMutedColor();
+    hint.numberOfLines = 0;
+    hint.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:hint];
+
+    self.statusTextView = [[UITextView alloc] init];
+    self.statusTextView.editable = NO;
+    self.statusTextView.selectable = YES;
+    self.statusTextView.scrollEnabled = NO;
+    self.statusTextView.backgroundColor = [UIColor clearColor];
+    self.statusTextView.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
+    self.statusTextView.textColor = afInkColor();
+    self.statusTextView.textContainerInset = UIEdgeInsetsZero;
+    self.statusTextView.textContainer.lineFragmentPadding = 0;
+    self.statusTextView.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:self.statusTextView];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [card.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:16],
+        [card.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-16],
+        [card.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-16],
+        [card.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-32],
+        [hint.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+        [hint.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [hint.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [self.statusTextView.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:12],
+        [self.statusTextView.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
+        [self.statusTextView.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
+        [self.statusTextView.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+    ]];
+
+    UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    afGlassCard(copyBtn, 18);
+    [copyBtn setTitle:@"复制状态" forState:UIControlStateNormal];
+    [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    copyBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    copyBtn.backgroundColor = afAccentGreen();
+    copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [copyBtn addTarget:self action:@selector(copyStatus) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:copyBtn];
+    [NSLayoutConstraint activateConstraints:@[
+        [copyBtn.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
+        [copyBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
+        [copyBtn.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-14],
+        [copyBtn.heightAnchor constraintEqualToConstant:50],
+    ]];
+    // 为底部固定的“复制状态”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
+    scrollView.contentInset = UIEdgeInsetsMake(0, 0, 80, 0);
+
+    self.statusTextView.text = afDailyTaskStatusText();
+}
+
+- (void)copyStatus {
+    afCopyTextWithToast(afDailyTaskStatusText(), @"日常任务状态已复制");
+    [AntForestManager.sharedInstance recordStage:@"日常任务状态 · 已复制到剪贴板"];
 }
 
 @end
