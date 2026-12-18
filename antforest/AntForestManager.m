@@ -14841,8 +14841,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
         [self checkAndResetTodayEnergyIfNeeded];
         if (!self.enableGlobalAutomation) return;
         [self probeAndRestoreBridges];
-        if (!self.enableAutoCollect || (!self.jsBridge && !self.oceanBridge)) {
-            [self recordStage:[NSString stringWithFormat:@"诊断 · 收取未启动：自动收取=%d，森林桥接=%d，海洋桥接=%d", self.enableAutoCollect, self.jsBridge != nil, self.oceanBridge != nil]];
+        // v6.4.5: 收能量与日常任务解耦——两开关都关才早退。此前仅看 enableAutoCollect，
+        //   导致关掉偷取能量后，嵌在本函数内的12项日常任务链也被一并挡住。
+        if (!self.enableAutoCollect && !self.enableDailyTasks) {
+            [self recordStage:@"诊断 · 收取与日常任务均未开启，跳过本轮"];
+            return;
+        }
+        if (!self.jsBridge && !self.oceanBridge) {
+            [self recordStage:[NSString stringWithFormat:@"诊断 · 收取未启动：无可用桥接（森林=%d，海洋=%d）", self.jsBridge != nil, self.oceanBridge != nil]];
             return;
         }
         [self collectMaturedWaitingBubbles];
@@ -14900,7 +14906,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
         }
         self.lastScanStartTime = now;
         sScanHardStartAt = now;
-        self.isScanRunning = YES;
+        // v6.4.5: 只有真正收能量时才置扫描锁；仅跑日常任务(偷取关)时置锁会让
+        //   post-scan 逻辑空等锁释放，故跳过。
+        if (self.enableAutoCollect) self.isScanRunning = YES;
         
         NSDateFormatter *hourFmt = [[NSDateFormatter alloc] init];
         hourFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
@@ -15008,7 +15016,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
         //   模式 1（静默查漏补缺）：若首轮实际执行过大批任务/跨模块解锁或存在超时模块，15~25 分钟后自动静默复核补漏（最多 2 次，无漏网任务则零日志通过）。
         //   模式 2（低频新任务静默侦察）：封板后常规 10 分钟循环只收能量与喂小鸡；仅每隔 >= 4 小时（每日最多 2 次）对动态任务模块做一次静默轻检，没新任务零日志，有新任务立即自动做完。
         void (^scheduleSerialRoutineModules)(void) = ^{
-            if (!self.enableAutoCollect) return;
+            if (!self.enableDailyTasks) return; // v6.4.5: 日常任务链改由任务总闸控制，不再受偷取能量开关聚合
             if (isEnergyPriorityQuietWindow()) {
                 return;
             }
@@ -15239,7 +15247,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 void (^keepStepAlive)(NSUInteger) = runStepAtIndex;
                 (void)keepStepAlive;
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf || myRunToken != sSerialRoutineRunToken || !strongSelf.enableAutoCollect || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) {
+                if (!strongSelf || myRunToken != sSerialRoutineRunToken || !strongSelf.enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) { // v6.4.5: 改任务总闸
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
                         sSerialRoutineSilentScout = NO;
@@ -15361,7 +15369,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 (void)keepPostAlive;
                 void (^localSerial)(void) = retainedSerialScheduler;
                 __strong typeof(weakSelfPost) strongSelf = weakSelfPost;
-                if (!strongSelf || !strongSelf.enableAutoCollect || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) {
+                if (!strongSelf || !strongSelf.enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) { // v6.4.5: 改任务总闸
                     schedulePostScanRoutines = nil;
                     return;
                 }
@@ -15374,7 +15382,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 }
                 // 扫描结束后先静默 6 秒散热，再错峰触发后续低频模块
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (!strongSelf.enableAutoCollect || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return;
+                    if (!strongSelf.enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return; // v6.4.5: 改任务总闸
                     if (strongSelf.enableAutoManor) {
                         [strongSelf runManorBackgroundMonitor];
                     }
@@ -18656,7 +18664,8 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
         [self.scheduledCollectTimer invalidate]; self.scheduledCollectTimer = nil;
         [self.scheduledWaterTimer invalidate]; self.scheduledWaterTimer = nil;
     } else {
-        if (self.enableAutoCollect && self.enableBackgroundLoop) {
+        // v6.4.5: 主循环定时器在"收能量或日常任务任一开启"时都要启动，避免偷取关时日常任务无驱动
+        if ((self.enableAutoCollect || self.enableDailyTasks) && self.enableBackgroundLoop) {
             [self startAutoCollectTimerWithInterval:self.collectInterval > 0 ? self.collectInterval : 300];
         }
         if (self.enableScheduledCollect || self.enableAutoCollect) [self startScheduledCollectTimer];

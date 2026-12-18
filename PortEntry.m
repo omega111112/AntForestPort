@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.4"
+#define AF_VERSION_TAG  @"v6.4.5"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4244,6 +4244,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【无奖空跑降温】v6.4.2 修复领奖0模块(运动sports/商家merchant/保障antinsurance等)几分钟一轮反复重发刷屏：整链正常跑完且非限流、但确实无奖可领(claim=0)时，记2小时冷却，期间不再重复注入；限流中断仍走20分钟短冷却、真领到奖仍写当日完成标记，两条原逻辑不变。不写当日标记故服务端稍后补发奖仍可在冷却到期后领到，不会永久漏领。（另说明：此前升级v6.3.7时运动商家去重key由整批拆成按子模块，旧的当日已完成标记读不到，会在升级当天重跑一次，之后稳定不复现。）",
                 @"【小鸡睡觉诊断】v6.4.3 针对“到点了小鸡没睡”：仅加4处可见诊断日志(按渠道20秒节流防刷屏)，不改任何判据/发包。①森林首页触发点(开关开/关)；②今日已睡标记静默拦截；③sleep发包回包success/resultCode；④queryLoveCabin回包真实睡眠状态sleepStatus/countDown/hasSleepToday/canSleep。日志面板搜“小鸡睡觉·诊断”即可确认：包到底发没发、服务端认没认、游戏里真睡没睡、是否被今日标记挡住。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
+                @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -6683,13 +6684,16 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
             if (mgr.enableScheduledCollect) [mgr startScheduledCollectTimer];
             if (mgr.enableGlobalAutomation && !mgr.enableBackgroundLoop && mgr.jsBridge) [mgr autoCollectBubbles];
         } else {
-            [mgr stopAutoCollectTimer];
+            // v6.4.5: 关掉偷取能量不再连带停掉日常任务——仅当任务总闸也关时才停主循环定时器
+            if (!mgr.enableDailyTasks) [mgr stopAutoCollectTimer];
             [mgr.scheduledCollectTimer invalidate]; mgr.scheduledCollectTimer = nil;
         }
         [mgr recordStage:[NSString stringWithFormat:@"收取 · 自动收取已%@", on ? @"开启" : @"关闭"]];
     } else if (idx == 1) {
         mgr.enableDailyTasks = on;
         [defaults setBool:on forKey:@"enableDailyTasks"];
+        // v6.4.5: 任务总闸独立驱动主循环定时器，不再依赖偷取能量开关
+        if (on && mgr.enableGlobalAutomation && mgr.enableBackgroundLoop) [mgr startAutoCollectTimerWithInterval:mgr.collectInterval ?: 300];
         [mgr recordStage:[NSString stringWithFormat:@"任务总闸 · 已%@", on ? @"开启" : @"关闭"]];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFDailyTasksChanged" object:nil];
     } else if (idx == 2) {
@@ -6700,7 +6704,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     } else {
         mgr.enableBackgroundLoop = on;
         [defaults setBool:on forKey:@"enableBackgroundLoop"];
-        if (on && mgr.enableAutoCollect && mgr.enableGlobalAutomation) [mgr startAutoCollectTimerWithInterval:mgr.collectInterval ?: 300];
+        if (on && (mgr.enableAutoCollect || mgr.enableDailyTasks) && mgr.enableGlobalAutomation) [mgr startAutoCollectTimerWithInterval:mgr.collectInterval ?: 300]; // v6.4.5: 解耦日常任务
         else if (!on) [mgr stopAutoCollectTimer];
         [mgr recordStage:[NSString stringWithFormat:@"收取 · 后台循环已%@", on ? @"开启" : @"关闭"]];
     }
@@ -8626,7 +8630,7 @@ static void initializeManager(void) {
     [manager recordStage:[NSString stringWithFormat:@"诊断 · 初始化：自动=%d，循环=%d", manager.enableAutoCollect, manager.enableBackgroundLoop]];
     [manager startScheduledGlobalShutdownTimer];
     if (manager.enableGlobalAutomation) {
-        if (manager.enableAutoCollect && manager.enableBackgroundLoop) [manager startAutoCollectTimerWithInterval:manager.collectInterval];
+        if ((manager.enableAutoCollect || manager.enableDailyTasks) && manager.enableBackgroundLoop) [manager startAutoCollectTimerWithInterval:manager.collectInterval]; // v6.4.5: 解耦日常任务
         if (manager.enableAutoCollect || manager.enableScheduledCollect) [manager startScheduledCollectTimer];
         if (manager.enableAutoWater) [manager startScheduledWaterTimer];
     }
