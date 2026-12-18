@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.1"
+#define AF_VERSION_TAG  @"v6.4.2"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1328,6 +1328,12 @@ static BOOL afClaimRetryWait637(NSString *mid) {
 static void afClaimNoteRetry637(NSString *mid) {
     [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 1200.0) forKey:afClaimRetryKey637(mid)];
 }
+// v6.4.2：整链正常跑完(stop=0)但 claim=0（服务端明确无奖可领、非限流）时记较长冷却，
+//   避免“领奖0·无明细”每轮进森林/定时器反复重发刷屏。复用同一冷却 key，到期仍会再跑一次，
+//   不写当日完成标记，故不会永久漏领（若稍后服务端补发奖励，冷却到期仍可领到）。
+static void afClaimNoteEmpty642(NSString *mid) {
+    [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 7200.0) forKey:afClaimRetryKey637(mid)];
+}
 
 static BOOL afDonateOn61(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"];
@@ -1426,6 +1432,7 @@ static void afRunAiKitchen620(void) {
                 // v6.3.7：仅整链正常跑完(stop=0)且有领奖才写当日去重；限流中断(stop=1)不占位、记补跑冷却，下轮补跑未领子任务。
                 if (stopped) { afClaimNoteRetry637(@"aikitchen"); }
                 else if (claim > 0) afAiKitchenMarkDone620();
+                else afClaimNoteEmpty642(@"aikitchen"); // v6.4.2：无奖可领记较长冷却，避免反复重发
                 [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@%@", (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
             });
         } @catch (NSException *e) {}
@@ -1514,6 +1521,7 @@ static void afRunSportsBundle630(void) {
                         // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
                         if (stopped) { afClaimNoteRetry637(mid); }
                         else if (claim > 0) afSportsBundleMarkDone630(mid);
+                        else afClaimNoteEmpty642(mid); // v6.4.2：无奖可领记较长冷却，避免反复重发
                         [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
                     });
                 } @catch (NSException *e) {}
@@ -1616,6 +1624,7 @@ static void afRunExtClaim640(void) {
                         // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
                         if (stopped) { afClaimNoteRetry637(mid); }
                         else if (claim > 0) afExtClaimMarkDone640(mid);
+                        else afClaimNoteEmpty642(mid); // v6.4.2：无奖可领记较长冷却，避免反复重发
                         [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@·%@ · 领奖%ld · %@%@", afExtLabel640(mid), mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
                     });
                 } @catch (NSException *e) {}
@@ -4212,6 +4221,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【日常任务状态看板】v6.4.0 移植薛宇航 3.3.2 的“日常任务状态”只读诊断页：一眼查看今日12项日常任务完成打勾、能量四开关(收自己/偷取/复活/浇水)、定时收取时刻表与全局/任务总闸状态，底部可一键复制整份状态文本。纯只读、不发任何请求、不碰“任务”图标现有的单击筛选与长按复制。",
                 @"【限流误判修复】v6.4.1 修复小镇领奖(town)每次跑都报“服务端限流降温”的误判：旧判据把整条RPC回包序列化后全文匹配“频繁/系统繁忙”等通用词，业务文案里出现这些词就被当成限流并停止，再叠加20分钟补跑冷却，导致该模块几乎不干活。改为只在明确的错误字段(memo/resultMsg/errorMsg/message/resultCode等)取文本匹配，并去掉宽泛单字“频繁”；真限流仍立即停，判据语义不变。",
                 @"【看板入口移到主面板】v6.4.1 按用户要求把“日常任务状态”入口从设置页移到日志面板右上角工具栏(清单图标)，一键直达；顶栏圆钮尺寸/间距微调，6个按钮不挤压左侧统计。日志面板无导航栏，打开看板改为包UINavigationController再present。设置页不再重复放入口。",
+                @"【无奖空跑降温】v6.4.2 修复领奖0模块(运动sports/商家merchant/保障antinsurance等)几分钟一轮反复重发刷屏：整链正常跑完且非限流、但确实无奖可领(claim=0)时，记2小时冷却，期间不再重复注入；限流中断仍走20分钟短冷却、真领到奖仍写当日完成标记，两条原逻辑不变。不写当日标记故服务端稍后补发奖仍可在冷却到期后领到，不会永久漏领。（另说明：此前升级v6.3.7时运动商家去重key由整批拆成按子模块，旧的当日已完成标记读不到，会在升级当天重跑一次，之后稳定不复现。）",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
