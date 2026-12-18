@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.2.0"
+#define AF_VERSION_TAG  @"v6.3.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1162,6 +1162,55 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"cook();"
                @"});";
     }
+    // v6.3.0 移植：运动/商家三模块（来源 5.2.3 ExtModules 原版动作链，严格核对判据）。
+    //   三者按 appName 跨容器发包：sportscoin/sports=sportshealth, merchant=mrchservbase，
+    //   与捐蛋(walkdonate=antsports)同机制，复用 AFDonateScript61 队列框架，无需打开对应H5页。
+    //   去重口径沿用大厨：DK 按 UID+北京时间日期，只在 okr 成功(CLAIM++)后写；失败不写，下一轮可重试。
+    if ([mid isEqualToString:@"sportscoin"]) {
+        // 运动币签到：signInCoinTask 单包，signed=false/0 或 okr() 判成功（历史实证22次·带"第1天"明细）。
+        return @"var DK='__afeg_v630_sportscoin_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日运动币已签到(成功)',fin:1});return;}}catch(e){}"
+               @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.signInCoinTask',[{operatorType:'signIn'}],function(r){"
+               @"var sg=first(r,'signed',null);if(sg===false||sg===0||sg==='false'){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}"
+               @"else if(okr(r)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'运动币签到'+String(CLAIM?'成功':'未签'),fin:1});});";
+    }
+    if ([mid isEqualToString:@"sports"]) {
+        // 运动健康：queryCoinTaskPanel 拉任务，逐条 completeTask(RECEIVE) 领运动币（历史实证20次）。
+        return @"var DK='__afeg_v630_sports_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日运动健康已领(成功)',fin:1});return;}}catch(e){}"
+               @"var PH={apiVersion:'energy',canAddHome:false,chInfo:'medical_health',clientAuthStatus:'not_support',clientOS:'ios',"
+               @"features:['DAILY_STEPS_RANK_V2','STEP_BATTLE','CLUB_HOME_CARD','NEW_HOME_PAGE_STATIC','CLOUD_SDK_AUTH','STAY_ON_COMPLETE','EXTRA_TREASURE_BOX','SUPPORT_AI'],"
+               @"source:'chInfo_ch_appcenter__chsub_9patch',userId:UID};"
+               @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.queryCoinTaskPanel',[PH],function(r){"
+               @"var tids=strs(r,'taskId',4);"
+               @"if(!tids.length){SAVE({act:ACT,claim:0,memo:'运动健康任务面板空',fin:1});return;}"
+               @"for(var i=0;i<tids.length;i++)push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.completeTask',"
+               @"[{taskId:tids[i],taskAction:'RECEIVE'}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'运动健康领'+tids.length+'项',fin:1});});";
+    }
+    if ([mid isEqualToString:@"merchant"]) {
+        // 商家服务：签到→积分球→开门打卡→任务链（历史实证20次）。严格照5.2.3五条子链。
+        return @"var DK='__afeg_v630_merchant_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日商家服务已领(成功)',fin:1});return;}}catch(e){}"
+               @"push('alipay.mrchservbase.mrchbusiness.sign.transcode.check',[{}],function(){"
+               @"push('alipay.mrchservbase.zcj.view.invoke',[{compId:'ZCJ_SIGN_IN_QUERY'}],function(r){"
+               @"if(okr(r)){push('alipay.mrchservbase.zcj.view.invoke',[{compId:'ZCJ_SIGN_IN_EXECUTE'}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});}});"
+               @"push('alipay.mrchservbase.mrchpoint.ball.query.v1',[{}],function(r){"
+               @"var ids=strs(r,'ballId',8);for(var i=0;i<ids.length;i++)(function(id){"
+               @"push('alipay.mrchservbase.mrchpoint.ball.receive',[{ballIds:[id],channel:'MRCH_SELF',outBizNo:'AFEXT_'+Date.now()+'_'+i}],"
+               @"function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});})(ids[i]);});"
+               @"push('alipay.merchant.kmdk.query.activity',[{scene:'activityCenter'}],function(r){"
+               @"var ans=strs(r,'activityNo',3);for(var i=0;i<ans.length;i++)(function(a){"
+               @"push('alipay.merchant.kmdk.signIn',[{activityNo:a}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});})(ans[i]);});"
+               @"push('alipay.mrchservbase.zcj.taskList.query.v2',[{}],function(r){"
+               @"var codes=strs(r,'taskItemCode',8);for(var i=0;i<codes.length;i++)(function(c){"
+               @"push('alipay.mrchservbase.task.query.by.actioncode',[{actionCode:c}],function(r2){"
+               @"var b=first(r2,'bizId','');if(b)push('com.alipay.adtask.biz.mobilegw.service.task.finish',[{bizId:b}],"
+               @"function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});});})(codes[i]);});"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'商家服务签到/积分球/打卡链',fin:1});});"
+               @"});";
+    }
     return @"";
 }
 
@@ -1293,6 +1342,89 @@ static void afRunAiKitchen620(void) {
             });
         } @catch (NSException *e) {}
     });
+}
+
+// ===== v6.3.0 运动/商家三模块（运动币签到+运动健康+商家服务，来源 5.2.3 ExtModules 原版动作链）=====
+// 说明：三者 appName 不同（sportscoin/sports=sportshealth, merchant=mrchservbase），但均由
+//   AFDonateScript61 的 appName:AFAPP 参数跨容器发包（与 walkdonate=antsports 同机制），
+//   无需真正打开对应 H5 页。三模块串行错峰注入（各间隔 6s），降低并发撞风控的概率。
+static BOOL afSportsBundleOn630(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableSportsBundle630"];
+}
+static BOOL afSportsBundleRanToday630(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    NSString *key = [NSString stringWithFormat:@"afSportsBundleLastDay630_%@", uid];
+    return [[[NSUserDefaults standardUserDefaults] stringForKey:key] isEqualToString:day];
+}
+static void afSportsBundleMarkDone630(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    [[NSUserDefaults standardUserDefaults] setObject:[fmt stringFromDate:[NSDate date]]
+                                              forKey:[NSString stringWithFormat:@"afSportsBundleLastDay630_%@", uid]];
+}
+static void afRunSportsBundle630(void) {
+    if (!afSportsBundleOn630()) return;
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
+    if (afSportsBundleRanToday630()) return;
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    // mid -> appName，严格按 5.2.3 注册表；串行错峰 0/6/12 秒，避免多线并发撞风控。
+    NSArray *mods = @[
+        @{@"mid": @"sportscoin", @"app": @"sportshealth", @"delay": @0},
+        @{@"mid": @"sports",      @"app": @"sportshealth", @"delay": @6},
+        @{@"mid": @"merchant",    @"app": @"mrchservbase", @"delay": @12},
+    ];
+    __weak id weakWV = webView;
+    for (NSDictionary *pair in mods) {
+        NSString *mid = pair[@"mid"], *app = pair[@"app"];
+        NSTimeInterval delay = [pair[@"delay"] doubleValue];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            id wv = weakWV;
+            if (!wv || ![wv respondsToSelector:evalSel]) return;
+            NSString *js = AFDonateScript61(mid, uid, app);
+            if (!js.length) return;
+            @try {
+                ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, js, nil);
+            } @catch (NSException *e) {}
+            @try {
+                NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
+                ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, clr, nil);
+            } @catch (NSException *e) {}
+            // 每模块注入后 14s 回读进度：任一模块 claim>0 即写当日总标记；记日志。
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()", mid, mid];
+                @try {
+                    ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                        NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                        NSString *memo = @""; NSInteger claim = 0;
+                        if ([raw hasPrefix:@"{"]) {
+                            NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; }
+                        }
+                        if (claim > 0) afSportsBundleMarkDone630();
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@", mid, (long)claim, memo.length ? memo : @"无明细"]];
+                    });
+                } @catch (NSException *e) {}
+            });
+        });
+    }
+    [[AntForestManager sharedInstance] recordStage:@"运动/商家三模块 · 已串行注入自闭环脚本（0/6/12秒错峰，前端发包）"];
 }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
@@ -3858,6 +3990,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【收取排行榜】新增好友榜/森友榜面板，按好友维度展示今日收取能量；点开榜单即开始记账，默认关闭。",
                 @"【公益捐赠】v6.0.1 已加入捐蛋/捐步自闭环脚本，真机验证通过。",
                 @"【小鸡大厨·风味季】v6.2.0 从 5.2.3 移植：每日读季节ID与食材库存，用前3种食材自动做菜（最多8次），并自动完成/领取 AI 厨房任务；复用捐蛋同款前端自闭环发包（命中限流即停、连续8包无奖提前停），按账号+日期去重、默认关闭，需真机验证。",
+                @"【运动/商家领奖】v6.3.0 从 5.2.3 移植：每日运动币签到、运动健康领币、商家服务签到/积分球/打卡/任务领奖；三模块严格照原版RPC判据，0/6/12秒串行错峰发包（规避多线齐发撞风控），复用前端自闭环队列、按账号+日期去重、默认关闭，需真机验证。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -4279,12 +4412,14 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
     UIButton *aikitchenRow620 = [self settingsButtonWithTitle:@"小鸡大厨·风味季（默认关）" detail:@"每日读季节食材→前3种做菜→自动完成领奖；前端自闭环发包，命中限流即停（默认关，需真机验证）" icon:@"chefhat.fill" action:nil];
     UISwitch *aikitchenSwitch620 = [[UISwitch alloc] init]; aikitchenSwitch620.on = afAiKitchenOn620(); afFixSwitchAutoLayoutSize(aikitchenSwitch620); [aikitchenSwitch620 addTarget:self action:@selector(toggleAiKitchen620:) forControlEvents:UIControlEventValueChanged]; [aikitchenRow620 addSubview:aikitchenSwitch620];
+    UIButton *sportsBundleRow630 = [self settingsButtonWithTitle:@"运动/商家领奖（默认关）" detail:@"每日运动币签到+运动健康+商家服务领奖；三模块0/6/12秒串行错峰发包，命中限流即停（默认关，需真机验证）" icon:@"figure.walk.circle.fill" action:nil];
+    UISwitch *sportsBundleSwitch630 = [[UISwitch alloc] init]; sportsBundleSwitch630.on = afSportsBundleOn630(); afFixSwitchAutoLayoutSize(sportsBundleSwitch630); [sportsBundleSwitch630 addTarget:self action:@selector(toggleSportsBundle630:) forControlEvents:UIControlEventValueChanged]; [sportsBundleRow630 addSubview:sportsBundleSwitch630];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
     UIButton *rankRow61 = [self settingsButtonWithTitle:@"收取排行榜（好友/森友）" detail:@"点开即开始记录今日按好友收取的能量排行" icon:@"chart.bar.fill" action:@selector(showFriendRank61)];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4340,7 +4475,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [donateSwitch61.trailingAnchor constraintEqualToAnchor:donateRow.trailingAnchor constant:-18], [donateSwitch61.centerYAnchor constraintEqualToAnchor:donateRow.centerYAnchor],
         [aikitchenRow620.topAnchor constraintEqualToAnchor:donateRow.bottomAnchor constant:12], [aikitchenRow620.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [aikitchenRow620.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [aikitchenRow620.heightAnchor constraintEqualToConstant:70],
         [aikitchenSwitch620.trailingAnchor constraintEqualToAnchor:aikitchenRow620.trailingAnchor constant:-18], [aikitchenSwitch620.centerYAnchor constraintEqualToAnchor:aikitchenRow620.centerYAnchor],
-        [sleepRow61.topAnchor constraintEqualToAnchor:aikitchenRow620.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
+        [sportsBundleRow630.topAnchor constraintEqualToAnchor:aikitchenRow620.bottomAnchor constant:12], [sportsBundleRow630.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sportsBundleRow630.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sportsBundleRow630.heightAnchor constraintEqualToConstant:70],
+        [sportsBundleSwitch630.trailingAnchor constraintEqualToAnchor:sportsBundleRow630.trailingAnchor constant:-18], [sportsBundleSwitch630.centerYAnchor constraintEqualToAnchor:sportsBundleRow630.centerYAnchor],
+        [sleepRow61.topAnchor constraintEqualToAnchor:sportsBundleRow630.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
         [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
         [rankRow61.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [rankRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [rankRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [rankRow61.heightAnchor constraintEqualToConstant:70],
         [rankRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
@@ -4878,6 +5015,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleAiKitchen620:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableAiKitchen620"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 已%@", sender.on ? @"开启（每日1次，下次进蚂蚁森林自动尝试）" : @"关闭"]];
+}
+- (void)toggleSportsBundle630:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableSportsBundle630"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动/商家领奖 · 已%@", sender.on ? @"开启（运动币签到+运动健康+商家服务，三模块错峰，下次进蚂蚁森林自动尝试）" : @"关闭"]];
 }
 - (void)toggleChickenSleep61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickenSleep61"];
@@ -9559,6 +9700,12 @@ static void installHooks(void) {
             afRunAiKitchen620();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunAiKitchen620(); });
+        // v6.3.0: 运动/商家三模块——独立开关，每5分钟检查、内部按 UID+日期去重；首轮延后20秒与大厨再错峰，
+        //   模块内部还做 0/6/12 秒串行错峰，避免 5.x 时代"多线17秒齐发"撞强风控的老问题。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) {
+            afRunSportsBundle630();
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunSportsBundle630(); });
 
         int classCount = objc_getClassList(NULL, 0);
         if (classCount > 0) {
