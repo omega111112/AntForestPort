@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.4"
+#define AF_VERSION_TAG  @"v6.3.5"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1289,12 +1289,12 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
     [js appendString:@"function push(op,req,cb){Q.push({op:op,req:req,cb:cb});}"];
     // v5.1.23: 领奖具体内容 —— 每次"领取成功"的回包都从业务结构里抽奖励名/数量, 汇总进 SAVE.got,
     //   简洁日志才能写出「已领取奖励（奖励「金币」、数量「10」）」而不是空泛一句"已领取奖励"。
-    [js appendString:@"var MAP={prizeName:'奖励',awardName:'奖励',prizeDesc:'奖励',awardDesc:'奖励',prizeTitle:'奖励',energyValue:'能量',amount:'数量',count:'数量',num:'数量',tips:'提示',name:'名称',title:'标题'};"];
-    [js appendString:@"function pick(r){var K=['prizeName','awardName','prizeDesc','awardDesc','prizeTitle','energyValue','amount','count','num','tips','name','title'],o='';for(var i=0;i<K.length;i++){var v=first(r,K[i],null);if(v===null||v===undefined||typeof v==='object')continue;var s=String(v);if(!s||s.length>24)continue;if(/^(true|false)$/.test(s))continue;o+=(o?'、':'')+MAP[K[i]]+'「'+s+'」';if(o.length>60)break;}return o;}"];
+    [js appendString:@"var MAP={prizeName:'奖励',awardName:'奖励',prizeDesc:'奖励',awardDesc:'奖励',prizeTitle:'奖励',rewardName:'奖励',giftName:'礼物',energyValue:'能量',energy:'能量',beanNum:'芝麻粒',goldenBeanNum:'金豆',pointNum:'积分',sumInsured:'保障金',amount:'数量',count:'数量',num:'数量',score:'积分',coin:'金币',tips:'提示',name:'名称',title:'标题'};"];
+    [js appendString:@"function pick(r){var K=['prizeName','awardName','prizeDesc','awardDesc','prizeTitle','rewardName','giftName','energyValue','energy','beanNum','goldenBeanNum','pointNum','sumInsured','amount','count','num','score','coin','tips','name','title'],o='';for(var i=0;i<K.length;i++){var v=first(r,K[i],null);if(v===null||v===undefined||typeof v==='object')continue;var s=String(v);if(!s||s.length>24)continue;if(/^(true|false)$/.test(s))continue;o+=(o?'、':'')+(MAP[K[i]]||K[i])+'「'+s+'」';if(o.length>60)break;}return o;}"];
     [js appendString:@"function done(){DONE=1;SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),fin:1});}"];
     // 发包前 ACT++ 并即时落盘；getResponse 统一 true 保证 callback 触发推动队列；回包后再记一次领奖数。
         // v5.1.72: 回包命中限流关键词立即停止后续连发；发包间隔加 0~500ms 随机抖动
-    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&_g&&GOT.length<6)GOT.push(_g);}var _rs='';try{_rs=JSON.stringify(r)||'';}catch(e){}if(/操作存在异常|请稍后再试|频繁|系统繁忙|系统出错/.test(_rs)){MEMO='服务端限流降温，已停止后续连发';STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
+    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&GOT.length<6){if(!_g){var _p=String(t.op||'').split('.');_g='动作「'+_p[_p.length-1]+'」';}GOT.push(_g);}}var _rs='';try{_rs=JSON.stringify(r)||'';}catch(e){}if(/操作存在异常|请稍后再试|频繁|系统繁忙|系统出错/.test(_rs)){MEMO='服务端限流降温，已停止后续连发';STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
     [js appendString:@"function run(){SAVE({act:0,claim:0,q:0,run:1});if(Q.length)setTimeout(next,0);else done();}"];
     [js appendString:body];
     [js appendString:@"run();}catch(e){SAVE({act:0,claim:0,memo:'脚本异常:'+String(e&&e.message),fin:1});}})()"];
@@ -1382,15 +1382,17 @@ static void afRunAiKitchen620(void) {
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                NSString *memo = @""; NSInteger claim = 0;
+                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0;
                 if ([raw hasPrefix:@"{"]) {
                     NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; }
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; }
                 } else {
                     memo = @"页面上下文不可用（未进入蚂蚁森林 H5 容器），本轮跳过";
                 }
+                if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+                NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                 if (claim > 0) afAiKitchenMarkDone620();
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@", (long)claim, memo.length ? memo : @"无明细"]];
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@", (long)claim, detail]];
             });
         } @catch (NSException *e) {}
     });
@@ -1464,13 +1466,15 @@ static void afRunSportsBundle630(void) {
                 @try {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                         NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                        NSString *memo = @""; NSInteger claim = 0;
+                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0;
                         if ([raw hasPrefix:@"{"]) {
                             NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; }
+                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; }
                         }
+                        if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+                        NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                         if (claim > 0) afSportsBundleMarkDone630();
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@", mid, (long)claim, memo.length ? memo : @"无明细"]];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@", mid, (long)claim, detail]];
                     });
                 } @catch (NSException *e) {}
             });
@@ -1551,13 +1555,15 @@ static void afRunExtClaim640(void) {
                 @try {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                         NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                        NSString *memo = @""; NSInteger claim = 0;
+                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0;
                         if ([raw hasPrefix:@"{"]) {
                             NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; }
+                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; }
                         }
+                        if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+                        NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                         if (claim > 0) afExtClaimMarkDone640(mid);
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"扩展领奖·%@ · 领奖%ld · %@", mid, (long)claim, memo.length ? memo : @"无明细"]];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"扩展领奖·%@ · 领奖%ld · %@", mid, (long)claim, detail]];
                     });
                 } @catch (NSException *e) {}
             });
@@ -4137,6 +4143,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【捐赠日志精简】v6.3.2 捐蛋/捐步成功日志只报“已成功”，不再附冗长回包JSON；捐步成功补写明细，告别“无明细”。",
                 @"【森友榜残留修复】v6.3.3 修复旧版误记森友榜的“理/可乐”等残留：归位改为幂等(每次开榜无条件把森友榜残留并入好友榜并清空)，跨天也清零两榜，彻底根治一次性迁移标记失效导致的复发。",
                 @"【扩展领奖补缺】v6.3.4 从 5.2.3 补齐三模块(此前误判已覆盖)：小镇(签到/任务/场景/房屋/气球,历史22次带奖励名)、蚂蚁保障(保障金/抽奖/安心豆,22次)、芝麻会员炼金(消耗芝麻粒换金豆+积分宝箱,22次)。严格照原版RPC判据,复用前端自闭环队列、按UID+日期去重、0/8/16秒串行错峰。小镇+蚂蚁保障共用独立开关(默认关)；芝麻会员单独开关(默认关,因消耗芝麻粒需谨慎)。",
+                @"【领奖日志明细】v6.3.5 修复扩展领奖/运动商家/小鸡大厨回读日志一律“无明细”：原生补读JS写入的got奖励名字段(扩展BFF奖励字段识别+抽不到时用动作名兜底)，有奖显示具体奖励、无奖才显示限流等状态；公益捐赠日志保持v6.3.2精简不变。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
