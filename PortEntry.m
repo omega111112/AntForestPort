@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.6"
+#define AF_VERSION_TAG  @"v6.4.7"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1311,7 +1311,7 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
         //         (memo/resultMsg/errorMsg/errorMessage/message/subMsg/resultCode)里取文本再匹配，
         //         并去掉宽泛单字词“频繁”，换成“操作/访问/请求频繁”“触发限流”等限流语义词。
         //         命中真限流仍立即 STOP，判据语义不变，仅消除业务文案误伤。
-    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&GOT.length<6){if(!_g){var _p=String(t.op||'').split('.');_g='动作「'+_p[_p.length-1]+'」';}GOT.push(_g);}}var _er='';try{_er=[first(r,'memo',''),first(r,'resultMsg',''),first(r,'errorMsg',''),first(r,'errorMessage',''),first(r,'message',''),first(r,'subMsg',''),first(r,'resultCode','')].map(function(v){return String(v||'');}).join(' ');}catch(e){}if(/操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|系统繁忙|系统出错|TOO_MANY|RATE_LIMIT/.test(_er)){MEMO='服务端限流降温，已停止后续连发';STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
+    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&GOT.length<6){if(!_g){var _p=String(t.op||'').split('.');_g='动作「'+_p[_p.length-1]+'」';}GOT.push(_g);}}var _er='';try{_er=[first(r,'memo',''),first(r,'resultMsg',''),first(r,'errorMsg',''),first(r,'errorMessage',''),first(r,'message',''),first(r,'subMsg',''),first(r,'resultCode','')].map(function(v){return String(v||'');}).join(' ');}catch(e){}var _mr=_er.match(/操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|系统繁忙|系统出错|TOO_MANY|RATE_LIMIT/);if(_mr){MEMO='服务端限流降温·命中['+_mr[0]+']原文:'+_er.slice(0,50);STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
     [js appendString:@"function run(){SAVE({act:0,claim:0,q:0,run:1});if(Q.length)setTimeout(next,0);else done();}"];
     [js appendString:body];
     [js appendString:@"run();}catch(e){SAVE({act:0,claim:0,memo:'脚本异常:'+String(e&&e.message),fin:1});}})()"];
@@ -4443,6 +4443,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【榜单归类修复】v6.1.5 严格对齐5.x原版：收能量好友一律记入好友榜、不再误进森友榜（原判据错用浇水榜窄集合 friendsRank，改用完整名册 friendsName）；未参加PK赛森友榜本应为空；一次性把历史误记（如“理”）迁回好友榜。",
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
                 @"【小鸡睡觉真值判据·门禁·起床·定时】v6.4.6 参照上游 Sesame 系（Loveskyfullmoon/Sesame-Lovesky 等）AntFarm.java 判据重写：①方案1真值自愈——不再“发出即算成功”，发包前先查 queryLoveCabin 的 sleepNotifyInfo.hasSleepToday/canSleep，服务端确认今日未睡且可睡才发 sleep 包；本地标记命中时改查真值，发现误报（标记=1但服务端=未睡）自动清标记并重发，sleep 回包判成功才写当日标记，根治“日志说睡了实际没睡”。②canSleep 前置：服务端 canSleep=0 时不发包。③接入门禁：睡觉入口统一接入全局总开关+任务总闸。④补起床：新增 wakeUp（个人 LOVECABIN / 家庭 aixinxiaowutojiating 两种 RPC），按 ownAnimal.sleepInfo.countDown/sleepBeginTime+设定时长判据叫醒。⑤补定时：后台串行链每分钟 tick 驱动，睡眠时段查睡觉、白天查起床，2分钟节流。RPC 判据严格照上游，默认关闭不变。",
+                @"【小鸡睡觉真值路由修复】v6.4.7 修复 v6.4.6 真值判据“发起核查后无任何后续、小鸡不睡”的问题：真值核查 query 包(callbackId=rpc_manor_sleepq646_)由森林首页 bridge 发出，首页回包 isManor=NO，而646回包路由被嵌在 if(isManor) 块内导致 afCacheSleepRealCheck646 永不触发。现将646真值链路（sleepq646/sleepdo646/wakeq646）回包路由移出 isManor 块独立执行，覆盖森林首页/庄园两种来源；误报自愈、真值发包、sleep回包写标记链路恢复生效。",
+                @"【限流命中诊断】v6.4.7 小镇领奖等扩展领奖命中限流降温时，日志附带命中的关键词与原文片段（如“命中[系统繁忙]原文:…”），便于区分服务端真限流与业务文案误伤，判据语义不变。",
             ]
         },
         @{
@@ -9824,16 +9826,23 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 if ([cb61 containsString:@"rpc_manor_sleepv527_"]) {
                     [manager afHandleSleepVerify61:dict];
                 }
-                // v6.4.6 方案1 真值链路
-                if ([cb61 containsString:@"rpc_manor_sleepq646_"]) {
-                    [manager afCacheSleepRealCheck646:dict]; // 真值判据：未睡可睡才发包，误报清标记
-                }
-                if ([cb61 containsString:@"rpc_manor_sleepdo646_"]) {
-                    [manager afHandleSleepResult646:dict]; // sleep 回包成功才写当日标记
-                }
-                if ([cb61 containsString:@"rpc_manor_wakeq646_"]) {
-                    [manager afCacheWakeUp646:dict]; // 起床回包判据
-                }
+            }
+        }
+        // v6.4.7 修复：646 真值链路回包路由移出 isManor 块。
+        //   根因：真值核查 query 包(callbackId=rpc_manor_sleepq646_)由森林首页 bridge 发出，
+        //   首页回包 isManor=NO，旧路由嵌在 if(isManor) 内 → afCacheSleepRealCheck646 永不触发，
+        //   表现为日志只有"发起真值核查"、之后无任何后续诊断、小鸡始终不睡。
+        //   改为不依赖 isManor 的独立路由，覆盖森林首页/庄园两种来源。
+        if (afSleepOn61()) {
+            NSString *cb647 = [NSString stringWithFormat:@"%@", dict[@"callbackId"] ?: (dict[@"responseId"] ?: @"")];
+            if ([cb647 containsString:@"rpc_manor_sleepq646_"]) {
+                [manager afCacheSleepRealCheck646:dict]; // 真值判据：未睡可睡才发包，误报清标记
+            }
+            if ([cb647 containsString:@"rpc_manor_sleepdo646_"]) {
+                [manager afHandleSleepResult646:dict]; // sleep 回包成功才写当日标记
+            }
+            if ([cb647 containsString:@"rpc_manor_wakeq646_"]) {
+                [manager afCacheWakeUp646:dict]; // 起床回包判据
             }
         }
         BOOL isVillage = (ctrlUrl && [AntForestManager isVillageURL:ctrlUrl]) || [AntForestManager isVillageResponse:value];
