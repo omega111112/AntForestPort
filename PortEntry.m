@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.1.5"
+#define AF_VERSION_TAG  @"v6.2.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1123,6 +1123,45 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"});"
                @"});";
     }
+    if ([mid isEqualToString:@"aikitchen"]) {
+        // v6.2.0 移植：小鸡大厨·风味季（来源 5.2.3 ExtModules "aikitchen" 动作链，严格核对原版判据）。
+        //   原链判据/数据源：enterAiKitchen 回包取 seasonId(默认 AIKitchenSeasonOne) + ingredientList(递归取 ingredientId 且 count>0)
+        //   → 取库存前 3 种做菜 cookAiKitchen(最多 MAX=8 次，seasonId 动态透传，换季通用)
+        //   → 再 listFarmTask(taskSceneCode=ANTFARM_AI_KITCHEN_TASK) 逐条：FINISHED/TO_RECEIVE 直接领奖，
+        //     TODO 且 rightsTimes>rightsTimesLimit 先 finishTaskantfarm 再领奖；okr() 确认成功才 CLAIM++。
+        //   去重口径沿用捐蛋：DK 按 UID+北京时间日期，且只在"确实领到奖/做完菜"后写；未成功不写，下一轮可重试。
+        //   复用 AFDonateScript61 现成队列框架(push/next/first/walk/okr/SAVE + 限流停止 + 8包无奖提前停)，不整搬 ExtModules。
+        return @"var DK='__afeg_v620_aikitchen_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK)){SAVE({act:0,claim:0,memo:'今日大厨已做过(成功)',fin:1});return;}}catch(e){}"
+               @"var SC='ANTFARM',SRC='aikitchen_daily',MAX=8;"
+               @"push('com.alipay.antfarm.enterAiKitchen',[{requestType:'RPC',sceneCode:SC,source:SRC}],function(k){"
+               @"var ks='';try{ks=JSON.stringify(k).slice(0,220);}catch(e){ks=String(k).slice(0,120);}"
+               @"var sid=first(k,'seasonId','AIKitchenSeasonOne');"
+               @"var ing=walk(k,'ingredientList',[],0),ids=[];"
+               @"for(var i=0;i<ing.length;i++){var it=ing[i];if(it&&Number(first(it,'count',0))>0&&first(it,'ingredientId',''))ids.push(first(it,'ingredientId',''));}"
+               @"var made=0;"
+               @"function task(){"
+               @"push('com.alipay.antfarm.listFarmTask',[{requestType:'NORMAL',sceneCode:SC,signSceneCode:'',source:'H5',taskSceneCode:'ANTFARM_AI_KITCHEN_TASK',topTask:''}],function(r){"
+               @"var list=first(r,'farmTaskList',[]);if(!list||!list.length){SAVE({act:ACT,claim:CLAIM,memo:'大厨任务列表空·做菜'+made+'份',fin:1});return;}"
+               @"for(var i=0;i<list.length;i++)(function(t){"
+               @"var st=String(first(t,'taskStatus','')||'');var tt=first(t,'taskType','')||first(t,'taskId','');"
+               @"var bk=first(t,'bizKey','')||tt;var lim=Number(first(t,'rightsTimesLimit',0))||0,got=Number(first(t,'rightsTimes',0))||0;"
+               @"var aw=Number(first(t,'canReceiveAwardCount',first(t,'awardCount',1)))||1;"
+               @"function recv(){push('com.alipay.antieptask.receiveTaskAwardantfarm',[{awardCountForReceive:aw,ignoreLimit:true,requestType:'RPC',sceneCode:'ANTFARM_AI_KITCHEN_TASK',source:'antfarm',taskType:String(tt)}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});}"
+               @"if(st==='FINISHED'||st==='TO_RECEIVE'){recv();}"
+               @"else if(st==='TODO'&&lim>got){var ob=UID+'_'+Date.now();"
+               @"push('com.alipay.antieptask.finishTaskantfarm',[{bizKey:String(bk),outBizNo:ob,requestType:'NORMAL',sceneCode:'ANTFARM_AI_KITCHEN_TASK',source:SRC,taskSceneCode:'ANTFARM_AI_KITCHEN_TASK',taskType:String(tt),userId:UID}],function(d){if(okr(d)){CLAIM++;recv();}});}"
+               @"})(list[i]);"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'大厨做菜'+made+'份·任务'+list.length+'条·sid='+sid,fin:1});"
+               @"});}"
+               @"function cook(){if(made>=MAX||ids.length<3){task();return;}"
+               @"var trio=ids.slice(0,3);"
+               @"push('com.alipay.antfarm.cookAiKitchen',[{ingredientIds:trio,requestType:'RPC',sceneCode:SC,seasonId:String(sid),source:SRC}],function(d){"
+               @"if(okr(d)){CLAIM++;made++;ids=ids.slice(3);setTimeout(cook,GAP);}else task();});}"
+               @"if(ids.length<3){SAVE({act:ACT,claim:0,memo:'大厨食材不足3种(回包:'+ks+')',fin:1});task();return;}"
+               @"cook();"
+               @"});";
+    }
     return @"";
 }
 
@@ -1179,6 +1218,81 @@ static BOOL afDonateRanToday61(void) {
     if ([prev isEqualToString:day]) return YES;
     [[NSUserDefaults standardUserDefaults] setObject:day forKey:key];
     return NO;
+}
+
+// v6.2.0 小鸡大厨·风味季：独立开关 + 按 UID/北京日去重（与捐蛋分开控制）。
+static BOOL afAiKitchenOn620(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableAiKitchen620"];
+}
+static BOOL afAiKitchenRanToday620(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    NSString *key = [NSString stringWithFormat:@"afAiKitchenLastDay620_%@", uid];
+    if ([[[NSUserDefaults standardUserDefaults] stringForKey:key] isEqualToString:day]) return YES;
+    // 注意：这里只预告占位，真正写由 JS 成功回读后 afAiKitchenMarkDone620 完成；此处不写，避免失败也早退。
+    return NO;
+}
+static void afAiKitchenMarkDone620(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    [[NSUserDefaults standardUserDefaults] setObject:[fmt stringFromDate:[NSDate date]]
+        forKey:[NSString stringWithFormat:@"afAiKitchenLastDay620_%@", uid]];
+}
+
+// v6.2.0 小鸡大厨注入：复用森林首页 H5 bridge（antfarm 场景），与捐蛋同容器。
+static void afRunAiKitchen620(void) {
+    if (!afAiKitchenOn620()) return;
+    // 软风控降温期不注入（跨文件 static 依赖，用偏好键）
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
+    if (afAiKitchenRanToday620()) return;
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    NSString *js = AFDonateScript61(@"aikitchen", uid, @"antfarm");
+    if (!js.length) return;
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+    } @catch (NSException *e) {}
+    @try {
+        NSString *clr = @"(function(){try{localStorage.removeItem('__afextActions_aikitchen');delete window.__afextActions_aikitchen;}catch(e){}})()";
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
+    } @catch (NSException *e) {}
+    [[AntForestManager sharedInstance] recordStage:@"小鸡大厨风味季 · 已注入自闭环脚本（前端发包，约12秒后回读）"];
+
+    __weak id weakWV = webView;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        NSString *readJs = @"(function(){try{return localStorage.getItem('__afextActions_aikitchen')||window.__afextActions_aikitchen||'NONE';}catch(e){return 'ERR';}})()";
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                NSString *memo = @""; NSInteger claim = 0;
+                if ([raw hasPrefix:@"{"]) {
+                    NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; }
+                } else {
+                    memo = @"页面上下文不可用（未进入蚂蚁森林 H5 容器），本轮跳过";
+                }
+                if (claim > 0) afAiKitchenMarkDone620();
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@", (long)claim, memo.length ? memo : @"无明细"]];
+            });
+        } @catch (NSException *e) {}
+    });
 }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
@@ -3743,6 +3857,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡睡觉】每晚20:00~次日07:59自动让小鸡睡觉；发出 sleep 包即算成功（v6.0.9 回到 5.1.22 稳定模式），默认关闭。",
                 @"【收取排行榜】新增好友榜/森友榜面板，按好友维度展示今日收取能量；点开榜单即开始记账，默认关闭。",
                 @"【公益捐赠】v6.0.1 已加入捐蛋/捐步自闭环脚本，真机验证通过。",
+                @"【小鸡大厨·风味季】v6.2.0 从 5.2.3 移植：每日读季节ID与食材库存，用前3种食材自动做菜（最多8次），并自动完成/领取 AI 厨房任务；复用捐蛋同款前端自闭环发包（命中限流即停、连续8包无奖提前停），按账号+日期去重、默认关闭，需真机验证。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -4162,12 +4277,14 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [vpnRow addSubview:vpnSwitch60];
     UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；前端自闭环发包，命中限流即停（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
+    UIButton *aikitchenRow620 = [self settingsButtonWithTitle:@"小鸡大厨·风味季（默认关）" detail:@"每日读季节食材→前3种做菜→自动完成领奖；前端自闭环发包，命中限流即停（默认关，需真机验证）" icon:@"chefhat.fill" action:nil];
+    UISwitch *aikitchenSwitch620 = [[UISwitch alloc] init]; aikitchenSwitch620.on = afAiKitchenOn620(); afFixSwitchAutoLayoutSize(aikitchenSwitch620); [aikitchenSwitch620 addTarget:self action:@selector(toggleAiKitchen620:) forControlEvents:UIControlEventValueChanged]; [aikitchenRow620 addSubview:aikitchenSwitch620];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
     UIButton *rankRow61 = [self settingsButtonWithTitle:@"收取排行榜（好友/森友）" detail:@"点开即开始记录今日按好友收取的能量排行" icon:@"chart.bar.fill" action:@selector(showFriendRank61)];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4221,7 +4338,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [vpnRow.topAnchor constraintEqualToAnchor:memGuardRow.bottomAnchor constant:12], [vpnRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [vpnRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [vpnRow.heightAnchor constraintEqualToConstant:70],
         [donateRow.topAnchor constraintEqualToAnchor:vpnRow.bottomAnchor constant:12], [donateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [donateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [donateRow.heightAnchor constraintEqualToConstant:70],
         [donateSwitch61.trailingAnchor constraintEqualToAnchor:donateRow.trailingAnchor constant:-18], [donateSwitch61.centerYAnchor constraintEqualToAnchor:donateRow.centerYAnchor],
-        [sleepRow61.topAnchor constraintEqualToAnchor:donateRow.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
+        [aikitchenRow620.topAnchor constraintEqualToAnchor:donateRow.bottomAnchor constant:12], [aikitchenRow620.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [aikitchenRow620.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [aikitchenRow620.heightAnchor constraintEqualToConstant:70],
+        [aikitchenSwitch620.trailingAnchor constraintEqualToAnchor:aikitchenRow620.trailingAnchor constant:-18], [aikitchenSwitch620.centerYAnchor constraintEqualToAnchor:aikitchenRow620.centerYAnchor],
+        [sleepRow61.topAnchor constraintEqualToAnchor:aikitchenRow620.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
         [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
         [rankRow61.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [rankRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [rankRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [rankRow61.heightAnchor constraintEqualToConstant:70],
         [rankRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
@@ -4755,6 +4874,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleDonate61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableDonate61"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠(捐蛋+捐步) · 已%@", sender.on ? @"开启（每日各1次，下次脉冲尝试）" : @"关闭"]];
+}
+- (void)toggleAiKitchen620:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableAiKitchen620"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 已%@", sender.on ? @"开启（每日1次，下次进蚂蚁森林自动尝试）" : @"关闭"]];
 }
 - (void)toggleChickenSleep61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickenSleep61"];
@@ -9431,6 +9554,11 @@ static void installHooks(void) {
             afRunDonate61();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDonate61(); });
+        // v6.2.0: 小鸡大厨风味季——独立开关，每5分钟检查、内部按 UID+日期去重；与捐蛋错峰4秒，避免同秒齐发撞风控。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) {
+            afRunAiKitchen620();
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunAiKitchen620(); });
 
         int classCount = objc_getClassList(NULL, 0);
         if (classCount > 0) {
