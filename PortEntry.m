@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.3.0"
+#define AF_VERSION_TAG  @"v6.3.1"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3991,6 +3991,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【公益捐赠】v6.0.1 已加入捐蛋/捐步自闭环脚本，真机验证通过。",
                 @"【小鸡大厨·风味季】v6.2.0 从 5.2.3 移植：每日读季节ID与食材库存，用前3种食材自动做菜（最多8次），并自动完成/领取 AI 厨房任务；复用捐蛋同款前端自闭环发包（命中限流即停、连续8包无奖提前停），按账号+日期去重、默认关闭，需真机验证。",
                 @"【运动/商家领奖】v6.3.0 从 5.2.3 移植：每日运动币签到、运动健康领币、商家服务签到/积分球/打卡/任务领奖；三模块严格照原版RPC判据，0/6/12秒串行错峰发包（规避多线齐发撞风控），复用前端自闭环队列、按账号+日期去重、默认关闭，需真机验证。",
+                @"【设置页精简】v6.3.1 移除设置页“收取排行榜”独立入口，榜单功能不变——仍从日志面板点“今日能量”打开（好友榜/森友榜）。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
                 @"【今日能量统计修复】v6.0.4 能量雨/打地鼠等玩法收益计入今日与累计统计，不再出现收了能量今日仍显示 0。",
                 @"【排行榜入口修复】v6.0.5 主面板点“今日能量”即可打开收取排行榜（好友/森友榜）；修复 v6.0.4 首版因手势误绑到设置页方法导致的点击闪退。",
@@ -4416,10 +4417,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *sportsBundleSwitch630 = [[UISwitch alloc] init]; sportsBundleSwitch630.on = afSportsBundleOn630(); afFixSwitchAutoLayoutSize(sportsBundleSwitch630); [sportsBundleSwitch630 addTarget:self action:@selector(toggleSportsBundle630:) forControlEvents:UIControlEventValueChanged]; [sportsBundleRow630 addSubview:sportsBundleSwitch630];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
-    UIButton *rankRow61 = [self settingsButtonWithTitle:@"收取排行榜（好友/森友）" detail:@"点开即开始记录今日按好友收取的能量排行" icon:@"chart.bar.fill" action:@selector(showFriendRank61)];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:sleepRow61]; [contentView addSubview:rankRow61];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:sleepRow61];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4479,8 +4479,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [sportsBundleSwitch630.trailingAnchor constraintEqualToAnchor:sportsBundleRow630.trailingAnchor constant:-18], [sportsBundleSwitch630.centerYAnchor constraintEqualToAnchor:sportsBundleRow630.centerYAnchor],
         [sleepRow61.topAnchor constraintEqualToAnchor:sportsBundleRow630.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
         [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
-        [rankRow61.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [rankRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [rankRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [rankRow61.heightAnchor constraintEqualToConstant:70],
-        [rankRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [sleepRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
