@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.4.9"
+#define AF_VERSION_TAG  @"v6.5.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -843,17 +843,7 @@ static void startSilentRewardContext(id forestController) {
     }
 }
 
-// v6.4.3 诊断：小鸡睡觉静默分支/触发点加可见日志（按渠道独立20秒节流，避免刷屏）。
-//   仅用于定位"到点了没睡"到底是今日已睡标记拦截、还是触发点没命中；不改任何判据/发包逻辑。
-static void afSleepDiag643(NSString *channel, NSString *msg) {
-    NSString *key = [@"afSleepDiag643_" stringByAppendingString:channel ?: @"x"];
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSTimeInterval last = [d doubleForKey:key];
-    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    if (now - last < 20.0) return;
-    [d setDouble:now forKey:key];
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🐣 小鸡睡觉·诊断[%@]：%@", channel ?: @"x", msg ?: @""]];
-}
+// v6.5.0: 已移除 v6.4.3 为测试加的小鸡睡觉诊断日志（诊断函数及4处调用），发包判据/门禁不变。
 
 static void finishForestHomeStart(id controller, id bridge) {
     if (!controller || !bridge || !objc_getAssociatedObject(controller, ForestHomeStartKey)) return;
@@ -1955,8 +1945,7 @@ static void afSleepSkip61(NSString *why) {
     if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
     NSString *day518 = afSleepDate61();
     NSString *dk518 = [NSString stringWithFormat:@"afChickenSleep518_%@", day518];
-    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，直接结束
-        afSleepDiag643(@"今日已睡", @"标记已置位，静默跳过发包（若为误置可清 afChickenSleep518_ 当日键重睡）");
+    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，静默跳过发包
         return;
     }
 
@@ -2022,12 +2011,6 @@ static void afSleepSkip61(NSString *why) {
         [u522 setBool:can522 forKey:@"afLoveCanSleep522"];
         [u522 setObject:afSleepDate61() forKey:@"afLoveCanSleepDay522"];
     }
-    // v6.4.3 诊断：把 queryLoveCabin 回包里的真实睡眠状态字段打进日志，用于确认游戏里到底睡没睡。
-    NSString *sleepStat643 = [NSString stringWithFormat:@"%@", d522[@"sleepStatus"] ?: (own522[@"sleepStatus"] ?: @"无")];
-    NSString *cntDown643 = [NSString stringWithFormat:@"%@", d522[@"countDown"] ?: (own522[@"countDown"] ?: @"无")];
-    NSString *hasSleep643 = [NSString stringWithFormat:@"%@", d522[@"hasSleepToday"] ?: (own522[@"hasSleepToday"] ?: @"无")];
-    afSleepDiag643(@"游戏状态", [NSString stringWithFormat:@"queryLoveCabin: sleepStatus=%@ countDown=%@ hasSleepToday=%@ canSleep=%@",
-        sleepStat643, cntDown643, hasSleep643, ([u522 objectForKey:@"afLoveCanSleep522"] ? ([u522 boolForKey:@"afLoveCanSleep522"] ? @"1" : @"0") : @"无")]);
 }
 
 - (void)afChickenSleepFallback61 {
@@ -2045,10 +2028,6 @@ static void afSleepSkip61(NSString *why) {
     BOOL ok522 = [d522[@"success"] respondsToSelector:@selector(boolValue)] ? [d522[@"success"] boolValue] : NO;
     NSString *rc522 = [NSString stringWithFormat:@"%@", d522[@"resultCode"] ?: (d522[@"resCode"] ?: @"")];
     if ([rc522 isEqualToString:@"100"] || [rc522 isEqualToString:@"SUCCESS"] || [rc522 isEqualToString:@"0000"]) ok522 = YES;
-    // v6.4.3 诊断：把 sleep 发包回包的原始成功字段打进日志，用于确认"包到底发没发、服务端认没认"。
-    afSleepDiag643(@"sleep回包", [NSString stringWithFormat:@"success=%@ resultCode=%@ → %@",
-        ([d522[@"success"] respondsToSelector:@selector(boolValue)] ? ([d522[@"success"] boolValue] ? @"1" : @"0") : @"无"),
-        rc522.length ? rc522 : @"无", ok522 ? @"服务端判成功" : @"服务端未判成功"]);
     if (ok522) {
         [self recordStage:@"小鸡睡觉：sleep 回包成功（🛌已确认）"];
     } else {
@@ -4245,7 +4224,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【限流误判修复】v6.4.1 修复小镇领奖(town)每次跑都报“服务端限流降温”的误判：旧判据把整条RPC回包序列化后全文匹配“频繁/系统繁忙”等通用词，业务文案里出现这些词就被当成限流并停止，再叠加20分钟补跑冷却，导致该模块几乎不干活。改为只在明确的错误字段(memo/resultMsg/errorMsg/message/resultCode等)取文本匹配，并去掉宽泛单字“频繁”；真限流仍立即停，判据语义不变。",
                 @"【看板入口移到主面板】v6.4.1 按用户要求把“日常任务状态”入口从设置页移到日志面板右上角工具栏(清单图标)，一键直达；顶栏圆钮尺寸/间距微调，6个按钮不挤压左侧统计。日志面板无导航栏，打开看板改为包UINavigationController再present。设置页不再重复放入口。",
                 @"【无奖空跑降温】v6.4.2 修复领奖0模块(运动sports/商家merchant/保障antinsurance等)几分钟一轮反复重发刷屏：整链正常跑完且非限流、但确实无奖可领(claim=0)时，记2小时冷却，期间不再重复注入；限流中断仍走20分钟短冷却、真领到奖仍写当日完成标记，两条原逻辑不变。不写当日标记故服务端稍后补发奖仍可在冷却到期后领到，不会永久漏领。（另说明：此前升级v6.3.7时运动商家去重key由整批拆成按子模块，旧的当日已完成标记读不到，会在升级当天重跑一次，之后稳定不复现。）",
-                @"【小鸡睡觉诊断】v6.4.3 针对“到点了小鸡没睡”：仅加4处可见诊断日志(按渠道20秒节流防刷屏)，不改任何判据/发包。①森林首页触发点(开关开/关)；②今日已睡标记静默拦截；③sleep发包回包success/resultCode；④queryLoveCabin回包真实睡眠状态sleepStatus/countDown/hasSleepToday/canSleep。日志面板搜“小鸡睡觉·诊断”即可确认：包到底发没发、服务端认没认、游戏里真睡没睡、是否被今日标记挡住。",
+                @"【移除小鸡睡觉诊断日志】v6.5.0 测试排查已完成，移除 v6.4.3 为定位“到点了没睡”临时加的4处诊断日志(诊断函数及首页触发/今日已睡/sleep回包/游戏状态4处调用)。仅删测试诊断，发包判据、时段/全局/任务总闸/今日已睡门禁、常规“已发包/回包”操作日志全部保留，风控口径不变。以后所有为测试临时加的诊断日志，验证通过后一律按此移除。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
@@ -8802,12 +8781,10 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         currentForestHomeController = self;
         [manager recordStage:[NSString stringWithFormat:@"诊断 · 森林首页出现：桥接=%d", manager.jsBridge != nil]];
         // v6.4.4: 小鸡睡觉首页触发——移出 finishForestHomeStart 的收能量开关门槛，
-        //   改为"只要进入本人森林首页就尝试一次"。
-        // v6.4.9: 回退真值判据到极简模式；全局总开关/任务总闸门禁已在 afTryChickenSleep61WithRaw 内部统一接管，
-        //   此处诊断把两道门禁状态一并打出，便于验证。此处不能调用后面的静态开关函数(定义靠后会编译错)，改读同一个 defaults key。
+        //   改为"只要进入本人森林首页就尝试一次"。v6.5.0 移除测试诊断日志，触发逻辑不变。
+        // v6.4.9: 回退真值判据到极简模式；全局总开关/任务总闸门禁已在 afTryChickenSleep61WithRaw 内部统一接管。
+        //   此处不能调用后面的静态开关函数(定义靠后会编译错)，改读同一个 defaults key。
         BOOL sleepOn644 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
-        afSleepDiag643(@"首页触发", [NSString stringWithFormat:@"小鸡睡觉开关=%@，全局总开关=%@，任务总闸=%@（v6.4.9极简模式，2秒后进入检查）",
-            sleepOn644 ? @"开" : @"关", manager.enableGlobalAutomation ? @"开" : @"关", manager.enableDailyTasks ? @"开" : @"关"]);
         if (sleepOn644) {
             id bridge644 = manager.jsBridge ?: pageBridge;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
