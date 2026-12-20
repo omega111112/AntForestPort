@@ -29,14 +29,22 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
 // ===== v6.1.4 分项对账：每笔"今日能量"入账时旁路打来源标签，分项之和严格等于今日总和 =====
 // 设计原则：绝不改动 todayCollectedEnergy 本身的累加逻辑（已验证的统计口径保持原样），
 //   只在每处累加的同一位置，额外往分项字典的对应来源 +grams，保证 Σ分项 == 今日总和恒成立。
-// 分项键：rain 能量雨 / mole 打地鼠 / friend 好友气泡 / animal 保护地巡护 / reward 领奖等其它。
+// 分项键：rain 能量雨 / mole 打地鼠 / friend 好友气泡 / animal 保护地巡护 / reward 领奖 / species 神奇物种 / self 自己。
 // 持久化按 uid 作用域（切号不串味），并随跨天校验一起清零。
+NSString* getCurrentDateString(); // v6.5.9: 前向声明（实体定义在本文件 1974 行）
 static NSString * const kAfBreakdown61 = @"afTodayEnergyBreakdown61";
 static void afAddEnergyBreakdown61(NSInteger grams, NSString *source) {
     if (grams <= 0 || source.length == 0) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSString *bk = afStatsScopedKey(kAfBreakdown61);
     NSMutableDictionary *bd = [[d dictionaryForKey:bk] mutableCopy] ?: [NSMutableDictionary dictionary];
+    // v6.5.9 根治跨天残留：分项字典自带日期戳。只要日期不是今天，就把整份字典作废重建，
+    //   杜绝昨日的大分项(如能量雨190g)残留到今天、造成"分解之和 > 今日总和"。老数据无 _day 也走重建。
+    NSString *day659 = getCurrentDateString();
+    if (![bd[@"_day"] isKindOfClass:NSString.class] || ![bd[@"_day"] isEqualToString:day659]) {
+        bd = [NSMutableDictionary dictionary];
+        bd[@"_day"] = day659;
+    }
     NSInteger prev = [bd[source] integerValue];
     bd[source] = @(prev + grams);
     [d setObject:bd forKey:bk];
@@ -7594,7 +7602,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         [defaultsE setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
                         [defaultsE setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                         [defaultsE synchronize];
-                        afAddEnergyBreakdown61(energyGram, @"reward"); // v6.1.4 分项旁路：领奖类
+                        afAddEnergyBreakdown61(energyGram, @"species"); // v6.5.9 分类修正：神奇物种独立分项，不再混进领奖/好友
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】获得 %ldg 能量（今日累计 %ldg）", cardName, (long)energyGram, (long)self.todayCollectedEnergy]];
                     } else {
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】已刮开", cardName]];
