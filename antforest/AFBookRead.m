@@ -242,6 +242,8 @@ static NSString *BRRequest(NSString *method, NSString *path, NSDictionary *body,
     [req setValue:kBRAppId forHTTPHeaderField:@"x-mass-tappid"];
     [req setValue:@"ONLINE" forHTTPHeaderField:@"x-release-type"];
     [req setValue:@"zh-CN,zh;q=0.9,en-US;q=0.8" forHTTPHeaderField:@"accept-language"];
+    // v6.5.5: 标记插件自有请求，网络 hook 嗅探时跳过，避免自抓自（递归/误判）
+    [req setValue:@"1" forHTTPHeaderField:@"x-af-book-self"];
     NSString *mm = gBRMiniMark ?: @"";
     [req setValue:mm forHTTPHeaderField:@"alipayminimark"];
     if (token.length) [req setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"authorization"];
@@ -583,15 +585,20 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     @try {
         NSString *host = req.URL.host.lowercaseString ?: @"";
         if (![host containsString:@"zhangwenwh"]) return NO;
+        // v6.5.5: 插件自己发的请求带 x-af-book-self 标记，跳过，避免自抓自（递归/误判）
+        if (BRHeaderValue(req, @"x-af-book-self").length) return NO;
 
-        // 一次性诊断：把网关请求的头名字打出来（只打名字，不打值），确认它到底靠什么鉴权
+        // ===== [临时诊断·功能成功后删除] =====
+        // v6.5.5 一次性诊断：把网关请求的头名字打出来（只打名字，不打值），确认它到底靠什么鉴权。
+        // 功能验证成功（能抓到登录态并自动阅读）后，连同这段一并删除，保留下面的正式嗅探逻辑。
         static BOOL loggedHeaderOnce = NO;
         if (!loggedHeaderOnce) {
             loggedHeaderOnce = YES;
-            BRLog([NSString stringWithFormat:@"无纸化阅读 · 网关请求头一览：%@ %@ | %@",
+            BRLog([NSString stringWithFormat:@"无纸化阅读 · [诊断]网关请求头一览：%@ %@ | %@",
                    req.HTTPMethod ?: @"?", req.URL.path ?: @"?",
                    [[req.allHTTPHeaderFields.allKeys componentsJoinedByString:@","] length] ? [req.allHTTPHeaderFields.allKeys componentsJoinedByString:@","] : @"（空）"]);
         }
+        // ===== [临时诊断结束] =====
 
         // 记住页面上正在读的书：书城接口抽风时用它接着读
         if ([req.URL.path containsString:@"/book/chapter"] || [req.URL.path containsString:@"/user/updateWel"]) {

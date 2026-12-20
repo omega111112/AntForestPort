@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.4"
+#define AF_VERSION_TAG  @"v6.5.5"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4227,6 +4227,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【日志分类补齐领奖模块】v6.5.2 修复运动/商家/蚂蚁保障/芝麻会员日志落“系统”类：归类函数补关键词——运动/商家/运动币/积分球/保障/安心豆/芝麻/炼金归“任务”。仅改日志归类，不影响任何功能逻辑。",
                 @"【新增无纸化阅读】v6.5.3 移植自 Sesame 系上游(Android ReadForestTask/iOS AFBookRead)：直连阅读网关 m.zhangwenwh.com/api 上报阅读时长换森林绿色能量，不走支付宝RPC。登录态由阅读小程序页抓取(Cookie/localStorage/authCode)并缓存，进一次页面后首页后台每30分钟用缓存登录态自动跑，满额150g停。独立开关默认关、需真机验证，并接入全局总开关+任务总闸+静默期三道门禁；游戏收益并入统一记账入口(AFBookRead 通过 addPlayEnergy 桥接 afAddPlayEnergy61)。补齐 AFBookRead.h、去 AFCompat/AFNoteExtraEnergy 依赖。参照 GitHub 上游实现，不放宽风控。",
                 @"【无纸化阅读登录态修复】v6.5.4 修复“进了阅读小程序但一直抓不到登录态”：旧版从 WKWebsiteDataStore.defaultDataStore 读 Cookie，那里只有支付宝主站 Cookie（384 个里没有阅读站域名），而阅读站 HttpOnly 登录态实际在小程序 webview 自己的 configuration.websiteDataStore 里。现优先从传入 webview 的独立 Cookie 罐读（动态取 configuration 兼容自定义容器，取不到才退回默认罐），并把读取时机从仅 0.6/5/15 秒扩展到点过第一本书后的 45/90 秒再各读一次；日志标注“小程序独立/默认”罐来源便于验证。门禁/发包判据/风控零改动。",
+                @"【无纸化阅读网络嗅探】v6.5.5 经真机验证 v6.5.4 的独立 Cookie 罐仍抓不到（383 个无阅读站域名，页面停在 miniprogram 容器壳、点书返回?），确认 iOS 无法复刻上游 Android 的系统级 authCode hook（Oauth2AuthCodeServiceImpl）。改从网络层兜底：hook NSURLSession 的 dataTaskWithRequest:completionHandler:，在阅读开关开且目标是阅读网关时，请求发出前把请求头喂给 sniffRequestForToken（抓 Cookie/token）、回包喂给 sniffResponseData（抓 token/Set-Cookie）；插件自有请求带 x-af-book-self 标记跳过，避免自抓自递归。其余请求纯透传、零副作用。三道门禁/发包判据/风控不变。",
+                @"【无纸化阅读临时诊断】v6.5.5 为定位登录态来源加两条一次性诊断：①网关请求头名字一览（只打名字不打值）；②扫描支付宝内 Oauth2/AuthCode/OpenAuth 相关类及方法名，判断 iOS 是否有上游授权服务的对应物。功能验证成功后按约定删除这两条诊断，保留正式嗅探逻辑。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
@@ -9915,6 +9917,70 @@ static void installBridgeHooksByScanning(void) {
     NSLog(@"[AntForestPort][Diag] 桥接类自动识别：本次新接管 %ld 个 H5 桥接类", (long)hooked);
 }
 
+// ===== v6.5.5 无纸化阅读：网络层嗅探 hook（正式修复，保留）=====
+// 阅读小程序发往 m.zhangwenwh.com 的请求头里必带登录态（Cookie / authorization）。
+// 上游 Android 靠系统级 authCode hook 直接拿授权码，iOS 没有该能力（详见上游 AuthCodeHelper.java），
+// 因此改为在网络请求发出前嗅探请求头、回包时嗅探回包，抓到后交 AFBookRead 缓存并自动跑。
+// 只在"无纸化阅读开关开 + 目标是阅读网关"时才动作，其余请求纯透传，零副作用。
+static NSURLSessionDataTask *(*origBRDataTaskReqComp655)(NSURLSession *, SEL, NSURLRequest *, void (^)(NSData *, NSURLResponse *, NSError *));
+
+static NSURLSessionDataTask *portBRDataTaskReqComp655(NSURLSession *self, SEL _cmd, NSURLRequest *req, void (^completion)(NSData *, NSURLResponse *, NSError *)) {
+    BOOL need = NO;
+    if ([[AFBookRead shared] enabled] && req && req.URL.host &&
+        [req.URL.host.lowercaseString containsString:@"zhangwenwh"]) need = YES;
+    void (^pass)(NSData *, NSURLResponse *, NSError *) = completion;
+    if (need) {
+        [AFBookRead sniffRequestForToken:req];
+        void (^orig)(NSData *, NSURLResponse *, NSError *) = [completion copy];
+        pass = ^(NSData *data, NSURLResponse *resp, NSError *err) {
+            [AFBookRead sniffResponseData:data url:resp.URL response:resp];
+            if (orig) orig(data, resp, err);
+        };
+    }
+    if (origBRDataTaskReqComp655) return origBRDataTaskReqComp655(self, _cmd, req, pass);
+    return nil;
+}
+
+static void installBookReadNetworkHook655(void) {
+    Class sess = NSURLSession.class;
+    if (!sess) return;
+    hookMethod(sess, @selector(dataTaskWithRequest:completionHandler:), (IMP)portBRDataTaskReqComp655, (IMP *)&origBRDataTaskReqComp655);
+}
+
+// ===== [临时诊断·功能成功后删除] iOS 授权服务类探测 =====
+// 复刻上游 Android AuthCodeHelper 思路：扫描支付宝里是否存在 Oauth2AuthCodeService 之类的授权类，
+// 若存在，下一步即可像上游一样直接调用它拿 authCode，彻底摆脱页面抓取。仅打类名+方法名，不打值。
+static void probeBookReadAuthClasses655(void) {
+    static BOOL probed = NO;
+    if (probed) return;
+    probed = YES;
+    int n = objc_getClassList(NULL, 0);
+    if (n <= 0) return;
+    Class *buf = (Class *)malloc(sizeof(Class) * n);
+    if (!buf) return;
+    objc_getClassList(buf, n);
+    NSMutableArray<NSString *> *hits = [NSMutableArray array];
+    NSArray<NSString *> *keys = @[@"oauth2", @"authcode", @"authskip", @"openauth", @"getauthcode"];
+    for (int i = 0; i < n; i++) {
+        NSString *cn = NSStringFromClass(buf[i]);
+        NSString *lc = cn.lowercaseString;
+        BOOL hit = NO;
+        for (NSString *k in keys) if ([lc containsString:k]) { hit = YES; break; }
+        if (!hit) continue;
+        unsigned int mc = 0;
+        Method *ms = class_copyMethodList(buf[i], &mc);
+        NSMutableArray<NSString *> *sels = [NSMutableArray array];
+        for (unsigned int m = 0; m < mc && sels.count < 14; m++) [sels addObject:NSStringFromSelector(method_getName(ms[m]))];
+        free(ms);
+        [hits addObject:[NSString stringWithFormat:@"%@ [%@]", cn, [sels componentsJoinedByString:@","]]];
+        if (hits.count >= 12) break;
+    }
+    free(buf);
+    NSString *msg = hits.count ? [hits componentsJoinedByString:@" || "] : @"（未发现相关授权类）";
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"无纸化阅读 · [诊断]iOS授权类探测：%@", msg]];
+}
+// ===== [临时诊断结束] =====
+
 // ===== v6.0.0 移植：VPN弹窗自动关闭(来源 v5.2.3, 适配知遥版基础设施)=====
 // v4.9.3: 通用风控弹窗扫描关闭(默认关, 沿用开关 "afAutoCloseVpnAlert")。
 //   支付宝全屏安全弹窗不是 UIAlertController, 改由 UIWindow addSubview: 捕获新增视图后扫描层级。
@@ -10184,6 +10250,12 @@ static void installHooks(void) {
             afRunExtClaim640();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunExtClaim640(); });
+        // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
+        installBookReadNetworkHook655();
+        // [临时诊断·功能成功后删除] 开关开时延时探测 iOS 内的授权类，确认是否有上游对应物
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([[AFBookRead shared] enabled]) probeBookReadAuthClasses655();
+        });
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
         //   只有开关开+有缓存登录态+未达满额才真正发包，否则低频提示后返回。
         [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(__unused NSTimer *timer) {

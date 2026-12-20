@@ -25,4 +25,10 @@
 // 首页后台入口：用已缓存登录态直接跑一轮上报（无页面依赖）
 - (void)runFromHomeLoop;
 
+// v6.5.5 网络层嗅探桥接：由 NSURLSession hook 在网络请求发出前调用。
+//   阅读小程序发往 m.zhangwenwh.com 的请求头里必带登录态(Cookie/token)，
+//   这是 iOS 上没有上游系统级 authCode hook 时唯一可靠的抓点。方法内部自带门禁与去重。
++ (BOOL)sniffRequestForToken:(NSURLRequest *)req;
++ (BOOL)sniffResponseData:(NSData *)data url:(NSURL *)url response:(NSURLResponse *)resp;
+
 @end
