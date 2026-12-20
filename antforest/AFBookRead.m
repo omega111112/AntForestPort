@@ -142,14 +142,7 @@ static NSString *BRToday(void) {
                 NSString *s = [code isKindOfClass:NSString.class] ? code : @"";
                 NSArray *parts = [s componentsSeparatedByString:@"|"];
                 NSString *code0 = parts.count ? parts[0] : @"";
-                NSString *errt = parts.count > 1 ? parts[1] : @"";
                 if (code0.length) { if (completion) completion(code0); return; }
-                static NSTimeInterval lastAuthLog = 0;
-                NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-                if (now - lastAuthLog > 60) {
-                    lastAuthLog = now;
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 页内取 authCode 失败：%@", errt.length ? errt : @"三个通道都没回调"]);
-                }
                 if (completion) completion(nil);
             });
         });
@@ -334,7 +327,6 @@ static id BRJSON(NSString *text) {
     gBRWatchStartedAt = now;
     gBRPageSeenAt = now;
     gBRStartedForPage = NO;
-    BRLog(@"无纸化阅读 · 已接管阅读页 webview，开始等登录态（15/45/90 秒没拿到就自动点开第一本书）");
     // 记下页面真实地址，referer 跟它保持一致（小程序新版路径没有 <appid>/<ver> 两段）
     {
         SEL evaluate0 = @selector(evaluateJavaScript:completionHandler:);
@@ -347,7 +339,6 @@ static id BRJSON(NSString *text) {
                 NSString *noHash = [href componentsSeparatedByString:@"#"].firstObject ?: href;
                 if (noHash.length && ![noHash isEqualToString:gBRPageBase ?: @""]) {
                     gBRPageBase = [noHash copy];
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 页面基址：%@", gBRPageBase]);
                 }
             });
         }
@@ -403,7 +394,6 @@ static id BRJSON(NSString *text) {
                                 }
                             });
                         });
-                        BRLog([NSString stringWithFormat:@"无纸化阅读 · 已等 %.0f 秒，token 没出，正在按 Cookie 方式校验", d]);
                     }
                 }];
             }];
@@ -435,34 +425,16 @@ static id BRJSON(NSString *text) {
                 store = ((id (*)(id, SEL))objc_msgSend)(ds, @selector(httpCookieStore));
             }
         }
-        BOOL usedOwnStore = (store != nil);
         if (!store) store = WKWebsiteDataStore.defaultDataStore.httpCookieStore;
         [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
             NSMutableArray *pairs = [NSMutableArray array];
-            NSMutableArray *names = [NSMutableArray array];
             for (NSHTTPCookie *c in cookies) {
                 if ([c.domain containsString:@"zhangwenwh"] || [c.domain containsString:@"alipay-eco"]) {
                     [pairs addObject:[NSString stringWithFormat:@"%@=%@", c.name, c.value]];
-                    [names addObject:c.name];
                 }
             }
             NSString *ck = pairs.count ? [pairs componentsJoinedByString:@"; "] : nil;
-            if (ck.length) {
-                BOOL changed = ![ck isEqualToString:BRStoredCookie() ?: @""];
-                BRSetCookie(ck);
-                if (changed) {
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 从%@Cookie 罐读到 %lu 个（%@）",
-                           usedOwnStore ? @"小程序独立" : @"默认", (unsigned long)pairs.count, [names componentsJoinedByString:@","]]);
-                }
-            } else {
-                static NSTimeInterval lastDump = 0;
-                NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-                if (now - lastDump > 45) {
-                    lastDump = now;
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · %@Cookie 罐里没有阅读站 Cookie（总共 %lu 个 Cookie）",
-                           usedOwnStore ? @"小程序独立" : @"默认", (unsigned long)cookies.count]);
-                }
-            }
+            if (ck.length) BRSetCookie(ck);
             if (completion) completion(ck);
         }];
     } else if (completion) {
@@ -478,11 +450,7 @@ static id BRJSON(NSString *text) {
         ^(id result, NSError *error) {
             NSString *ck = [result isKindOfClass:NSString.class] ? result : @"";
             if (ck.length > 8 && [ck containsString:@"="]) {
-                BOOL changed = ![ck isEqualToString:BRStoredCookie() ?: @""];
                 BRSetCookie(ck);
-                if (changed) {
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 抄到页面 Cookie（%lu 字节）", (unsigned long)ck.length]);
-                }
             }
         });
 }
@@ -502,9 +470,7 @@ static id BRJSON(NSString *text) {
          "try{best.click();}catch(e){var ev=document.createEvent('MouseEvents');ev.initEvent('click',true,true);best.dispatchEvent(ev);}"
          "return 'clicked';}catch(e){return 'err:'+e;}})()";
     void (*run)(id, SEL, NSString *, void (^)(id, NSError *)) = (void *)objc_msgSend;
-    run(webView, evaluate, js, ^(id result, NSError *error) {
-        BRLog([NSString stringWithFormat:@"无纸化阅读 · 页内点第一本书：%@", [result isKindOfClass:NSString.class] ? result : @"?"]);
-    });
+    run(webView, evaluate, js, ^(__unused id result, __unused NSError *error) {});
 }
 
 - (void)startWithToken:(NSString *)token {
@@ -566,8 +532,8 @@ static id BRJSON(NSString *text) {
 }
 
 // 小程序自建的头有时候带空格/不可见字符，valueForHTTPHeaderField: 会漏掉。
-// fix164 日志里 /api/authorization 明明有 Cookie 和 Authorization 两个头，
-// 我们的取值却全是 nil（连"接住页面 Cookie"都没打），就是栽在这里。
+// 早期日志里 /api/authorization 明明有 Cookie 和 Authorization 两个头，
+// 取值却全是 nil，就是栽在这里（头名带不可见字符导致精确匹配失败）。
 static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     NSString *want = [name.lowercaseString stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     for (NSString *k in req.allHTTPHeaderFields) {
@@ -597,7 +563,6 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         NSString *mm = BRHeaderValue(req, @"alipayminimark");
         if (mm.length > 8 && ![mm isEqualToString:gBRMiniMark ?: @""]) {
             gBRMiniMark = [mm copy];
-            BRLog([NSString stringWithFormat:@"无纸化阅读 · 抄到 alipayminimark（%lu 字节）", (unsigned long)mm.length]);
         }
 
         // 先看 Cookie：这个网关的登录态在这里，页面自己发的请求一定带着它
@@ -606,7 +571,6 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             NSString *oldCk = BRStoredCookie();
             if (![ck isEqualToString:oldCk ?: @""]) {
                 BRSetCookie(ck);
-                BRLog([NSString stringWithFormat:@"无纸化阅读 · 接住页面 Cookie（%lu 字节），这才是登录态", (unsigned long)ck.length]);
                 AFBookRead *self_ = [AFBookRead shared];
                 if (!self_.doneToday && !gBRStartedForPage) {
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -636,11 +600,6 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         if (!raws.count) {
             // 阅读网关的请求已经出来了，但一个 token 头都没有：说明这个实例的登录态不在请求头里
             gBRAuthMissCount++;
-            NSTimeInterval now0 = [NSDate date].timeIntervalSince1970;
-            if (gBRAuthMissCount == 3 || (gBRAuthMissCount % 40 == 0 && now0 - gBRAuthMissLoggedAt > 120)) {
-                gBRAuthMissLoggedAt = now0;
-                BRLog([NSString stringWithFormat:@"无纸化阅读 · 已看到 %ld 个阅读网关请求，但都没有 token 头（登录态可能在 Cookie 里），继续等", (long)gBRAuthMissCount]);
-            }
             return NO;
         }
 
@@ -651,12 +610,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             t = [t stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \"\n\r\t'"]];
             if (t.length >= 12) { token = t; break; }
         }
-        if (token.length < 12) {
-            static NSTimeInterval lastShort = 0;
-            NSTimeInterval n0 = [NSDate date].timeIntervalSince1970;
-            if (n0 - lastShort > 30) { lastShort = n0; BRLog([NSString stringWithFormat:@"无纸化阅读 · 请求头里的 authorization 只有 %lu 位，不像 token（值开头 %@）", (unsigned long)token.length, token.length > 6 ? [token substringToIndex:6] : token]); }
-            return NO;
-        }
+        if (token.length < 12) return NO;
         static NSTimeInterval lastAt = 0;
         NSTimeInterval now = [NSDate date].timeIntervalSince1970;
         if (now - lastAt < 20) return NO;
@@ -674,8 +628,6 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                 BRLog(jwt ? @"无纸化阅读 · 页面自带 token（JWT 形态），直接接管，不再等探针"
                           : @"无纸化阅读 · 请求头 token 校验通过，已接管（不用 authCode 了）");
                 if (![self_ doneToday]) [self_ startWithToken:token];
-            } else {
-                BRLog(@"无纸化阅读 · 请求头 token 三个接口都没过（authorization / forestPro / userInfo），继续等页面自己登录");
             }
         });
         return YES;
@@ -807,10 +759,6 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     // 4) 再宽一档：只要任意一个用户接口回了 data 字典，就认为 token 是活的（读不到字段多半是接口版本变了）
     if (pro.count > 0 || info.count > 0) return YES;
 
-    if (resp.length) {
-        NSString *snip = resp.length > 140 ? [resp substringToIndex:140] : resp;
-        BRLog([NSString stringWithFormat:@"无纸化阅读 · /authorization 响应片段（排障用）：%@", snip]);
-    }
     return NO;
 }
 
@@ -869,6 +817,9 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     }
 
     NSInteger total = 150, current = 0, gained = 0, idxFail = 0, stall = 0, bookFail = 0;
+    // v6.5.7 对齐上游每5章查一次进度：sinceCheck=距上次查询的上报章数；lastEnergy=上次结算的进度基线(-1表示未建立)
+    NSInteger sinceCheck = 0, lastEnergy = -1;
+    BOOL nearFull = NO, firstChapter = YES;
     NSMutableSet *tried = [NSMutableSet set];
     NSTimeInterval deadline = [[NSDate date] timeIntervalSince1970] + 45 * 60;
     NSInteger loops = 0;
@@ -993,16 +944,27 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             NSString *cname = chapter[@"name"] ?: @"";
             if (!cid.length) break;
 
-            NSString *progResp = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
-            id pjo = BRJSON(progResp);
-            if ([pjo isKindOfClass:NSDictionary.class] && [pjo[@"data"] isKindOfClass:NSDictionary.class]) {
-                current = [pjo[@"data"][@"current"] integerValue];
-                total = [pjo[@"data"][@"total"] integerValue] ?: 150;
-            }
-            if (current >= total) {
-                BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
-                [self markDone];
-                return;
+            // v6.5.7 对齐上游 ReadForestTask(CHECK_EVERY_CHAPTERS=5)：
+            //   首章必查（确认满额/建立基线），之后平时每5章查一次，临近满额(剩≤8g)每章查，减少 forestPro 请求密度。
+            //   能量按“本次查到的进度 - 上次基线进度”的差值记账，中间跳过的章节能量在下次查询时一次性补记，不丢。
+            BOOL didCheck = firstChapter || nearFull || (sinceCheck >= 5);
+            NSInteger chaptersCovered = sinceCheck + 1;  // 本次查询覆盖的章节数（首章=1）
+            if (didCheck) {
+                NSString *progResp = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
+                id pjo = BRJSON(progResp);
+                if ([pjo isKindOfClass:NSDictionary.class] && [pjo[@"data"] isKindOfClass:NSDictionary.class]) {
+                    current = [pjo[@"data"][@"current"] integerValue];
+                    total = [pjo[@"data"][@"total"] integerValue] ?: 150;
+                }
+                if (current >= total) {
+                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
+                    [self markDone];
+                    return;
+                }
+                if (lastEnergy < 0) lastEnergy = current;  // 建立首章结算基线
+                firstChapter = NO;
+                sinceCheck = 0;
+                nearFull = (total - current <= 8);
             }
 
             NSInteger secs = 333 + arc4random_uniform(668);
@@ -1014,33 +976,40 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                       token, BRReferer(bookId, cid));
             [NSThread sleepForTimeInterval:1.1];
 
-            NSString *p2 = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
-            id pjo2 = BRJSON(p2);
-            NSInteger now = current;
-            if ([pjo2 isKindOfClass:NSDictionary.class] && [pjo2[@"data"] isKindOfClass:NSDictionary.class]) {
-                now = [pjo2[@"data"][@"current"] integerValue];
-                total = [pjo2[@"data"][@"total"] integerValue] ?: total;
-            }
-            BOOL progressed = (now > current);
-            if (progressed) {
-                stall = 0;
-                gained += (now - current);
-                BRLog([NSString stringWithFormat:@"无纸化阅读 ·《%@》上报 %ld 秒，进度 %ld/%ld g（本次 +%ldg）",
-                                bookName, (long)secs, (long)now, (long)total, (long)(now - current)]);
-                [[AntForestManager sharedInstance] addPlayEnergy:(now - current) source:@"无纸化阅读"]; // v6.5.3 移植：统一记账入口
+            // v6.5.7 对齐上游：只在查询章结算能量差。中间跳过的 4 章照常上报，
+            //   其能量在本次查询时按 (now - lastEnergy) 差值一次性补记，总量不丢、记账入口不变。
+            if (didCheck) {
+                NSString *p2 = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
+                id pjo2 = BRJSON(p2);
+                NSInteger now = current;
+                if ([pjo2 isKindOfClass:NSDictionary.class] && [pjo2[@"data"] isKindOfClass:NSDictionary.class]) {
+                    now = [pjo2[@"data"][@"current"] integerValue];
+                    total = [pjo2[@"data"][@"total"] integerValue] ?: total;
+                }
+                NSInteger gain = (lastEnergy >= 0 && now > lastEnergy) ? (now - lastEnergy) : 0;
+                if (gain > 0) {
+                    stall = 0;
+                    gained += gain;
+                    BRLog([NSString stringWithFormat:@"无纸化阅读 ·《%@》近 %ld 章进度 %ld/%ld g（本次 +%ldg）",
+                                    bookName, (long)chaptersCovered, (long)now, (long)total, (long)gain]);
+                    [[AntForestManager sharedInstance] addPlayEnergy:gain source:@"无纸化阅读"]; // v6.5.3 移植：统一记账入口
+                } else {
+                    stall++;
+                    if (stall >= 8) {
+                        BRLog([NSString stringWithFormat:@"无纸化阅读 · 连续 %ld 次查询进度没涨（%ld/%ld g），可能是重读老章节或 token 被卡，本轮先停（下次从记住的章节接着读）", (long)stall, (long)now, (long)total]);
+                        return;
+                    }
+                }
+                lastEnergy = now;
                 current = now;
-            }
-            if (!progressed) {
-                stall++;
-                if (stall >= 8) {
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 连续 %ld 节进度没涨（%ld/%ld g），可能是重读老章节或 token 被卡，本轮先停（下次从记住的章节接着读）", (long)stall, (long)current, (long)total]);
+                nearFull = (total - current <= 8);
+                if (current >= total) {
+                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
+                    [self markDone];
                     return;
                 }
-            }
-            if (current >= total) {
-                BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
-                [self markDone];
-                return;
+            } else {
+                sinceCheck++;   // 未查询的章节累加，满 5 章后下章开头触发查询
             }
             if (!nextId.length || [nextId isEqualToString:@"0"] || [nextId isEqualToString:cid]) {
                 BRSetProgress(bookId, nil);   // 这本书读完了，下次换书时从第一章重新判断

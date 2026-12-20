@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.6"
+#define AF_VERSION_TAG  @"v6.5.7"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4227,6 +4227,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【日志分类补齐领奖模块】v6.5.2 修复运动/商家/蚂蚁保障/芝麻会员日志落“系统”类：归类函数补关键词——运动/商家/运动币/积分球/保障/安心豆/芝麻/炼金归“任务”。仅改日志归类，不影响任何功能逻辑。",
                 @"【新增无纸化阅读】v6.5.3 移植自 Sesame 系上游(Android ReadForestTask/iOS AFBookRead)：直连阅读网关 m.zhangwenwh.com/api 上报阅读时长换森林绿色能量，不走支付宝RPC。登录态由阅读小程序页抓取(Cookie/localStorage/authCode)并缓存，进一次页面后首页后台每30分钟用缓存登录态自动跑，满额150g停。独立开关默认关、需真机验证，并接入全局总开关+任务总闸+静默期三道门禁；游戏收益并入统一记账入口(AFBookRead 通过 addPlayEnergy 桥接 afAddPlayEnergy61)。补齐 AFBookRead.h、去 AFCompat/AFNoteExtraEnergy 依赖。参照 GitHub 上游实现，不放宽风控。",
                 @"【无纸化阅读登录态修复】v6.5.4 修复“进了阅读小程序但一直抓不到登录态”：旧版从 WKWebsiteDataStore.defaultDataStore 读 Cookie，那里只有支付宝主站 Cookie（384 个里没有阅读站域名），而阅读站 HttpOnly 登录态实际在小程序 webview 自己的 configuration.websiteDataStore 里。现优先从传入 webview 的独立 Cookie 罐读（动态取 configuration 兼容自定义容器，取不到才退回默认罐），并把读取时机从仅 0.6/5/15 秒扩展到点过第一本书后的 45/90 秒再各读一次；日志标注“小程序独立/默认”罐来源便于验证。门禁/发包判据/风控零改动。",
+                @"【无纸化阅读·对齐上游节奏+清理探测日志】v6.5.7 按用户要求把进度查询从“每章2次”改为对齐安卓上游 ReadForestTask 的 CHECK_EVERY_CHAPTERS=5：首章必查建立基线，之后平时每5章查一次、临近满额(剩≤8g)每章查，forestPro 请求密度降为原来的 1/5；中间跳过章节照常上报，能量在查询时按 lastEnergy 差值一次性补记，不丢能量、不碰记账入口。同时清理登录态探测过程的刷屏日志（等N秒token没出/authCode三通道失败/Cookie罐无阅读站/页面基址/页内点书/接住Cookie字节数/已看到N请求无token/authorization位数不足/token三接口没过/进入小程序正在抓取/排障响应片段），保留抓到token→开始阅读→上报→满额的正常日志与所有功能逻辑（点书、抓Cookie、嗅探动作全部保留）。v6.5.6 曾清理临时诊断。三道门禁/发包判据/风控零改动。",
                 @"【无纸化阅读·功能成功+清理诊断】v6.5.6 真机验证网络嗅探已成功：从页面请求头抓到 JWT token（长度339，eyJ0eXAi 开头），自动阅读《风情摇曳》一路-report 到今日满额 150/150g。按用户要求删除 v6.5.5 为定位加的临时诊断：①AFBookRead.m 的“[诊断]网关请求头一览”、②PortEntry.m 的 probeBookReadAuthClasses 授权类扫描及调用、③“已等3分钟…把页面Cookie抓一份贴我”引导语，恢复成普通等待日志；正式网络嗅探 hook（installBookReadNetworkHook655/sniffRequestForToken/sniffResponseData）保留。三道门禁/发包判据/风控/上报节奏零改动。",
                 @"【无纸化阅读网络嗅探】v6.5.5 经真机验证 v6.5.4 的独立 Cookie 罐仍抓不到（383 个无阅读站域名，页面停在 miniprogram 容器壳、点书返回?），确认 iOS 无法复刻上游 Android 的系统级 authCode hook（Oauth2AuthCodeServiceImpl）。改从网络层兜底：hook NSURLSession 的 dataTaskWithRequest:completionHandler:，在阅读开关开且目标是阅读网关时，请求发出前把请求头喂给 sniffRequestForToken（抓 Cookie/token）、回包喂给 sniffResponseData（抓 token/Set-Cookie）；插件自有请求带 x-af-book-self 标记跳过，避免自抓自递归。其余请求纯透传、零副作用。三道门禁/发包判据/风控不变。",
                 @"【无纸化阅读临时诊断】v6.5.5 为定位登录态来源加两条一次性诊断：①网关请求头名字一览（只打名字不打值）；②扫描支付宝内 Oauth2/AuthCode/OpenAuth 相关类及方法名，判断 iOS 是否有上游授权服务的对应物。功能验证成功后按约定删除这两条诊断，保留正式嗅探逻辑。",
@@ -8959,12 +8960,6 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             brWV = ((id (*)(id, SEL))objc_msgSend)(self, @selector(webView));
         }
         if (brWV && [[AFBookRead shared] enabled] && manager.enableGlobalAutomation && manager.enableDailyTasks) {
-            static NSTimeInterval sLastBookEntryLog = 0;
-            NSTimeInterval nBook = [[NSDate date] timeIntervalSince1970];
-            if (nBook - sLastBookEntryLog >= 20) {
-                sLastBookEntryLog = nBook;
-                [manager recordStage:@"无纸化阅读：进入阅读小程序，正在抓取登录态（抓到后首页会自动跑，无需再进页面）..."];
-            }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [AFBookRead watchReaderPage:brWV];
             });
