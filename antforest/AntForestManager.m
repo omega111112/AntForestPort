@@ -10438,6 +10438,44 @@ static BOOL afManorSleepPauseFeed61(void) {
     return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
 }
 
+// v6.5.12 临时只读诊断（验证通过后删除）：仅打印本人庄园回包里的睡眠/进食真值字段，
+//   确认 iOS 回包是否携带 animalFeedStatus / sleepInfo 等上游 Sesame 使用的判据字段。
+//   纯只读：不发包、不改任何门禁/判据/记账；60 秒节流避免睡眠时段空盆循环刷屏。
+static void afDiagManorSleepFields6512(NSDictionary *resData, NSDictionary *farmVO, NSDictionary *subFarm, NSDictionary *ownAnimal) {
+    static NSTimeInterval sLastDiagAt6512 = 0;
+    NSTimeInterval now6512 = [[NSDate date] timeIntervalSince1970];
+    if (now6512 - sLastDiagAt6512 < 60.0) return;
+    sLastDiagAt6512 = now6512;
+
+    NSMutableString *line = [NSMutableString stringWithString:@"🔍[诊断6512]庄园回包真值字段："];
+    [line appendFormat:@" resData.keys=%@", ([resData isKindOfClass:NSDictionary.class] ? [resData allKeys] : @[])];
+    [line appendFormat:@" | farmVO.keys=%@", ([farmVO isKindOfClass:NSDictionary.class] ? [farmVO allKeys] : @[])];
+    [line appendFormat:@" | subFarm.keys=%@", ([subFarm isKindOfClass:NSDictionary.class] ? [subFarm allKeys] : @[])];
+    if ([ownAnimal isKindOfClass:NSDictionary.class]) {
+        [line appendFormat:@" | ownAnimal.keys=%@", [ownAnimal allKeys]];
+        [line appendFormat:@" | ownAnimal.animalFeedStatus=%@", ([ownAnimal objectForKey:@"animalFeedStatus"] ?: @"-")];
+        [line appendFormat:@" ownAnimal.animalInteractStatus=%@", ([ownAnimal objectForKey:@"animalInteractStatus"] ?: @"-")];
+        [line appendFormat:@" ownAnimal.sleepInfo=%@", ([ownAnimal objectForKey:@"sleepInfo"] ?: @"-")];
+    } else {
+        [line appendString:@" | ownAnimal=nil"];
+    }
+    NSArray *animals6512 = ([subFarm isKindOfClass:NSDictionary.class] && [subFarm[@"animals"] isKindOfClass:NSArray.class]) ? subFarm[@"animals"] : nil;
+    if (animals6512.count) {
+        [line appendFormat:@" | animals.count=%lu", (unsigned long)animals6512.count];
+        NSUInteger ai = 0;
+        for (id aObj in animals6512) {
+            if (![aObj isKindOfClass:NSDictionary.class]) continue;
+            NSDictionary *a = (NSDictionary *)aObj;
+            NSDictionary *av = ([a[@"animalStatusVO"] isKindOfClass:NSDictionary.class] ? a[@"animalStatusVO"] : nil);
+            [line appendFormat:@" | a%lu.feed=%@", (unsigned long)ai, ([a objectForKey:@"animalFeedStatus"] ?: (av ? [av objectForKey:@"animalFeedStatus"] ?: @"-" : @"-"))];
+            [line appendFormat:@" a%lu.interact=%@", (unsigned long)ai, ([a objectForKey:@"animalInteractStatus"] ?: (av ? [av objectForKey:@"animalInteractStatus"] ?: @"-" : @"-"))];
+            ai++;
+            if (ai >= 3) break; // 最多列3只，控制日志长度
+        }
+    }
+    [[AntForestManager sharedInstance] recordStage:line];
+}
+
 - (void)feedManorChicken {
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     // v6.1.3: 睡觉时段直接跳过投喂（双保险，防止其他路径直接调用本方法重新点燃循环）。
@@ -11425,6 +11463,8 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
         }
         
         if (subFarm || ownAnimal) {
+            // v6.5.12 临时只读诊断（验证通过后删除）：纯打印，不发包、不改判据
+            afDiagManorSleepFields6512(resData, farmVO, subFarm, ownAnimal);
             sManorTransientStrikeCount = 0;
             sLastManorSubFarmReceivedAt = [[NSDate date] timeIntervalSince1970];
             if (subFarm[@"farmId"]) {
