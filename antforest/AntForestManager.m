@@ -10266,6 +10266,13 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         [self loadFriendCacheSnapshotForUid:_myUserId];
         // v6.0.0: 切号后立即按新uid重载统计, 避免沿用上一个号的今日/累计数字。
         [self checkAndResetTodayEnergyIfNeeded];
+        // v6.5.11 切号串号根治：today/totalCollectedEnergy 是纯内存属性(无显式getter读持久化)，
+        //   checkAndResetTodayEnergyIfNeeded 只在"跨天"时清零内存, 同一天切号不会重载 →
+        //   内存仍留旧号数值(如281), 而 breakdown 按新uid读(空) → 差额全归"其它", 逐项显示0。
+        //   这里无条件按新号 scoped key 重载内存值, 与 breakdown 口径对齐。
+        NSUserDefaults *afSwitchDefaults6511 = NSUserDefaults.standardUserDefaults;
+        self.todayCollectedEnergy = [afSwitchDefaults6511 integerForKey:afStatsScopedKey(@"todayCollectedEnergy")];
+        self.totalCollectedEnergy = [afSwitchDefaults6511 integerForKey:afStatsScopedKey(@"totalCollectedEnergy")];
         // v6.5.1 切号隔离：三级调度的 static 内存态必须一并清空，
         //   否则 key 虽按 uid 隔离，但内存里旧号的"今日已完成"标记不重读新号 key，导致新号整条链不跑。
         sLastRoutineActiveDay = nil;

@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.10"
+#define AF_VERSION_TAG  @"v6.5.11"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1864,12 +1864,19 @@ static void afRunDonate61(void) {
     }
 
     NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
-    NSMutableString *line2 = [NSMutableString stringWithFormat:@"今日 %ld g = 能量雨 %ld + 打地鼠 %ld + 好友 %ld", (long)todayTotal, (long)rain, (long)mole, (long)friendG];
-    if (species > 0) [line2 appendFormat:@" + 神奇物种 %ld", (long)species];
-    if (reward > 0) [line2 appendFormat:@" + 领奖 %ld", (long)reward];
-    if (animal > 0) [line2 appendFormat:@" + 巡护 %ld", (long)animal];
-    if (selfG > 0) [line2 appendFormat:@" + 自己 %ld", (long)selfG];
-    if (other > 0) [line2 appendFormat:@" + 其它 %ld", (long)other];
+    // v6.5.11：分项一律按需显示(值>0才列出)，不再无条件显示"能量雨0+打地鼠0+好友0"；
+    //   且分项名去掉误导性的"好友"字样——breakdown 的 friend 实为兜底归类，非真实收好友能量，
+    //   真实好友收取见"好友榜合计"。这里统一改称"其它收取"避免与好友榜混淆。
+    NSMutableString *line2 = [NSMutableString stringWithFormat:@"今日 %ld g", (long)todayTotal];
+    BOOL afHasTerm6511 = NO;
+    if (rain    > 0) { [line2 appendFormat:@" = 能量雨 %ld", (long)rain];    afHasTerm6511 = YES; }
+    if (mole    > 0) { [line2 appendFormat:@"%@ 打地鼠 %ld", afHasTerm6511 ? @" +" : @" =", (long)mole];    afHasTerm6511 = YES; }
+    if (friendG > 0) { [line2 appendFormat:@"%@ 其它收取 %ld", afHasTerm6511 ? @" +" : @" =", (long)friendG]; afHasTerm6511 = YES; }
+    if (species > 0) { [line2 appendFormat:@"%@ 神奇物种 %ld", afHasTerm6511 ? @" +" : @" =", (long)species]; afHasTerm6511 = YES; }
+    if (reward  > 0) { [line2 appendFormat:@"%@ 领奖 %ld", afHasTerm6511 ? @" +" : @" =", (long)reward];  afHasTerm6511 = YES; }
+    if (animal  > 0) { [line2 appendFormat:@"%@ 巡护 %ld", afHasTerm6511 ? @" +" : @" =", (long)animal];  afHasTerm6511 = YES; }
+    if (selfG   > 0) { [line2 appendFormat:@"%@ 自己 %ld", afHasTerm6511 ? @" +" : @" =", (long)selfG];   afHasTerm6511 = YES; }
+    if (other   > 0) { [line2 appendFormat:@"%@ 其它 %ld", afHasTerm6511 ? @" +" : @" =", (long)other];   afHasTerm6511 = YES; }
 
     h.numberOfLines = 3;
     h.text = [NSString stringWithFormat:@"  共 %lu 位 · %@合计 %ld g（进榜=收好友能量）\n  %@", (unsigned long)self.rankRows.count, afRankName4833, (long)total, line2];
@@ -4186,6 +4193,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【切号统计串号根治】v6.5.11 修复“切号后分项逐项全0、全归其它”的根因：todayCollectedEnergy/totalCollectedEnergy 是纯内存属性，此前仅“跨天”才清零、同一天切号从不从新账号 scoped key 重载，导致内存留着旧号数值(如281)而 breakdown 按新UID读(空)、差额全归其它。本版在切号分支无条件按新号 scoped key 重载这两个内存值，与 breakdown 口径对齐。同时表头改为分项按需显示(值>0才列出)，不再无条件显示“能量雨0+打地鼠0+好友0”；breakdown 的 friend 兜底类改称“其它收取”、不再误标“好友”(真实好友收取见好友榜合计)。仅改统计显示与切号重载，能量累加口径、发包判据、风控口径零改动。",
                 @"【今日统计分项修复】v6.5.10 修复榜单表头分项显示：读取端改为始终读取分项真实值、不再因缺日期标记把分项整份当空（v6.5.9 曾误把老数据全部归到“其它”），每项都保留具体数值；仅当分项之和>今日总和(旧数据残留)时按比例压缩、缺口归“其它”、today<=0 全归零，保证分解严格等于今日总和。分项字典 afTodayEnergyBreakdown61 写入时自带 _day 日期戳、非今日重建，从源头杜绝昨日残留。新增“神奇物种”独立分项，刮刮卡能量由领奖改记 species，不再混进好友/领奖；好友榜仍只记真实收取的好友能量，与分项口径互不干扰。仅改统计显示与分项标签，能量累加口径、发包判据、风控口径零改动。",
                 @"【P0 业务去重按账号隔离】v6.5.8 把此前跨账号共用的每日业务状态/去重 key 全部按 UID 隔离：浇水(waterDaily*)、复活(autoRevive*/reviveRobFlagScan*)、海洋(oceanCleaned*/oceanLimitReachedToday)、保护地动物(todayAnimalEnergyCollectedDate/animal_日期_code)、光盘(ecoLifeDoneDate/ecoLifeDish*ImageId)、活力任务(vitality_task_cache_date/vitality_daily_*)、庄园答题签到(lastManorAnswerDate/lastManorSignDate)、庄园状态缓存(antforest_lastManor*)、寻宝地区码、真爱树(9个key)、小鸡睡觉(afChickenSleep518/决策日志/家庭信息522)、无纸化阅读登录态(token/cookie/authCode/day/done)。读写两端成对挂 UID，切号时一并重置对应 static/ivar 内存缓存（动物集合/活力任务/光盘/庄园/今日已睡），彻底解决“切号后新号读到旧号已完成标记而跳过任务”。注意：软风控冷却、用户开关设置、设备级 key 保持不动，发包判据/风控口径零改动。",
                 @"【P1 门禁单一出口】v6.5.8 抽出公共门禁 afAutomationBaseGateOpen（全局总开关+任务总闸+能量优先静默期三件套），4组领奖 timer、无纸化阅读 timer、三级日常任务链统一调用，避免两套门禁日后漂移。口径逐条等价：领奖原本就是这三件套；无纸化阅读原本只有全局+总闸两道，本次补齐静默期（收紧不放松）；链的活跃时段 isWithinTaskActiveHours 作为链专属附加门禁保留。软风控设备级冷却仍是各模块自身判断，不在三件套内。零行为放宽、风控口径不变。",
