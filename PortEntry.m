@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.13"
+#define AF_VERSION_TAG  @"v6.5.14"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4270,6 +4270,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡睡觉回退到极简可用版】v6.4.9 撤回 v6.4.6~6.4.8 的真值判据/回包路由/起床/定时/探针整套改造（真机多版验证“发起核查后回包始终无法识别、小鸡始终不睡”），回到 v5.1.22 已验证可用的极简模式：进森林首页直接发 sleep 包、发出即记账。仅保留用户要求的全局总开关 + 任务总闸两道门禁（关任一则整组停），其余时段/模块开关/今日已睡门禁不变。",
                 @"【限流误伤修复】v6.4.9 小镇领奖等扩展领奖的限流判据剔除“系统出错/系统繁忙”两个泛化错误文案（真机命中“系统出错，正在排查”被误判为服务端限流、白进20分钟冷却），只保留“操作频繁/访问频繁/请求频繁/触发限流/请稍后再试/TOO_MANY/RATE_LIMIT”等真正的频率限流信号；命中诊断继续保留，判据整体更严格、不放宽风控。",
                 @"【庄园睡眠暂停投喂修复】v6.5.13 修复“小鸡被雇佣没睡成、召回后醒着饿着却在睡眠时段被误暂停投喂”：暂停判据由“纯时间 20:00~07:59 一刀切”改为“按小鸡真实进食状态 animalFeedStatus”——真睡着(SLEEPY)才暂停，醒着(HUNGRY/EATING)照常喂。真值取本人庄园回包 subFarm.animals[].animalFeedStatus，按 UID + 5 分钟时效隔离，无真值时回退原时间判据兜底。真睡着仍零新增发包，醒鸡投喂走原有 30 秒空盆节流，不放宽风控、发包判据不变。v6.5.12 只读诊断经真机确认 SLEEPY/HUNGRY 两态可读后已按约定删除。",
+                @"【日常任务状态看板美化】v6.5.14 按用户要求把看板从纯文本列表改为薛宇航 3.3.2 风格：任务/能量开关/定时时刻全部改为浅绿圆角 chip 网格（完成打 ✓、开关分绿灰底），底部保留深绿“复制”按钮。任务清单由 12 项扩到 15 项，新增 无纸化阅读 / 捐蛋 / 捐步 三项（按今日日志关键词判定是否跑过）。纯 UI + 显示逻辑，只读、不发包、不碰任何功能判据与风控口径。",
             ]
         },
         @{
@@ -8378,54 +8379,93 @@ static NSString *afDailyTaskTodayString640(void) {
     fmt.dateFormat = @"yyyy-MM-dd";
     return [fmt stringFromDate:[NSDate date]] ?: @"";
 }
-// 依据当天运行日志判定 12 项日常任务今日是否跑过；能量四开关与定时时刻读真实状态。
-static NSString *afDailyTaskStatusText(void) {
+// v6.5.14: chip 样式辅助（日常任务状态看板美化，对齐薛宇航 3.3.2 视觉）
+static UILabel *afDailySectionTitle6514(NSString *text) {
+    UILabel *l = [[UILabel alloc] init];
+    l.text = text;
+    l.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    l.textColor = afMutedColor();
+    l.textAlignment = NSTextAlignmentCenter;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    return l;
+}
+static UIView *afDailyChip6514(NSString *title, BOOL on, BOOL showCheck) {
+    UIView *chip = [[UIView alloc] init];
+    chip.backgroundColor = on ? afThemeColor(0xE3F6ED, 1.0) : afThemeColor(0xEFF1F3, 1.0);
+    chip.layer.cornerRadius = 8;
+    chip.layer.masksToBounds = YES;
+    chip.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *l = [[UILabel alloc] init];
+    l.text = (showCheck && on) ? [NSString stringWithFormat:@"%@ ✓", title] : title;
+    l.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    l.textColor = on ? afThemeColor(0x1E9E73, 1.0) : afMutedColor();
+    l.textAlignment = NSTextAlignmentCenter;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [chip addSubview:l];
+    [NSLayoutConstraint activateConstraints:@[
+        [l.topAnchor constraintEqualToAnchor:chip.topAnchor constant:6],
+        [l.bottomAnchor constraintEqualToAnchor:chip.bottomAnchor constant:-6],
+        [l.leadingAnchor constraintEqualToAnchor:chip.leadingAnchor constant:4],
+        [l.trailingAnchor constraintEqualToAnchor:chip.trailingAnchor constant:-4],
+        [chip.heightAnchor constraintEqualToConstant:34],
+    ]];
+    return chip;
+}
+// 依据当天运行日志判定 15 项日常任务今日是否跑过（v6.5.14 新增 无纸化阅读/捐蛋/捐步）。
+static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     AntForestManager *mgr = AntForestManager.sharedInstance;
     NSString *today = afDailyTaskTodayString640();
-    // 只取今天写下的日志正文（日志格式：yyyy-MM-dd HH:mm:ss\n正文）
     NSMutableArray<NSString *> *todayBodies = [NSMutableArray array];
     for (id obj in mgr.logRecord) {
         NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
-        if (!raw.length) continue;
-        if (![raw hasPrefix:today]) continue;
+        if (!raw.length || ![raw hasPrefix:today]) continue;
         NSRange nl = [raw rangeOfString:@"\n"];
-        NSString *body = nl.location != NSNotFound ? [raw substringFromIndex:nl.location + 1] : raw;
-        [todayBodies addObject:body];
+        [todayBodies addObject:(nl.location != NSNotFound ? [raw substringFromIndex:nl.location + 1] : raw)];
     }
     BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
         for (NSString *b in todayBodies) if ([b containsString:kw]) return YES;
         return NO;
     };
-    // 12 项日常任务（展示名 -> 今日日志关键词，任一命中即视为今日已跑过）
-    NSArray<NSArray<NSString *> *> *tasks = @[
-        @[@"能量雨",   @"能量雨"],
-        @[@"打地鼠",   @"打地鼠"],
-        @[@"庄园",     @"蚂蚁庄园"],
-        @[@"农场",     @"芭芭农场"],
-        @[@"金豆",     @"金豆"],
-        @[@"保护地",   @"保护地"],
-        @[@"海洋",     @"海洋"],
-        @[@"物种",     @"物种"],
-        @[@"领奖励",   @"领奖励"],
-        @[@"摸鱼",     @"摸鱼"],
-        @[@"光盘",     @"光盘"],
-        @[@"新村",     @"蚂蚁新村"],
+    NSArray<NSArray<NSString *> *> *defs = @[
+        @[@"能量雨",     @"能量雨"],
+        @[@"打地鼠",     @"打地鼠"],
+        @[@"庄园",       @"蚂蚁庄园"],
+        @[@"农场",       @"芭芭农场"],
+        @[@"金豆",       @"金豆"],
+        @[@"保护地",     @"保护地"],
+        @[@"海洋",       @"海洋"],
+        @[@"物种",       @"物种"],
+        @[@"领奖励",     @"领奖励"],
+        @[@"摸鱼",       @"摸鱼"],
+        @[@"光盘",       @"光盘"],
+        @[@"新村",       @"蚂蚁新村"],
+        @[@"无纸化阅读", @"无纸化阅读"], // v6.5.14 新增
+        @[@"捐蛋",       @"捐蛋"],       // v6.5.14 新增
+        @[@"捐步",       @"捐步"],       // v6.5.14 新增
     ];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSArray<NSString *> *pair in defs) {
+        [items addObject:@{@"name": pair[0], @"done": @(didRun(pair[1]))}];
+    }
+    return items;
+}
+static NSString *afDailyTaskStatusText(void) {
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+    NSString *today = afDailyTaskTodayString640();
+    NSArray<NSDictionary *> *items = afDailyTaskItems();
     NSInteger doneCount = 0;
     NSMutableString *taskLines = [NSMutableString string];
-    for (NSArray<NSString *> *pair in tasks) {
-        BOOL done = didRun(pair[1]);
+    for (NSDictionary *it in items) {
+        BOOL done = [it[@"done"] boolValue];
         if (done) doneCount++;
-        [taskLines appendFormat:@"  %@ %@\n", pair[0], done ? @"✓" : @"—"];
+        [taskLines appendFormat:@"  %@ %@\n", it[@"name"], done ? @"✓" : @"—"];
     }
-
     NSString * (^onOff)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
     NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
     NSString *timeText = times.count ? [times componentsJoinedByString:@"、"] : @"未设置";
-
     NSMutableString *text = [NSMutableString string];
     [text appendFormat:@"日常任务状态（%@）\n", today];
-    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项\n\n", (long)doneCount, (long)tasks.count];
+    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项\n\n", (long)doneCount, (long)items.count];
     [text appendString:@"【今日任务完成情况】\n"];
     [text appendString:taskLines];
     [text appendString:@"\n【能量】\n"];
@@ -8437,6 +8477,35 @@ static NSString *afDailyTaskStatusText(void) {
 }
 
 @implementation AFDailyTaskStatusPanel
+
+// v6.5.14: 把一组 chip 按每行 columns 个排成网格，逐行加入 stack（间距 8）。
+static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSInteger columns) {
+    NSMutableArray<UIView *> *row = [NSMutableArray array];
+    for (UIView *chip in chips) {
+        [row addObject:chip];
+        if (row.count == columns) {
+            UIStackView *rowStack = [[UIStackView alloc] initWithArrangedSubviews:row];
+            rowStack.axis = UILayoutConstraintAxisHorizontal;
+            rowStack.spacing = 8;
+            rowStack.distribution = UIStackViewDistributionFillEqually;
+            [stack addArrangedSubview:rowStack];
+            row = [NSMutableArray array];
+        }
+    }
+    if (row.count) {
+        // 末行用空白 chip 补齐，保持等宽对齐
+        while (row.count < columns) {
+            UIView *blank = [[UIView alloc] init];
+            blank.translatesAutoresizingMaskIntoConstraints = NO;
+            [row addObject:blank];
+        }
+        UIStackView *rowStack = [[UIStackView alloc] initWithArrangedSubviews:row];
+        rowStack.axis = UILayoutConstraintAxisHorizontal;
+        rowStack.spacing = 8;
+        rowStack.distribution = UIStackViewDistributionFillEqually;
+        [stack addArrangedSubview:rowStack];
+    }
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -8453,25 +8522,52 @@ static NSString *afDailyTaskStatusText(void) {
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [scrollView addSubview:card];
 
-    UILabel *hint = [[UILabel alloc] init];
-    hint.text = @"一眼查看今日 12 项日常任务完成情况、能量开关与定时收取时刻（只读，不会发起任何任务）";
-    hint.font = [UIFont systemFontOfSize:12];
-    hint.textColor = afMutedColor();
-    hint.numberOfLines = 0;
-    hint.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:hint];
+    UIStackView *root = [[UIStackView alloc] init];
+    root.axis = UILayoutConstraintAxisVertical;
+    root.spacing = 12;
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:root];
 
-    self.statusTextView = [[UITextView alloc] init];
-    self.statusTextView.editable = NO;
-    self.statusTextView.selectable = YES;
-    self.statusTextView.scrollEnabled = NO;
-    self.statusTextView.backgroundColor = [UIColor clearColor];
-    self.statusTextView.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightRegular];
-    self.statusTextView.textColor = afInkColor();
-    self.statusTextView.textContainerInset = UIEdgeInsetsZero;
-    self.statusTextView.textContainer.lineFragmentPadding = 0;
-    self.statusTextView.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:self.statusTextView];
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+
+    // 1. 小标题 + 15 项任务 chip（3 列网格，完成后显示 ✓）
+    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况")];
+    NSMutableArray *taskChips = [NSMutableArray array];
+    NSArray<NSDictionary *> *items = afDailyTaskItems();
+    for (NSDictionary *it in items) {
+        [taskChips addObject:afDailyChip6514(it[@"name"], [it[@"done"] boolValue], YES)];
+    }
+    afAddChipGrid6514(root, taskChips, 3);
+
+    // 2. 小标题 + 能量四开关 chip（4 列，开=绿底、关=灰底，不带 ✓）
+    [root addArrangedSubview:afDailySectionTitle6514(@"能量")];
+    NSArray<NSString *> *energyNames = @[@"收自己", @"偷取", @"复活", @"浇水"];
+    NSArray<NSNumber *> *energyVals = @[
+        @(mgr.enableSelfCollect), @(mgr.enableAutoCollect), @(mgr.enableAutoRevive), @(mgr.enableAutoWater)
+    ];
+    NSMutableArray *energyChips = [NSMutableArray array];
+    for (NSInteger i = 0; i < energyNames.count; i++) {
+        BOOL on6514 = [energyVals[i] boolValue];
+        NSString *label6514 = [NSString stringWithFormat:@"%@%@", energyNames[i], on6514 ? @"开" : @"关"];
+        [energyChips addObject:afDailyChip6514(label6514, on6514, NO)];
+    }
+    afAddChipGrid6514(root, energyChips, 4);
+
+    // 3. 小标题 + 定时收取时刻 chip（3 列，无时刻时显示一行灰字）
+    NSString * (^onOff6514)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
+    NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
+    [root addArrangedSubview:afDailySectionTitle6514([NSString stringWithFormat:@"定时收取（%lu 个时刻）", (unsigned long)times.count])];
+    if (times.count) {
+        NSMutableArray *timeChips = [NSMutableArray array];
+        for (NSString *t in times) [timeChips addObject:afDailyChip6514(t, YES, NO)];
+        afAddChipGrid6514(root, timeChips, 3);
+    } else {
+        [root addArrangedSubview:afDailySectionTitle6514(@"未设置")];
+    }
+
+    // 4. 全局/任务总闸状态（灰字一行）
+    [root addArrangedSubview:afDailySectionTitle6514([NSString stringWithFormat:@"全局自动化 %@ ｜ 任务总闸 %@",
+        onOff6514(mgr.enableGlobalAutomation), onOff6514(mgr.enableDailyTasks)])];
 
     [NSLayoutConstraint activateConstraints:@[
         [scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
@@ -8483,18 +8579,15 @@ static NSString *afDailyTaskStatusText(void) {
         [card.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-16],
         [card.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-16],
         [card.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-32],
-        [hint.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
-        [hint.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [hint.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [self.statusTextView.topAnchor constraintEqualToAnchor:hint.bottomAnchor constant:12],
-        [self.statusTextView.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [self.statusTextView.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [self.statusTextView.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+        [root.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+        [root.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
+        [root.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [root.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
     ]];
 
     UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     afGlassCard(copyBtn, 18);
-    [copyBtn setTitle:@"复制状态" forState:UIControlStateNormal];
+    [copyBtn setTitle:@"复制" forState:UIControlStateNormal];
     [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     copyBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     copyBtn.backgroundColor = afAccentGreen();
@@ -8507,10 +8600,8 @@ static NSString *afDailyTaskStatusText(void) {
         [copyBtn.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-14],
         [copyBtn.heightAnchor constraintEqualToConstant:50],
     ]];
-    // 为底部固定的“复制状态”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
+    // 为底部固定的“复制”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
     scrollView.contentInset = UIEdgeInsetsMake(0, 0, 80, 0);
-
-    self.statusTextView.text = afDailyTaskStatusText();
 }
 
 - (void)copyStatus {
