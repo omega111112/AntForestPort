@@ -9926,7 +9926,9 @@ static NSURLSessionDataTask *(*origBRDataTaskReqComp655)(NSURLSession *, SEL, NS
 
 static NSURLSessionDataTask *portBRDataTaskReqComp655(NSURLSession *self, SEL _cmd, NSURLRequest *req, void (^completion)(NSData *, NSURLResponse *, NSError *)) {
     BOOL need = NO;
-    if ([[AFBookRead shared] enabled] && req && req.URL.host &&
+    // 排除插件自有探针请求（带 x-af-book-self），避免 hook 包装自己的请求造成自抓自
+    BOOL selfReq = (req && [[req.allHTTPHeaderFields objectForKey:@"x-af-book-self"] length] > 0);
+    if ([[AFBookRead shared] enabled] && req && req.URL.host && !selfReq &&
         [req.URL.host.lowercaseString containsString:@"zhangwenwh"]) need = YES;
     void (^pass)(NSData *, NSURLResponse *, NSError *) = completion;
     if (need) {
