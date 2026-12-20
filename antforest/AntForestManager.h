@@ -242,6 +242,8 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)recordCollectedEnergyFromResponse:(id)args;
 -(NSString*)getUserName:(NSString*)uid;
 -(void)addLog:(NSString *)logMessage;
+// v6.5.3: 统一玩法收益记账桥接（供 AFBookRead 等独立模块调用，口径与内部 afAddPlayEnergy61 一致）
+-(void)addPlayEnergy:(NSInteger)grams source:(NSString *)source;
 -(void)recordStage:(NSString *)stage;
 -(void)recordProbeLog:(NSString *)log;
 -(void)clearProbeLogs;

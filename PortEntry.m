@@ -6,6 +6,7 @@
 
 #import "antforest/AntForestManager.h"
 #import "antforest/StepSimulator.h"
+#import "antforest/AFBookRead.h"
 #import <AVFoundation/AVFoundation.h>
 #import "antforest/DebugTool/blankcaf.h"
 #import "antforest/DebugTool/UIView+Toast.h"
@@ -13,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.2"
+#define AF_VERSION_TAG  @"v6.5.3"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -661,6 +662,15 @@ static BOOL isGoldenBeanURL(NSURL *url) {
     NSString *text = [url.absoluteString lowercaseString];
     return [text containsString:@"180020010001291350"] ||
            [text containsString:@"goldenbean"];
+}
+
+// v6.5.3: 无纸化阅读小程序页识别（appId=2021003114652763 / 网关域 zhangwenwh / hybrid 容器）
+static BOOL isBookReadURL(NSURL *url) {
+    if (!url) return NO;
+    NSString *text = [url.absoluteString lowercaseString];
+    return [text containsString:@"2021003114652763"] ||
+           [text containsString:@"zhangwenwh"] ||
+           [text containsString:@"zhangwen"];
 }
 
 static id rewardBridgeFromController(id controller) {
@@ -4215,6 +4225,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【日志分类补齐新功能】v6.5.1 修复新功能日志全落“系统”类：归类函数补关键词——金豆夺宝(金豆/金猫/矿工/求签/浮豆/砸蛋/抽抽乐)与1V1能量挑战归“任务”，刮刮乐/刮卡/隐藏福利/体检归“农场”，步数模拟仍归“系统”。仅改日志归类，不影响任何功能逻辑。",
                 @"【删除小镇领奖】v6.5.2 按用户要求移除小镇领奖(town)整个模块：脚本分支、mods注册、日志标签映射、设置页文案全部删除；小镇与蚂蚁保障共用的开关 afEnableExtClaim640 保留给蚂蚁保障独占，错峰由0/8/16调整为0/8秒。蚂蚁保障/芝麻会员两模块及其判据/门禁/去重逻辑零改动。",
                 @"【日志分类补齐领奖模块】v6.5.2 修复运动/商家/蚂蚁保障/芝麻会员日志落“系统”类：归类函数补关键词——运动/商家/运动币/积分球/保障/安心豆/芝麻/炼金归“任务”。仅改日志归类，不影响任何功能逻辑。",
+                @"【新增无纸化阅读】v6.5.3 移植自 Sesame 系上游(Android ReadForestTask/iOS AFBookRead)：直连阅读网关 m.zhangwenwh.com/api 上报阅读时长换森林绿色能量，不走支付宝RPC。登录态由阅读小程序页抓取(Cookie/localStorage/authCode)并缓存，进一次页面后首页后台每30分钟用缓存登录态自动跑，满额150g停。独立开关默认关、需真机验证，并接入全局总开关+任务总闸+静默期三道门禁；游戏收益并入统一记账入口(AFBookRead 通过 addPlayEnergy 桥接 afAddPlayEnergy61)。补齐 AFBookRead.h、去 AFCompat/AFNoteExtraEnergy 依赖。参照 GitHub 上游实现，不放宽风控。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
@@ -4649,9 +4660,12 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *sesameSwitch640 = [[UISwitch alloc] init]; sesameSwitch640.on = afSesameOn640(); afFixSwitchAutoLayoutSize(sesameSwitch640); [sesameSwitch640 addTarget:self action:@selector(toggleSesame640:) forControlEvents:UIControlEventValueChanged]; [sesameRow640 addSubview:sesameSwitch640];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
+    // v6.5.3: 无纸化阅读独立开关（默认关，需真机验证）
+    UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸化阅读（默认关·需先进一次阅读小程序）" detail:@"直连阅读网关上报阅读时长换森林能量。首次进一次「无纸化阅读」小程序抓取登录态后，首页后台每30分钟自动跑；开关+全局总开关+任务总闸三道门（默认关，需真机验证）" icon:@"book.circle.fill" action:nil];
+    UISwitch *bookReadSwitch653 = [[UISwitch alloc] init]; bookReadSwitch653.on = [[AFBookRead shared] enabled]; afFixSwitchAutoLayoutSize(bookReadSwitch653); [bookReadSwitch653 addTarget:self action:@selector(toggleBookRead653:) forControlEvents:UIControlEventValueChanged]; [bookReadRow653 addSubview:bookReadSwitch653];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4715,7 +4729,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [sesameSwitch640.trailingAnchor constraintEqualToAnchor:sesameRow640.trailingAnchor constant:-18], [sesameSwitch640.centerYAnchor constraintEqualToAnchor:sesameRow640.centerYAnchor],
         [sleepRow61.topAnchor constraintEqualToAnchor:sesameRow640.bottomAnchor constant:12], [sleepRow61.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sleepRow61.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sleepRow61.heightAnchor constraintEqualToConstant:70],
         [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
-        [sleepRow61.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [bookReadRow653.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [bookReadRow653.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [bookReadRow653.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [bookReadRow653.heightAnchor constraintEqualToConstant:80],
+        [bookReadSwitch653.trailingAnchor constraintEqualToAnchor:bookReadRow653.trailingAnchor constant:-18], [bookReadSwitch653.centerYAnchor constraintEqualToAnchor:bookReadRow653.centerYAnchor],
+        [bookReadRow653.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5267,6 +5283,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickenSleep61"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡睡觉 · 已%@", sender.on ? @"开启（每晚20:00~次日07:59，进蚂蚁森林即自动尝试）" : @"关闭"]];
 }
+// v6.5.3
+- (void)toggleBookRead653:(UISwitch *)sender {
+    [[AFBookRead shared] setEnabled:sender.on];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"无纸化阅读 · 已%@", sender.on ? @"开启（首次进一次阅读小程序抓登录态，之后首页后台自动跑）" : @"关闭"]];
+}
 - (void)showFriendRank61 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
     afPushCard(self, [[AntForestFriendRankPanel61 alloc] init]);
@@ -5463,7 +5484,7 @@ static NSInteger afLogCategoryForText(NSString *text) {
     // v6.5.1: 金豆夺宝（金猫矿工/求签/浮豆/金豆苗/砸蛋/抽抽乐）与1V1能量挑战，属日常任务域，归任务。
     if ([text containsString:@"金豆夺宝"] || [text containsString:@"金豆"] || [text containsString:@"金猫"] || [text containsString:@"矿工"] || [text containsString:@"下钩"] || [text containsString:@"求签"] || [text containsString:@"浮豆"] || [text containsString:@"金豆苗"] || [text containsString:@"砸蛋"] || [text containsString:@"抽抽乐"] || [text containsString:@"1V1"] || [text containsString:@"能量挑战"]) return 5;
     // v6.5.2: 运动/商家/蚂蚁保障/芝麻会员日志此前全落“系统”类（日志写“领奖N”不含“领奖励”），补专属关键词归“任务”。
-    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"]) return 5; // 任务/运动商家/保障/芝麻会员
+    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"] || [text containsString:@"无纸化阅读"] || [text containsString:@"阅读网关"] || [text containsString:@"阅读小程序"]) return 5; // 任务/运动商家/保障/芝麻会员/无纸化阅读
     if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"]) return 1; // 森林
     return 6; // 系统（含步数模拟、内存警告、风控、后台循环等系统级）
 }
@@ -6376,8 +6397,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     }];
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
-    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志\n导出时间：%@\n｜内存占用：%.0f MB\n配置：自动收取=%@，收取自己=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，蚂蚁庄园=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@\n统计：今日=%ld g，累计=%ld g，日志条目=%lu\n\n",
-                      getCurrentDateTimeString(), afMemoryFootprintMB(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count];
+    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志\n导出时间：%@\n｜内存占用：%.0f MB\n配置：自动收取=%@，收取自己=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，蚂蚁庄园=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@，无纸化阅读=%@\n统计：今日=%ld g，累计=%ld g，日志条目=%lu\n\n",
+                      getCurrentDateTimeString(), afMemoryFootprintMB(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", [[AFBookRead shared] enabled] ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count];
     NSMutableString *fullOutput = [NSMutableString stringWithString:header];
     if (records.count) {
         [fullOutput appendString:[records componentsJoinedByString:@"\n\n"]];
@@ -8926,6 +8947,25 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             });
         }
     }
+    // v6.5.3: 无纸化阅读——进页面时用页面 webview 抓登录态(Cookie/localStorage/authCode并缓存)，
+    //   之后首页后台循环用缓存登录态直接上报，不必再进页面。以 ![self];
+    if (isBookReadURL(url)) {
+        id brWV = findWebViewInController(self);
+        if (!brWV && [self respondsToSelector:@selector(webView)]) {
+            brWV = ((id (*)(id, SEL))objc_msgSend)(self, @selector(webView));
+        }
+        if (brWV && [[AFBookRead shared] enabled] && manager.enableGlobalAutomation && manager.enableDailyTasks) {
+            static NSTimeInterval sLastBookEntryLog = 0;
+            NSTimeInterval nBook = [[NSDate date] timeIntervalSince1970];
+            if (nBook - sLastBookEntryLog >= 20) {
+                sLastBookEntryLog = nBook;
+                [manager recordStage:@"无纸化阅读：进入阅读小程序，正在抓取登录态（抓到后首页会自动跑，无需再进页面）..."];
+            }
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [AFBookRead watchReaderPage:brWV];
+            });
+        }
+    }
     if (isGoldenBeanURL(url)) {
         id bridge = rewardBridgeFromController(self) ?: forestBridgeFromController(self);
         if (bridge && [bridge respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
@@ -10143,6 +10183,14 @@ static void installHooks(void) {
             afRunExtClaim640();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunExtClaim640(); });
+        // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
+        //   只有开关开+有缓存登录态+未达满额才真正发包，否则低频提示后返回。
+        [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(__unused NSTimer *timer) {
+            [[AFBookRead shared] runFromHomeLoop];
+        }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [[AFBookRead shared] runFromHomeLoop];
+        });
 
         int classCount = objc_getClassList(NULL, 0);
         if (classCount > 0) {

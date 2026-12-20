@@ -1,0 +1,27 @@
+//
+//  AFBookRead.h
+//  AntForestPort (v6.5.3 移植)
+//
+//  无纸化阅读：直连第三方网关 m.zhangwenwh.com/api，上报阅读时长换森林绿色能量。
+//  不走支付宝 RPC。登录态（Cookie/token）由阅读小程序页面抓取并缓存，
+//  首页后台循环用缓存登录态直接跑；token 失效时需再进一次阅读页刷新。
+//
+
+#import <Foundation/Foundation.h>
+
+@interface AFBookRead : NSObject
+
++ (instancetype)shared;
+
+// 独立开关（默认关，需真机验证），key = enableBookRead
+- (BOOL)enabled;
+- (void)setEnabled:(BOOL)enabled;
+// 今日是否已完成（满额或已跑过），按北京日期
+- (BOOL)doneToday;
+
+// 页面抓取入口：进入阅读小程序页时调用，用页面 Cookie/localStorage/authCode 抓登录态
++ (void)watchReaderPage:(id)webView;
+// 首页后台入口：用已缓存登录态直接跑一轮上报（无页面依赖）
+- (void)runFromHomeLoop;
+
+@end

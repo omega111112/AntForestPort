@@ -58,6 +58,11 @@ static void afAddPlayEnergy61(NSInteger grams, NSString *source) {
     afAddEnergyBreakdown61(grams, source); // v6.1.4 分项旁路：来源由调用点显式传入
 }
 
+// v6.5.3: 供独立模块(AFBookRead)调用的记账桥接，口径与内部 afAddPlayEnergy61 完全一致
+- (void)addPlayEnergy:(NSInteger)grams source:(NSString *)source {
+    afAddPlayEnergy61(grams, source);
+}
+
 // ===== v6.0.0 移植：限流信号软降温（来源 v5.2.3，只保留短时降速，不引入当天全局熔断）=====
 // 服务端返回"系统繁忙/请稍后再试/操作存在异常"等限流信号时, 不熔断整天, 只做指数退避降温
 // 3→6→12→30分钟封顶(30分钟无命中衰减), 避免集中发包触发VPN/代理风控弹窗。
