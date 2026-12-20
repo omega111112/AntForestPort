@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.9"
+#define AF_VERSION_TAG  @"v6.5.10"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1830,42 +1830,32 @@ static void afRunDonate61(void) {
     //   该键全代码只被读取、从无写入，数字是历史残留的假值，本次已彻底移除。
     NSUserDefaults *afHd61 = NSUserDefaults.standardUserDefaults;
     NSDictionary *bd = [afHd61 dictionaryForKey:afPortStatsScopedKey(@"afTodayEnergyBreakdown61")] ?: @{};
-    // v6.5.9 读取端兜底：分项字典带日期戳，非今日(含老数据无 _day)一律当空，杜绝昨日残留混进今日面板。
-    NSDateFormatter *afBdFmt659 = [[NSDateFormatter alloc] init];
-    afBdFmt659.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    [afBdFmt659 setDateFormat:@"yyyy-MM-dd"];
-    NSString *afBdToday659 = [afBdFmt659 stringFromDate:[NSDate date]];
-    NSString *afBdDay659 = bd[@"_day"];
-    BOOL afBdFresh659 = [afBdDay659 isKindOfClass:NSString.class] && [afBdDay659 isEqualToString:afBdToday659];
-    NSMutableDictionary *b659 = [NSMutableDictionary dictionary];
-    if (afBdFresh659) {
-        for (NSString *k659 in @[@"rain", @"mole", @"friend", @"reward", @"animal", @"species", @"self"]) {
-            b659[k659] = @([bd[k659] integerValue]);
-        }
-    }
-    NSInteger rain    = [b659[@"rain"] integerValue];
-    NSInteger mole    = [b659[@"mole"] integerValue];
-    NSInteger friendG = [b659[@"friend"] integerValue];
-    NSInteger reward  = [b659[@"reward"] integerValue];
-    NSInteger animal  = [b659[@"animal"] integerValue];
-    NSInteger species = [b659[@"species"] integerValue]; // v6.5.9 神奇物种独立分项
-    NSInteger selfG   = [b659[@"self"] integerValue];
+    // v6.5.10：无论是否带 _day 日期戳，都读取分项真实值。
+    //   v6.5.9 曾因"缺 _day 就整份当空"导致老数据全部归到"其它"——已废弃该做法。
+    //   跨天残留改由写入端日期戳在下次入账时重建，显示端只做"按今日总和调平"，保证每项保留真实占比。
+    NSInteger rain    = [bd[@"rain"] integerValue];
+    NSInteger mole    = [bd[@"mole"] integerValue];
+    NSInteger friendG = [bd[@"friend"] integerValue];
+    NSInteger reward  = [bd[@"reward"] integerValue];
+    NSInteger animal  = [bd[@"animal"] integerValue];
+    NSInteger species = [bd[@"species"] integerValue]; // v6.5.9 神奇物种独立分项
+    NSInteger selfG   = [bd[@"self"] integerValue];
     NSInteger todayTotal = [AntForestManager sharedInstance].todayCollectedEnergy;
 
-    // v6.5.9 显示调平：保证分解之和严格等于今日总和，永不再出现"分解 257 > 今日 144"。
-    //   today<=0→全归零；Σ分项>today(残留/重复入账)→按比例压缩；Σ分项<today(未打标签)→差额归"其它"。
+    // v6.5.10 显示调平：保证分解之和严格等于今日总和，每项都保留真实数值。
+    //   today<=0→全归零；Σ分项>today(旧数据残留)→按比例压缩、误差归"其它"；Σ分项<today(未打标签)→差额归"其它"。
     if (todayTotal <= 0) { rain = mole = friendG = reward = animal = species = selfG = 0; }
     NSInteger sumBreakdown = rain + mole + friendG + reward + animal + species + selfG;
     NSInteger other = 0;
     if (todayTotal > 0 && sumBreakdown > todayTotal) {
-        double scale659 = (double)todayTotal / (double)sumBreakdown;
-        rain    = (NSInteger)(rain    * scale659);
-        mole    = (NSInteger)(mole    * scale659);
-        friendG = (NSInteger)(friendG * scale659);
-        reward  = (NSInteger)(reward  * scale659);
-        animal  = (NSInteger)(animal  * scale659);
-        species = (NSInteger)(species * scale659);
-        selfG   = (NSInteger)(selfG   * scale659);
+        double scale6510 = (double)todayTotal / (double)sumBreakdown;
+        rain    = (NSInteger)(rain    * scale6510);
+        mole    = (NSInteger)(mole    * scale6510);
+        friendG = (NSInteger)(friendG * scale6510);
+        reward  = (NSInteger)(reward  * scale6510);
+        animal  = (NSInteger)(animal  * scale6510);
+        species = (NSInteger)(species * scale6510);
+        selfG   = (NSInteger)(selfG   * scale6510);
         other = todayTotal - (rain + mole + friendG + reward + animal + species + selfG); // 吸收舍入误差
         if (other < 0) other = 0;
     } else {
@@ -4196,7 +4186,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
-                @"【今日统计分项修复】v6.5.9 修复榜单表头“分解之和(如能量雨190+好友53+巡护5=257) > 今日总和(144)”的错乱：①分项字典 afTodayEnergyBreakdown61 写入时自带 _day 日期戳，非今日整份作废重建，从源头杜绝昨日大分项残留；②面板读取端同样核对 _day，老数据/跨天残留一律当空；③显示层强制调平——分解之和严格等于今日总和，超出按比例压缩、缺口归“其它”、today<=0 全归零。④新增“神奇物种”独立分项，刮刮卡能量由领奖改记 species，不再混进好友/领奖；好友榜仍只记真实收取的好友能量，与分项口径互不干扰。仅改统计显示与分项标签，能量累加口径、发包判据、风控口径零改动。",
+                @"【今日统计分项修复】v6.5.10 修复榜单表头分项显示：读取端改为始终读取分项真实值、不再因缺日期标记把分项整份当空（v6.5.9 曾误把老数据全部归到“其它”），每项都保留具体数值；仅当分项之和>今日总和(旧数据残留)时按比例压缩、缺口归“其它”、today<=0 全归零，保证分解严格等于今日总和。分项字典 afTodayEnergyBreakdown61 写入时自带 _day 日期戳、非今日重建，从源头杜绝昨日残留。新增“神奇物种”独立分项，刮刮卡能量由领奖改记 species，不再混进好友/领奖；好友榜仍只记真实收取的好友能量，与分项口径互不干扰。仅改统计显示与分项标签，能量累加口径、发包判据、风控口径零改动。",
                 @"【P0 业务去重按账号隔离】v6.5.8 把此前跨账号共用的每日业务状态/去重 key 全部按 UID 隔离：浇水(waterDaily*)、复活(autoRevive*/reviveRobFlagScan*)、海洋(oceanCleaned*/oceanLimitReachedToday)、保护地动物(todayAnimalEnergyCollectedDate/animal_日期_code)、光盘(ecoLifeDoneDate/ecoLifeDish*ImageId)、活力任务(vitality_task_cache_date/vitality_daily_*)、庄园答题签到(lastManorAnswerDate/lastManorSignDate)、庄园状态缓存(antforest_lastManor*)、寻宝地区码、真爱树(9个key)、小鸡睡觉(afChickenSleep518/决策日志/家庭信息522)、无纸化阅读登录态(token/cookie/authCode/day/done)。读写两端成对挂 UID，切号时一并重置对应 static/ivar 内存缓存（动物集合/活力任务/光盘/庄园/今日已睡），彻底解决“切号后新号读到旧号已完成标记而跳过任务”。注意：软风控冷却、用户开关设置、设备级 key 保持不动，发包判据/风控口径零改动。",
                 @"【P1 门禁单一出口】v6.5.8 抽出公共门禁 afAutomationBaseGateOpen（全局总开关+任务总闸+能量优先静默期三件套），4组领奖 timer、无纸化阅读 timer、三级日常任务链统一调用，避免两套门禁日后漂移。口径逐条等价：领奖原本就是这三件套；无纸化阅读原本只有全局+总闸两道，本次补齐静默期（收紧不放松）；链的活跃时段 isWithinTaskActiveHours 作为链专属附加门禁保留。软风控设备级冷却仍是各模块自身判断，不在三件套内。零行为放宽、风控口径不变。",
                 @"【全局自动化总开关】主面板左上角新增电源按钮，关闭后包括收取、后台循环、定时任务与真后台保活全部停止；开启时震动反馈并给出提示。",
