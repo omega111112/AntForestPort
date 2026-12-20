@@ -1786,9 +1786,10 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
         [defaults setObject:today forKey:kDate60];
         [defaults removeObjectForKey:afStatsScopedKey(kAfBreakdown61)]; // v6.1.4 分项字典随跨天清零，避免累积
         // v6.3.3: 榜单是"今日"榜，跨天必须清零——此前漏清导致旧版误记森友榜的残留跨天累积、永不消失。
-        [defaults removeObjectForKey:@"afFriendCollectRankToday"];
-        [defaults removeObjectForKey:@"afPkFriendCollectRankToday"];
-        [defaults removeObjectForKey:@"afPkRankMigrated615"];
+        // v6.5.1: 榜单按账号隔离，跨天清零也只清当前账号的 scoped key（避免串号）。
+        [defaults removeObjectForKey:afStatsScopedKey(@"afFriendCollectRankToday")];
+        [defaults removeObjectForKey:afStatsScopedKey(@"afPkFriendCollectRankToday")];
+        [defaults removeObjectForKey:afStatsScopedKey(@"afPkRankMigrated615")];
         if (savedDate.length) {
             [defaults removeObjectForKey:@"oceanLimitReachedToday"];
             [defaults removeObjectForKey:@"oceanCleanedFriendsToday"];
@@ -10252,6 +10253,23 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         [self loadFriendCacheSnapshotForUid:_myUserId];
         // v6.0.0: 切号后立即按新uid重载统计, 避免沿用上一个号的今日/累计数字。
         [self checkAndResetTodayEnergyIfNeeded];
+        // v6.5.1 切号隔离：三级调度的 static 内存态必须一并清空，
+        //   否则 key 虽按 uid 隔离，但内存里旧号的"今日已完成"标记不重读新号 key，导致新号整条链不跑。
+        sLastRoutineActiveDay = nil;
+        sLastRoutineCompletedDay = nil;
+        sLastSerialRoutineCompletedAt = 0;
+        sSerialRoutineStartedAt = 0;
+        sSerialGapFillDay = nil;
+        sSerialGapFillPending = NO;
+        sSerialGapFillCountToday = 0;
+        sSerialScoutDay = nil;
+        sSerialScoutCountToday = 0;
+        sLastSerialScoutAt = 0;
+        sManorSkippedInRound1 = NO;
+        // 好友能量榜同样有 static 延迟变量，切号后丢弃旧号的待扫描队列。
+        rankScanPending = NO;
+        [deferredFriendRankIds removeAllObjects];
+        deferredRankedFriendIds = nil;
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFAccountChanged" object:nil];
     }
 }
@@ -15026,23 +15044,24 @@ static BOOL oceanPlanLoggedThisRound = NO;
             NSTimeInterval nowSec = [[NSDate date] timeIntervalSince1970];
             NSString *today = getCurrentDateString();
             NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+            // v6.5.1 切号隔离：三级调度状态按账号UID存，避免旧号"今日已完成"串到新号导致整条链不跑。
             if (!sLastRoutineActiveDay.length) {
-                sLastRoutineActiveDay = [defaults stringForKey:@"serialRoutineLastActiveDay"];
+                sLastRoutineActiveDay = [defaults stringForKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
             }
             if (!sLastRoutineCompletedDay.length) {
-                sLastRoutineCompletedDay = [defaults stringForKey:@"serialRoutineCompletedDay"];
+                sLastRoutineCompletedDay = [defaults stringForKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
             }
             if (sLastSerialRoutineCompletedAt <= 0) {
-                sLastSerialRoutineCompletedAt = [defaults doubleForKey:@"serialRoutineLastCompletedAt"];
+                sLastSerialRoutineCompletedAt = [defaults doubleForKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
             }
             if (sSerialRoutineStartedAt <= 0) {
-                sSerialRoutineStartedAt = [defaults doubleForKey:@"serialRoutineLastStartedAt"];
+                sSerialRoutineStartedAt = [defaults doubleForKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
             }
             if (!sSerialGapFillDay.length) {
-                sSerialGapFillDay = [defaults stringForKey:@"serialRoutineGapFillDay"];
+                sSerialGapFillDay = [defaults stringForKey:afStatsScopedKey(@"serialRoutineGapFillDay")];
                 if ([sSerialGapFillDay isEqualToString:today]) {
-                    sSerialGapFillPending = [defaults boolForKey:@"serialRoutineGapFillPending"];
-                    sSerialGapFillCountToday = [defaults integerForKey:@"serialRoutineGapFillCount"];
+                    sSerialGapFillPending = [defaults boolForKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+                    sSerialGapFillCountToday = [defaults integerForKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
                 }
             }
             if (![sSerialGapFillDay isEqualToString:today]) {
@@ -15052,10 +15071,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sManorSkippedInRound1 = NO;
             }
             if (!sSerialScoutDay.length) {
-                sSerialScoutDay = [defaults stringForKey:@"serialRoutineScoutDay"];
+                sSerialScoutDay = [defaults stringForKey:afStatsScopedKey(@"serialRoutineScoutDay")];
                 if ([sSerialScoutDay isEqualToString:today]) {
-                    sSerialScoutCountToday = [defaults integerForKey:@"serialRoutineScoutCount"];
-                    sLastSerialScoutAt = [defaults doubleForKey:@"serialRoutineLastScoutAt"];
+                    sSerialScoutCountToday = [defaults integerForKey:afStatsScopedKey(@"serialRoutineScoutCount")];
+                    sLastSerialScoutAt = [defaults doubleForKey:afStatsScopedKey(@"serialRoutineLastScoutAt")];
                 }
             }
             if (![sSerialScoutDay isEqualToString:today]) {
@@ -15112,10 +15131,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
             NSUInteger myRunToken = ++sSerialRoutineRunToken;
             if (runMode == 0) {
                 sManorSkippedInRound1 = (self.enableAutoManor && isManorRiskRestricted());
-                [defaults setDouble:nowSec forKey:@"serialRoutineLastStartedAt"];
+                [defaults setDouble:nowSec forKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
                 if (isNewActiveDay) {
                     sLastRoutineActiveDay = [today copy];
-                    [defaults setObject:today forKey:@"serialRoutineLastActiveDay"];
+                    [defaults setObject:today forKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
                     [self recordStage:[NSString stringWithFormat:@"日常任务：%@活跃期开启，按顺序逐项串行调度（能量雨 → 打地鼠 → 光盘 → 蚂蚁庄园 → 金豆夺宝 → 芭芭农场 → 领奖励 → 森林寻宝 → 新版保护地 → 神奇海洋 → AI摸鱼 → 神奇物种）...", getTaskActiveStartTimeString()]];
                 }
                 [defaults synchronize];
@@ -15288,11 +15307,11 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             sSerialGapFillPending = needGapFill;
                             sSerialGapFillCountToday = 0;
                             sSerialGapFillMinWaitSec = (anyStepTimedOut || sSerialRoutineHitRefreshCap) ? 900.0 : 1500.0;
-                            [ud setDouble:sLastSerialRoutineCompletedAt forKey:@"serialRoutineLastCompletedAt"];
-                            [ud setObject:doneDay forKey:@"serialRoutineCompletedDay"];
-                            [ud setObject:doneDay forKey:@"serialRoutineGapFillDay"];
-                            [ud setBool:needGapFill forKey:@"serialRoutineGapFillPending"];
-                            [ud setInteger:0 forKey:@"serialRoutineGapFillCount"];
+                            [ud setDouble:sLastSerialRoutineCompletedAt forKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
+                            [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
+                            [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineGapFillDay")];
+                            [ud setBool:needGapFill forKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+                            [ud setInteger:0 forKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
                             [ud synchronize];
                             if (anyStepTimedOut || sSerialRoutineHitRefreshCap) {
                                 [strongSelf recordStage:@"日常任务：今日首轮已结束（含多批次/长耗时模块），15 分钟后将自动静默补漏未完成任务；其余循环仅收能量、清理海洋与照看小鸡"];
@@ -15315,18 +15334,18 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                     [strongSelf recordStage:@"日常任务：静默补漏已清空残留任务，今日全量任务已完成；后续仅收能量与照看小鸡，并低频静默侦察新任务"];
                                 }
                             }
-                            [ud setDouble:sLastSerialRoutineCompletedAt forKey:@"serialRoutineLastCompletedAt"];
-                            [ud setObject:doneDay forKey:@"serialRoutineGapFillDay"];
-                            [ud setBool:sSerialGapFillPending forKey:@"serialRoutineGapFillPending"];
-                            [ud setInteger:sSerialGapFillCountToday forKey:@"serialRoutineGapFillCount"];
+                            [ud setDouble:sLastSerialRoutineCompletedAt forKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
+                            [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineGapFillDay")];
+                            [ud setBool:sSerialGapFillPending forKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+                            [ud setInteger:sSerialGapFillCountToday forKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
                             [ud synchronize];
                         } else {
                             sSerialScoutDay = [doneDay copy];
                             sSerialScoutCountToday++;
                             sLastSerialScoutAt = doneNow;
-                            [ud setObject:doneDay forKey:@"serialRoutineScoutDay"];
-                            [ud setInteger:sSerialScoutCountToday forKey:@"serialRoutineScoutCount"];
-                            [ud setDouble:doneNow forKey:@"serialRoutineLastScoutAt"];
+                            [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineScoutDay")];
+                            [ud setInteger:sSerialScoutCountToday forKey:afStatsScopedKey(@"serialRoutineScoutCount")];
+                            [ud setDouble:doneNow forKey:afStatsScopedKey(@"serialRoutineLastScoutAt")];
                             [ud synchronize];
                             if (sSerialRoutineHadWork) {
                                 [strongSelf recordStage:@"日常任务：静默侦察发现并已自动完成新刷出的任务与奖励"];
@@ -15797,7 +15816,7 @@ static BOOL sAFLogFlushScheduled = NO;
     sSerialRoutineRunToken++;
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"forestFriendRiskCooldownUntil"];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"manorRiskCooldownUntil"];
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"serialRoutineLastStartedAt"];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
     [[NSUserDefaults standardUserDefaults] synchronize];
     NSString *scope = (hadForest && hadManor) ? @"森林与蚂蚁庄园" : (hadManor ? @"蚂蚁庄园" : @"蚂蚁森林");
     [self recordStage:[NSString stringWithFormat:@"风控保护：已手动解除%@静默冷却，立即恢复正常调度...", scope]];

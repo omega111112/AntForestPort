@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.0"
+#define AF_VERSION_TAG  @"v6.5.1"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1789,7 +1789,8 @@ static void afRunDonate61(void) {
     // v4.8.60: 删除 loadRank 双向归位迁移整段——彻底回退到 v3.2.43 行为:
     //   面板打开时直接读两榜持久键展示, 不再用动态队伍名单反复归位历史能量。
     //   跨天由 checkAndResetTodayEnergyIfNeeded 正常清零, 不依赖迁移。
-    NSString *key = (self.segment.selectedSegmentIndex == 0) ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday";
+    // v6.5.1: 榜单按账号隔离，读写同一 scoped key，切号不再串榜。
+    NSString *key = afPortStatsScopedKey((self.segment.selectedSegmentIndex == 0) ? @"afFriendCollectRankToday" : @"afPkFriendCollectRankToday");
     NSDictionary *raw = [[NSUserDefaults standardUserDefaults] dictionaryForKey:key] ?: @{};
     NSMutableArray *rows = [NSMutableArray array];
     [raw enumerateKeysAndObjectsUsingBlock:^(id uid, id obj, BOOL *stop) {
@@ -2059,9 +2060,12 @@ static void afSleepSkip61(NSString *why) {
     //   ③跨天重置不清榜单键，残留跨天累积。
     // 改为幂等归位：每次调用只要森友榜非空，就把有效项并入好友榜后无条件清空，
     // 不再依赖一次性标记。v6 判据已定：无 PK 队伍数据源，森友榜本应为空，清空安全。
-    NSDictionary *pkRank = [d dictionaryForKey:@"afPkFriendCollectRankToday"] ?: @{};
+    // v6.5.1: 榜单按账号隔离，迁移只在当前账号作用域内进行。
+    NSString *pkKey = afPortStatsScopedKey(@"afPkFriendCollectRankToday");
+    NSString *frKey = afPortStatsScopedKey(@"afFriendCollectRankToday");
+    NSDictionary *pkRank = [d dictionaryForKey:pkKey] ?: @{};
     if (!pkRank.count) return;  // 森友榜已空，零开销返回
-    NSMutableDictionary *friendRank = [[d dictionaryForKey:@"afFriendCollectRankToday"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *friendRank = [[d dictionaryForKey:frKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     for (NSString *pkUid in pkRank.allKeys) {
         // v6 无森友队伍数据源，能进森友榜的只有被误判的好友——存量全部归位好友榜。
         if (![pkUid isKindOfClass:NSString.class]) continue;
@@ -2075,10 +2079,10 @@ static void afSleepSkip61(NSString *why) {
         if (nm.length && ![nm isEqualToString:@"好友"]) fEntry[@"n"] = nm;
         friendRank[pkUid] = fEntry;
     }
-    [d setObject:friendRank forKey:@"afFriendCollectRankToday"];
+    [d setObject:friendRank forKey:frKey];
     // 无条件清空森友榜（含 uid 异常/grams<=0 的无效残留）——不再锁在条件块内。
-    [d setObject:@{} forKey:@"afPkFriendCollectRankToday"];
-    [d setBool:YES forKey:@"afPkRankMigrated615"];
+    [d setObject:@{} forKey:pkKey];
+    [d setBool:YES forKey:afPortStatsScopedKey(@"afPkRankMigrated615")];
 }
 
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal {
@@ -2090,7 +2094,9 @@ static void afSleepSkip61(NSString *why) {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
 
     // v6.1.5：一律记入好友榜（能收能量的都是好友）；不再写森友榜。
-    NSMutableDictionary *rank = [[d dictionaryForKey:@"afFriendCollectRankToday"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    // v6.5.1: 榜单按账号隔离，写入当前账号的 scoped key。
+    NSString *rankKey = afPortStatsScopedKey(@"afFriendCollectRankToday");
+    NSMutableDictionary *rank = [[d dictionaryForKey:rankKey] mutableCopy] ?: [NSMutableDictionary dictionary];
     id rawEntry = rank[userId];
     NSMutableDictionary *entry = [rawEntry isKindOfClass:NSDictionary.class] ? [rawEntry mutableCopy] : [NSMutableDictionary dictionary];
     NSInteger prev = [entry[@"e"] integerValue];
@@ -2103,7 +2109,7 @@ static void afSleepSkip61(NSString *why) {
     if (!nm.length) nm = [self friendDisplayNameForUser:userId];
     if (nm.length) entry[@"n"] = nm;
     rank[userId] = entry;
-    [d setObject:rank forKey:@"afFriendCollectRankToday"];
+    [d setObject:rank forKey:rankKey];
 }
 
 @end
@@ -4225,6 +4231,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【看板入口移到主面板】v6.4.1 按用户要求把“日常任务状态”入口从设置页移到日志面板右上角工具栏(清单图标)，一键直达；顶栏圆钮尺寸/间距微调，6个按钮不挤压左侧统计。日志面板无导航栏，打开看板改为包UINavigationController再present。设置页不再重复放入口。",
                 @"【无奖空跑降温】v6.4.2 修复领奖0模块(运动sports/商家merchant/保障antinsurance等)几分钟一轮反复重发刷屏：整链正常跑完且非限流、但确实无奖可领(claim=0)时，记2小时冷却，期间不再重复注入；限流中断仍走20分钟短冷却、真领到奖仍写当日完成标记，两条原逻辑不变。不写当日标记故服务端稍后补发奖仍可在冷却到期后领到，不会永久漏领。（另说明：此前升级v6.3.7时运动商家去重key由整批拆成按子模块，旧的当日已完成标记读不到，会在升级当天重跑一次，之后稳定不复现。）",
                 @"【移除小鸡睡觉诊断日志】v6.5.0 测试排查已完成，移除 v6.4.3 为定位“到点了没睡”临时加的4处诊断日志(诊断函数及首页触发/今日已睡/sleep回包/游戏状态4处调用)。仅删测试诊断，发包判据、时段/全局/任务总闸/今日已睡门禁、常规“已发包/回包”操作日志全部保留，风控口径不变。以后所有为测试临时加的诊断日志，验证通过后一律按此移除。",
+                @"【切号调度隔离】v6.5.1 修复切换账号后整条日常任务链不跑：三级调度的10个状态标记(今日已完成/补漏/侦察/起始时刻等)此前是全局固定key，旧号写下的“今日已完成”被新号读到就直接跳过全量链。现全部按账号UID隔离(serialRoutine*_<uid>)，并在切号时清空内存static态强制重读新号key；各账号各记各的，切回旧号不会重复跑，发包判据/门禁/风控不变。",
+                @"【好友榜切号隔离】v6.5.1 好友能量榜此前同样用全局固定key(afFriendCollectRankToday/afPkFriendCollectRankToday)，切号后新号看到旧号的榜单。现读写/迁移/跨天清零全部按账号UID隔离，切号时清掉待扫描static队列；只改存储作用域，记账/归类/发包判据不变。",
+                @"【日志分类补齐新功能】v6.5.1 修复新功能日志全落“系统”类：归类函数补关键词——金豆夺宝(金豆/金猫/矿工/求签/浮豆/砸蛋/抽抽乐)与1V1能量挑战归“任务”，刮刮乐/刮卡/隐藏福利/体检归“农场”，步数模拟仍归“系统”。仅改日志归类，不影响任何功能逻辑。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
@@ -5463,12 +5472,18 @@ static UIImage *afSymbolImage(NSString *primary, NSString *fallback, CGFloat poi
 
 static NSInteger afLogCategoryForText(NSString *text) {
     if (!text.length) return 6;
+    // v6.5.1: 新功能日志按功能入口归类——此前金豆夺宝/1V1/刮刮乐等新功能日志没配关键词，全落进"系统"类。
+    // 注意顺序：更具体的场景词要放在宽泛词之前，避免被"任务/农场"等宽泛词抢先命中。
     if ([text containsString:@"庄园"] || [text containsString:@"小鸡"] || [text containsString:@"饲料"] || [text containsString:@"雇佣"] || [text containsString:@"蚂蚁新村"] || [text containsString:@"木兰币"] || [text containsString:@"罚单"] || [text containsString:@"小摊"]) return 2; // 庄园/新村
     if ([text containsString:@"海洋"] || [text containsString:@"海域"] || [text containsString:@"拼图"] || [text containsString:@"垃圾"]) return 3; // 海洋
+    // v6.5.1: 刮刮乐/隐藏福利/体检是芭芭农场下的玩法，归农场；放在"任务"之前避免被抢。
+    if ([text containsString:@"刮刮乐"] || [text containsString:@"刮卡"] || [text containsString:@"隐藏福利"] || [text containsString:@"体检"]) return 4;
     if ([text containsString:@"芭芭"] || [text containsString:@"农场"] || [text containsString:@"肥料"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"光盘"]) return 4; // 农场/保护地/物种
+    // v6.5.1: 金豆夺宝（金猫矿工/求签/浮豆/金豆苗/砸蛋/抽抽乐）与1V1能量挑战，属日常任务域，归任务。
+    if ([text containsString:@"金豆夺宝"] || [text containsString:@"金豆"] || [text containsString:@"金猫"] || [text containsString:@"矿工"] || [text containsString:@"下钩"] || [text containsString:@"求签"] || [text containsString:@"浮豆"] || [text containsString:@"金豆苗"] || [text containsString:@"砸蛋"] || [text containsString:@"抽抽乐"] || [text containsString:@"1V1"] || [text containsString:@"能量挑战"]) return 5;
     if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"]) return 5; // 任务
     if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"]) return 1; // 森林
-    return 6; // 系统
+    return 6; // 系统（含步数模拟、内存警告、风控、后台循环等系统级）
 }
 
 static UIColor *afCategoryColor(NSInteger cat) {
