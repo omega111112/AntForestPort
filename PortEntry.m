@@ -13,7 +13,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.1"
+#define AF_VERSION_TAG  @"v6.5.2"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1208,28 +1208,9 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"SAVE({act:ACT,claim:CLAIM,memo:'商家服务签到/积分球/打卡链',fin:1});});"
                @"});";
     }
-    // v6.3.4 移植：小镇/蚂蚁保障/芝麻会员三模块（来源 5.2.3 ExtModules 原版动作链，严格核对判据）。
-    //   appName：town/antinsurance 留空(由 operationType 决定,同 merchant)，sesame=zmmemberop(芝麻会员容器)。
+    // v6.5.2: 已删除小镇领奖(town)分支，仅保留蚂蚁保障/芝麻会员（来源 5.2.3 ExtModules 原版动作链）。
+    //   appName：antinsurance 留空(由 operationType 决定,同 merchant)，sesame=zmmemberop(芝麻会员容器)。
     //   去重口径沿用前批：DK 按 UID+北京时间日期，只在 okr 成功(CLAIM++)后写；失败不写，下一轮可重试。
-    if ([mid isEqualToString:@"town"]) {
-        // 小镇：签到→任务领奖→场景任务→收房屋产出→收气球（历史22次·带奖励名「商城新年上新」）。
-        return @"var DK='__afeg_v634_town_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
-               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日小镇已领(成功)',fin:1});return;}}catch(e){}"
-               @"var MK=function(){try{localStorage.setItem(DK,'1');}catch(e){}};"
-               @"push('com.alipay.omegakoi.town.v2.signIn.getSignInStatus',[{outBizNo:'AFEXT'}],function(r){"
-               @"var st=first(r,'signed',null);if(st===false||st===0||st==='false'){push('com.alipay.omegakoi.town.v2.signIn.signIn',[{outBizNo:'AFEXT_'+Date.now()}],function(d){if(okr(d)){CLAIM++;MK();}});}"
-               @"});"
-               @"push('com.alipay.omegakoi.town.v2.task.getUserTasks',[{outBizNo:'AFEXT'}],function(r){"
-               @"var ids=strs(r,'taskId',8);for(var i=0;i<ids.length;i++)(function(id){"
-               @"push('com.alipay.omegakoi.town.v2.task.triggerTaskReward',[{outBizNo:'AFEXT_'+Date.now()+'_'+i,taskId:id}],function(d){if(okr(d)){CLAIM++;MK();}});})(ids[i]);});"
-               @"push('com.alipay.omegakoi.town.v2.scenario.getUserQuests',[{disableQuests:true,outBizNo:'AFEXT',scenarioId:'shopNewestTips'}],function(r){"
-               @"var qs=walk(r,'questId',[],0),ss=walk(r,'scenarioId',[],0);for(var i=0;i<qs.length&&i<3;i++)(function(q,s){"
-               @"push('com.alipay.omegakoi.town.v2.scenario.completeQuest',[{optionIndex:0,outBizNo:'AFEXT_'+i,questId:q,scenarioId:s||'shopNewestTips',showType:'mayor'}],function(d){if(okr(d)){CLAIM++;MK();}});})(qs[i],ss[i]);});"
-               @"push('com.alipay.omegakoi.town.v2.house.product',[{outBizNo:'AFEXT',shouldScoreReward:true}],function(r){"
-               @"var hs=walk(r,'houseId',[],0);for(var i=0;i<hs.length&&i<5;i++)(function(h){"
-               @"push('com.alipay.omegakoi.town.v2.house.collect',[{houseId:h,id:Date.now(),outBizNo:'AFEXT_'+i}],function(d){if(okr(d)){CLAIM++;MK();}});})(hs[i]);});"
-               @"push('com.alipay.omegakoi.town.v2.balloon.getBalloonsReadyToCollect',[{outBizNo:'AFEXT'}]);";
-    }
     if ([mid isEqualToString:@"antinsurance"]) {
         // 蚂蚁保障：待领保障金→福利抽奖→安心豆签到→积分账户查询（历史22次·okr确认）。
         return @"var DK='__afeg_v634_antinsurance_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
@@ -1528,9 +1509,9 @@ static void afRunSportsBundle630(void) {
     [[AntForestManager sharedInstance] recordStage:@"运动/商家三模块 · 已串行注入自闭环脚本（0/6/12秒错峰，前端发包）"];
 }
 
-// v6.3.4 三模块：小镇/蚂蚁保障/芝麻会员。小镇+蚂蚁保障为纯领奖；芝麻会员炼金消耗芝麻粒换金豆，
-//   故芝麻会员单独开关(afEnableSesame640,默认关)，其余二者共用 afEnableExtClaim640(默认关)。
-//   三模块串行错峰 0/8/16 秒（与前批运动/商家 0/6/12 拉开），每模块 14s 回读、任一成功写当日 UID 去重。
+// v6.5.2: 小镇领奖已删除，余下蚂蚁保障/芝麻会员两模块。蚂蚁保障为纯领奖；芝麻会员炼金消耗芝麻粒换金豆，
+//   故芝麻会员单独开关(afEnableSesame640,默认关)，蚂蚁保障用 afEnableExtClaim640(默认关)。
+//   两模块串行错峰 0/8 秒（与前批运动/商家 0/6/12 拉开），每模块 14s 回读、任一成功写当日 UID 去重。
 static BOOL afExtClaimOn640(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableExtClaim640"];
 }
@@ -1561,7 +1542,6 @@ static void afExtClaimMarkDone640(NSString *mid) {
 // v6.3.6 日志实名：把回读日志前缀由笼统的“扩展领奖”改成模块实名，
 //   避免与用户理解的“未移植旧扩展领奖”混淆；仅改文案，不动任何判据/发包逻辑。
 static NSString *afExtLabel640(NSString *mid) {
-    if ([mid isEqualToString:@"town"]) return @"小镇领奖";
     if ([mid isEqualToString:@"antinsurance"]) return @"保障领奖";
     if ([mid isEqualToString:@"sesame"]) return @"芝麻会员";
     return mid;
@@ -1582,11 +1562,10 @@ static void afRunExtClaim640(void) {
     // mid -> appName，严格按 5.2.3 注册表；串行错峰 0/8/16 秒。
     NSMutableArray *mods = [NSMutableArray array];
     if (afExtClaimOn640()) {
-        if (!afExtClaimRanToday640(@"town")         && !afClaimRetryWait637(@"town"))         [mods addObject:@{@"mid": @"town",         @"app": @"",            @"delay": @0}];
-        if (!afExtClaimRanToday640(@"antinsurance") && !afClaimRetryWait637(@"antinsurance")) [mods addObject:@{@"mid": @"antinsurance", @"app": @"",            @"delay": @8}];
+        if (!afExtClaimRanToday640(@"antinsurance") && !afClaimRetryWait637(@"antinsurance")) [mods addObject:@{@"mid": @"antinsurance", @"app": @"",            @"delay": @0}];
     }
     if (afSesameOn640() && !afExtClaimRanToday640(@"sesame") && !afClaimRetryWait637(@"sesame")) {
-        [mods addObject:@{@"mid": @"sesame", @"app": @"zmmemberop", @"delay": @16}];
+        [mods addObject:@{@"mid": @"sesame", @"app": @"zmmemberop", @"delay": @8}];
     }
     if (!mods.count) return;
 
@@ -1628,7 +1607,7 @@ static void afRunExtClaim640(void) {
             });
         });
     }
-    [[AntForestManager sharedInstance] recordStage:@"小镇/蚂蚁保障/芝麻会员 · 已串行注入自闭环脚本（0/8/16秒错峰，前端发包）"];
+    [[AntForestManager sharedInstance] recordStage:@"蚂蚁保障/芝麻会员 · 已串行注入自闭环脚本（0/8秒错峰，前端发包）"];
 }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
@@ -4234,6 +4213,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【切号调度隔离】v6.5.1 修复切换账号后整条日常任务链不跑：三级调度的10个状态标记(今日已完成/补漏/侦察/起始时刻等)此前是全局固定key，旧号写下的“今日已完成”被新号读到就直接跳过全量链。现全部按账号UID隔离(serialRoutine*_<uid>)，并在切号时清空内存static态强制重读新号key；各账号各记各的，切回旧号不会重复跑，发包判据/门禁/风控不变。",
                 @"【好友榜切号隔离】v6.5.1 好友能量榜此前同样用全局固定key(afFriendCollectRankToday/afPkFriendCollectRankToday)，切号后新号看到旧号的榜单。现读写/迁移/跨天清零全部按账号UID隔离，切号时清掉待扫描static队列；只改存储作用域，记账/归类/发包判据不变。",
                 @"【日志分类补齐新功能】v6.5.1 修复新功能日志全落“系统”类：归类函数补关键词——金豆夺宝(金豆/金猫/矿工/求签/浮豆/砸蛋/抽抽乐)与1V1能量挑战归“任务”，刮刮乐/刮卡/隐藏福利/体检归“农场”，步数模拟仍归“系统”。仅改日志归类，不影响任何功能逻辑。",
+                @"【删除小镇领奖】v6.5.2 按用户要求移除小镇领奖(town)整个模块：脚本分支、mods注册、日志标签映射、设置页文案全部删除；小镇与蚂蚁保障共用的开关 afEnableExtClaim640 保留给蚂蚁保障独占，错峰由0/8/16调整为0/8秒。蚂蚁保障/芝麻会员两模块及其判据/门禁/去重逻辑零改动。",
+                @"【日志分类补齐领奖模块】v6.5.2 修复运动/商家/蚂蚁保障/芝麻会员日志落“系统”类：归类函数补关键词——运动/商家/运动币/积分球/保障/安心豆/芝麻/炼金归“任务”。仅改日志归类，不影响任何功能逻辑。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
@@ -4662,7 +4643,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *aikitchenSwitch620 = [[UISwitch alloc] init]; aikitchenSwitch620.on = afAiKitchenOn620(); afFixSwitchAutoLayoutSize(aikitchenSwitch620); [aikitchenSwitch620 addTarget:self action:@selector(toggleAiKitchen620:) forControlEvents:UIControlEventValueChanged]; [aikitchenRow620 addSubview:aikitchenSwitch620];
     UIButton *sportsBundleRow630 = [self settingsButtonWithTitle:@"运动/商家领奖（默认关）" detail:@"每日运动币签到+运动健康+商家服务领奖；三模块0/6/12秒串行错峰发包，命中限流即停（默认关，需真机验证）" icon:@"figure.walk.circle.fill" action:nil];
     UISwitch *sportsBundleSwitch630 = [[UISwitch alloc] init]; sportsBundleSwitch630.on = afSportsBundleOn630(); afFixSwitchAutoLayoutSize(sportsBundleSwitch630); [sportsBundleSwitch630 addTarget:self action:@selector(toggleSportsBundle630:) forControlEvents:UIControlEventValueChanged]; [sportsBundleRow630 addSubview:sportsBundleSwitch630];
-    UIButton *extClaimRow640 = [self settingsButtonWithTitle:@"小镇+蚂蚁保障领奖（默认关）" detail:@"每日小镇(签到/任务/场景/房屋/气球)+蚂蚁保障(保障金/抽奖/安心豆)领奖；两模块纯领奖无副作用，串行错峰发包（默认关，需真机验证）" icon:@"building.2.fill" action:nil];
+    UIButton *extClaimRow640 = [self settingsButtonWithTitle:@"蚂蚁保障领奖（默认关）" detail:@"每日蚂蚁保障(保障金/抽奖/安心豆)领奖；纯领奖无副作用，前端发包（默认关，需真机验证）" icon:@"building.2.fill" action:nil];
     UISwitch *extClaimSwitch640 = [[UISwitch alloc] init]; extClaimSwitch640.on = afExtClaimOn640(); afFixSwitchAutoLayoutSize(extClaimSwitch640); [extClaimSwitch640 addTarget:self action:@selector(toggleExtClaim640:) forControlEvents:UIControlEventValueChanged]; [extClaimRow640 addSubview:extClaimSwitch640];
     UIButton *sesameRow640 = [self settingsButtonWithTitle:@"芝麻会员炼金（默认关·消耗芝麻粒）" detail:@"每日炼金(消耗芝麻粒换金豆)+积分宝箱开箱；⚠️会消耗你的芝麻粒，非纯领奖，请谨慎开启（默认关，需真机验证）" icon:@"sparkles.rectanglestack.fill" action:nil];
     UISwitch *sesameSwitch640 = [[UISwitch alloc] init]; sesameSwitch640.on = afSesameOn640(); afFixSwitchAutoLayoutSize(sesameSwitch640); [sesameSwitch640 addTarget:self action:@selector(toggleSesame640:) forControlEvents:UIControlEventValueChanged]; [sesameRow640 addSubview:sesameSwitch640];
@@ -5276,7 +5257,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 }
 - (void)toggleExtClaim640:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableExtClaim640"];
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小镇+蚂蚁保障领奖 · 已%@", sender.on ? @"开启（纯领奖无副作用，下次进蚂蚁森林自动尝试）" : @"关闭"]];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"蚂蚁保障领奖 · 已%@", sender.on ? @"开启（纯领奖无副作用，下次进蚂蚁森林自动尝试）" : @"关闭"]];
 }
 - (void)toggleSesame640:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableSesame640"];
@@ -5481,7 +5462,8 @@ static NSInteger afLogCategoryForText(NSString *text) {
     if ([text containsString:@"芭芭"] || [text containsString:@"农场"] || [text containsString:@"肥料"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"光盘"]) return 4; // 农场/保护地/物种
     // v6.5.1: 金豆夺宝（金猫矿工/求签/浮豆/金豆苗/砸蛋/抽抽乐）与1V1能量挑战，属日常任务域，归任务。
     if ([text containsString:@"金豆夺宝"] || [text containsString:@"金豆"] || [text containsString:@"金猫"] || [text containsString:@"矿工"] || [text containsString:@"下钩"] || [text containsString:@"求签"] || [text containsString:@"浮豆"] || [text containsString:@"金豆苗"] || [text containsString:@"砸蛋"] || [text containsString:@"抽抽乐"] || [text containsString:@"1V1"] || [text containsString:@"能量挑战"]) return 5;
-    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"]) return 5; // 任务
+    // v6.5.2: 运动/商家/蚂蚁保障/芝麻会员日志此前全落“系统”类（日志写“领奖N”不含“领奖励”），补专属关键词归“任务”。
+    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"]) return 5; // 任务/运动商家/保障/芝麻会员
     if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"]) return 1; // 森林
     return 6; // 系统（含步数模拟、内存警告、风控、后台循环等系统级）
 }
@@ -10155,8 +10137,8 @@ static void installHooks(void) {
             afRunSportsBundle630();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunSportsBundle630(); });
-        // v6.3.4: 小镇/蚂蚁保障/芝麻会员——两个独立开关(芝麻默认关)，每5分钟检查、内部按UID+日期去重；
-        //   首轮延后30秒与前批再错峰，模块内部 0/8/16 秒串行错峰，避免并发撞风控。
+        // v6.5.2: 蚂蚁保障/芝麻会员（小镇已删除）——两个独立开关(芝麻默认关)，每5分钟检查、内部按UID+日期去重；
+        //   首轮延后30秒与前批再错峰，模块内部 0/8 秒串行错峰，避免并发撞风控。
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) {
             afRunExtClaim640();
         }];
