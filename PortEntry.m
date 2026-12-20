@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.12"
+#define AF_VERSION_TAG  @"v6.5.13"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4269,7 +4269,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡睡觉修复】v6.0.9 回到 5.1.22 稳定模式：发出即算成功，去掉会误杀的4s回包判死/端到端验证；并补上每次进森林首页自动触发，无需手动进庄园。",
                 @"【小鸡睡觉回退到极简可用版】v6.4.9 撤回 v6.4.6~6.4.8 的真值判据/回包路由/起床/定时/探针整套改造（真机多版验证“发起核查后回包始终无法识别、小鸡始终不睡”），回到 v5.1.22 已验证可用的极简模式：进森林首页直接发 sleep 包、发出即记账。仅保留用户要求的全局总开关 + 任务总闸两道门禁（关任一则整组停），其余时段/模块开关/今日已睡门禁不变。",
                 @"【限流误伤修复】v6.4.9 小镇领奖等扩展领奖的限流判据剔除“系统出错/系统繁忙”两个泛化错误文案（真机命中“系统出错，正在排查”被误判为服务端限流、白进20分钟冷却），只保留“操作频繁/访问频繁/请求频繁/触发限流/请稍后再试/TOO_MANY/RATE_LIMIT”等真正的频率限流信号；命中诊断继续保留，判据整体更严格、不放宽风控。",
-                @"【庄园回包真值临时诊断】v6.5.12 为确认 iOS 庄园回包是否携带上游 Sesame 的睡眠/进食真值字段（animalFeedStatus/sleepInfo 等），加一条只读诊断：仅在本庄园回包里打印 resData/farmVO/subFarm/ownAnimal 的 key 及 ownAnimal/animals 的 animalFeedStatus、animalInteractStatus、sleepInfo，60 秒节流避免刷屏。纯打印，不发包、不改任何门禁/判据/记账，风控口径不变。属临时诊断，验证通过后按约定删除。",
+                @"【庄园睡眠暂停投喂修复】v6.5.13 修复“小鸡被雇佣没睡成、召回后醒着饿着却在睡眠时段被误暂停投喂”：暂停判据由“纯时间 20:00~07:59 一刀切”改为“按小鸡真实进食状态 animalFeedStatus”——真睡着(SLEEPY)才暂停，醒着(HUNGRY/EATING)照常喂。真值取本人庄园回包 subFarm.animals[].animalFeedStatus，按 UID + 5 分钟时效隔离，无真值时回退原时间判据兜底。真睡着仍零新增发包，醒鸡投喂走原有 30 秒空盆节流，不放宽风控、发包判据不变。v6.5.12 只读诊断经真机确认 SLEEPY/HUNGRY 两态可读后已按约定删除。",
             ]
         },
         @{

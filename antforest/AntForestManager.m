@@ -10429,51 +10429,31 @@ static NSTimeInterval sLastManorSubFarmReceivedAt = 0;
 //   根因：睡觉中的小鸡不进食，饭盆恒为 foodInTrough=0、无倒计时 → 每次进庄园回包都判“空盆”，
 //   投喂后又 2.5s 强制重进 → 再次空盆 → 再投喂，形成高频死循环（日志几秒刷满200条 + 大量发包）。
 //   口径与 PortEntry.m 的 afSleepOn61/afSleepDate61 完全一致，读同一批 NSUserDefaults key。
-//   仅当「小鸡睡觉模块开」且「当前处于睡眠时段」时暂停；白天 08:00~19:59 逻辑完全不变。
+// v6.5.13: 暂停判据由“纯时间一刀切”改为“按小鸡真实进食状态 animalFeedStatus”：
+//   真睡着(SLEEPY)才暂停；醒着(HUNGRY/EATING)即使钟点在睡眠时段也照常投喂——修复
+//   “被雇佣没睡成、召回后醒着饿着却被误暂停投喂”。真值来自本人庄园回包 subFarm.animals，
+//   按 UID 隔离并加 5 分钟时效；无真值(空/过期/异号)时回退原时间判据兜底，不放宽风控。
+//   真睡着仍暂停 → 零新增发包；醒鸡投喂走原有 30 秒空盆节流 + isEating 分支，不点燃死循环。
+//   v6.5.12 的只读诊断已按约定在验证通过后删除（真机确认 SLEEPY/HUNGRY 两态可读）。
+static NSString *sManorOwnFeedStatus6513 = nil;
+static NSString *sManorOwnFeedStatusUid6513 = nil;
+static NSTimeInterval sManorOwnFeedStatusAt6513 = 0;
+
 static BOOL afManorSleepPauseFeed61(void) {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"]) return NO;
+    NSString *uidNow6513 = [AntForestManager sharedInstance].myUserId ?: @"";
+    NSTimeInterval now6513 = [[NSDate date] timeIntervalSince1970];
+    // 真值新鲜且属于当前账号：只按真实进食状态判，真睡(SLEEPY)才暂停
+    if (sManorOwnFeedStatus6513.length && uidNow6513.length &&
+        [sManorOwnFeedStatusUid6513 isEqualToString:uidNow6513] &&
+        now6513 - sManorOwnFeedStatusAt6513 < 300.0) {
+        return [sManorOwnFeedStatus6513 isEqualToString:@"SLEEPY"];
+    }
+    // 兜底：无真值时沿用原时间判据（保守，不放宽风控）
     NSCalendar *cal = [NSCalendar currentCalendar];
     cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
     NSInteger h = [cal component:NSCalendarUnitHour fromDate:[NSDate date]];
     return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
-}
-
-// v6.5.12 临时只读诊断（验证通过后删除）：仅打印本人庄园回包里的睡眠/进食真值字段，
-//   确认 iOS 回包是否携带 animalFeedStatus / sleepInfo 等上游 Sesame 使用的判据字段。
-//   纯只读：不发包、不改任何门禁/判据/记账；60 秒节流避免睡眠时段空盆循环刷屏。
-static void afDiagManorSleepFields6512(NSDictionary *resData, NSDictionary *farmVO, NSDictionary *subFarm, NSDictionary *ownAnimal) {
-    static NSTimeInterval sLastDiagAt6512 = 0;
-    NSTimeInterval now6512 = [[NSDate date] timeIntervalSince1970];
-    if (now6512 - sLastDiagAt6512 < 60.0) return;
-    sLastDiagAt6512 = now6512;
-
-    NSMutableString *line = [NSMutableString stringWithString:@"🔍[诊断6512]庄园回包真值字段："];
-    [line appendFormat:@" resData.keys=%@", ([resData isKindOfClass:NSDictionary.class] ? [resData allKeys] : @[])];
-    [line appendFormat:@" | farmVO.keys=%@", ([farmVO isKindOfClass:NSDictionary.class] ? [farmVO allKeys] : @[])];
-    [line appendFormat:@" | subFarm.keys=%@", ([subFarm isKindOfClass:NSDictionary.class] ? [subFarm allKeys] : @[])];
-    if ([ownAnimal isKindOfClass:NSDictionary.class]) {
-        [line appendFormat:@" | ownAnimal.keys=%@", [ownAnimal allKeys]];
-        [line appendFormat:@" | ownAnimal.animalFeedStatus=%@", ([ownAnimal objectForKey:@"animalFeedStatus"] ?: @"-")];
-        [line appendFormat:@" ownAnimal.animalInteractStatus=%@", ([ownAnimal objectForKey:@"animalInteractStatus"] ?: @"-")];
-        [line appendFormat:@" ownAnimal.sleepInfo=%@", ([ownAnimal objectForKey:@"sleepInfo"] ?: @"-")];
-    } else {
-        [line appendString:@" | ownAnimal=nil"];
-    }
-    NSArray *animals6512 = ([subFarm isKindOfClass:NSDictionary.class] && [subFarm[@"animals"] isKindOfClass:NSArray.class]) ? subFarm[@"animals"] : nil;
-    if (animals6512.count) {
-        [line appendFormat:@" | animals.count=%lu", (unsigned long)animals6512.count];
-        NSUInteger ai = 0;
-        for (id aObj in animals6512) {
-            if (![aObj isKindOfClass:NSDictionary.class]) continue;
-            NSDictionary *a = (NSDictionary *)aObj;
-            NSDictionary *av = ([a[@"animalStatusVO"] isKindOfClass:NSDictionary.class] ? a[@"animalStatusVO"] : nil);
-            [line appendFormat:@" | a%lu.feed=%@", (unsigned long)ai, ([a objectForKey:@"animalFeedStatus"] ?: (av ? [av objectForKey:@"animalFeedStatus"] ?: @"-" : @"-"))];
-            [line appendFormat:@" a%lu.interact=%@", (unsigned long)ai, ([a objectForKey:@"animalInteractStatus"] ?: (av ? [av objectForKey:@"animalInteractStatus"] ?: @"-" : @"-"))];
-            ai++;
-            if (ai >= 3) break; // 最多列3只，控制日志长度
-        }
-    }
-    [[AntForestManager sharedInstance] recordStage:line];
 }
 
 - (void)feedManorChicken {
@@ -11463,8 +11443,6 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
         }
         
         if (subFarm || ownAnimal) {
-            // v6.5.12 临时只读诊断（验证通过后删除）：纯打印，不发包、不改判据
-            afDiagManorSleepFields6512(resData, farmVO, subFarm, ownAnimal);
             sManorTransientStrikeCount = 0;
             sLastManorSubFarmReceivedAt = [[NSDate date] timeIntervalSince1970];
             if (subFarm[@"farmId"]) {
@@ -11485,6 +11463,16 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                         if ((farmId.length && ([mFarmId isEqualToString:farmId] || [aFarmId isEqualToString:farmId])) ||
                             [animal[@"animalStatusVO"][@"animalInteractStatus"] isEqualToString:@"HOME"]) {
                             self.lastManorAnimalId = [NSString stringWithFormat:@"%@", animal[@"animalId"]];
+                            // v6.5.13: 缓存自家小鸡真实进食状态（SLEEPY/HUNGRY/EATING），供睡眠暂停投喂判据使用。
+                            //   只在识别到自家鸡时写，按 UID + 时间隔离；只缓存、不发包、不改任何判据。
+                            NSDictionary *feedVO6513 = ([animal[@"animalStatusVO"] isKindOfClass:NSDictionary.class] ? animal[@"animalStatusVO"] : animal);
+                            NSString *feedStatus6513 = [NSString stringWithFormat:@"%@", feedVO6513[@"animalFeedStatus"] ?: (animal[@"animalFeedStatus"] ?: @"")];
+                            if ([feedStatus6513 isEqualToString:@"(null)"]) feedStatus6513 = @"";
+                            if (feedStatus6513.length) {
+                                sManorOwnFeedStatus6513 = [feedStatus6513 copy];
+                                sManorOwnFeedStatusUid6513 = [(self.myUserId ?: @"") copy];
+                                sManorOwnFeedStatusAt6513 = [[NSDate date] timeIntervalSince1970];
+                            }
                             break;
                         }
                     }
@@ -11648,15 +11636,16 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 }
             } else {
                 NSLog(@"🐔 [蚂蚁庄园·小鸡状态] 饭盆空闲 | 盆内:%ld/%ldg | 饲料存量:%ldg", (long)foodInTrough, (long)foodLimit, (long)foodStock);
-                // v6.1.3: 睡觉时段暂停投喂——从源头切断“空盆→投喂→2.5s强制重进→空盆”死循环。
+                // v6.1.3 / v6.5.13: 小鸡真睡着(SLEEPY)时暂停投喂——从源头切断“空盆→投喂→2.5s强制重进→空盆”死循环。
                 //   睡眠中小鸡不进食、盆内恒0，投喂无效还高频发包；此处直接跳过投喂与强制重进调度。
+                //   v6.5.13 按真实进食状态判定：只有确认为 SLEEPY 才暂停；醒着(HUNGRY)照常喂。
                 //   日志按 5 分钟节流，避免刷屏（日志条目曾几秒打满 200 条）。
                 if (afManorSleepPauseFeed61()) {
                     static NSTimeInterval lastSleepPauseLogAt61 = 0;
                     NSTimeInterval sleepPauseNow61 = [[NSDate date] timeIntervalSince1970];
                     if (sleepPauseNow61 - lastSleepPauseLogAt61 > 300.0) {
                         lastSleepPauseLogAt61 = sleepPauseNow61;
-                        [self recordStage:@"蚂蚁庄园：小鸡睡觉时段，暂停自动投喂（睡觉不进食，避免空盆重复投喂）"];
+                        [self recordStage:@"蚂蚁庄园：小鸡正在睡觉（SLEEPY），暂停自动投喂（睡觉不进食，避免空盆重复投喂）"];
                     }
                     return;
                 }
