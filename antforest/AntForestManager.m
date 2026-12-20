@@ -580,16 +580,16 @@ static NSString *waterTodayKey(void) {
 static NSMutableDictionary<NSString *, NSNumber *> *waterDailyCounts(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *today = waterTodayKey();
-    if (![[defaults stringForKey:@"waterDailyDate"] isEqualToString:today]) {
-        [defaults setObject:today forKey:@"waterDailyDate"];
-        [defaults setObject:@{} forKey:@"waterDailyCounts"];
+    if (![[defaults stringForKey:afStatsScopedKey(@"waterDailyDate")] isEqualToString:today]) {
+        [defaults setObject:today forKey:afStatsScopedKey(@"waterDailyDate")];
+        [defaults setObject:@{} forKey:afStatsScopedKey(@"waterDailyCounts")];
     }
-    NSDictionary *saved = [defaults dictionaryForKey:@"waterDailyCounts"] ?: @{};
+    NSDictionary *saved = [defaults dictionaryForKey:afStatsScopedKey(@"waterDailyCounts")] ?: @{};
     return [saved mutableCopy];
 }
 
 static void saveWaterDailyCounts(NSDictionary *counts) {
-    [NSUserDefaults.standardUserDefaults setObject:counts forKey:@"waterDailyCounts"];
+    [NSUserDefaults.standardUserDefaults setObject:counts forKey:afStatsScopedKey(@"waterDailyCounts")];
 }
 
 static NSString *waterJSONString(id value) {
@@ -856,26 +856,26 @@ static BOOL canReviveFriendBubble(NSDictionary *dictRank) {
 static NSInteger reviveDailyCount(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *today = getCurrentDateString();
-    if (![[defaults stringForKey:@"autoReviveDate"] isEqualToString:today]) {
-        [defaults setObject:today forKey:@"autoReviveDate"];
-        [defaults setObject:@[] forKey:@"autoReviveSuccessFriendsToday"];
-        [defaults setBool:NO forKey:@"autoReviveLimitReachedToday"];
-        [defaults setInteger:0 forKey:@"autoReviveCount"];
+    if (![[defaults stringForKey:afStatsScopedKey(@"autoReviveDate")] isEqualToString:today]) {
+        [defaults setObject:today forKey:afStatsScopedKey(@"autoReviveDate")];
+        [defaults setObject:@[] forKey:afStatsScopedKey(@"autoReviveSuccessFriendsToday")];
+        [defaults setBool:NO forKey:afStatsScopedKey(@"autoReviveLimitReachedToday")];
+        [defaults setInteger:0 forKey:afStatsScopedKey(@"autoReviveCount")];
         [defaults synchronize];
         [reviveQueue removeAllObjects];
         [reviveQueuedIds removeAllObjects];
     }
-    if ([defaults boolForKey:@"autoReviveLimitReachedToday"]) {
+    if ([defaults boolForKey:afStatsScopedKey(@"autoReviveLimitReachedToday")]) {
         return reviveDailyLimit();
     }
-    NSArray *successList = [defaults arrayForKey:@"autoReviveSuccessFriendsToday"];
+    NSArray *successList = [defaults arrayForKey:afStatsScopedKey(@"autoReviveSuccessFriendsToday")];
     if ([successList isKindOfClass:NSArray.class]) {
         return successList.count;
     }
     // 首次运行或兼容旧版本：清空旧版本残留的脏数据 autoReviveCount，重置为 0
-    [defaults setObject:@[] forKey:@"autoReviveSuccessFriendsToday"];
-    [defaults setBool:NO forKey:@"autoReviveLimitReachedToday"];
-    [defaults setInteger:0 forKey:@"autoReviveCount"];
+    [defaults setObject:@[] forKey:afStatsScopedKey(@"autoReviveSuccessFriendsToday")];
+    [defaults setBool:NO forKey:afStatsScopedKey(@"autoReviveLimitReachedToday")];
+    [defaults setInteger:0 forKey:afStatsScopedKey(@"autoReviveCount")];
     [defaults synchronize];
     return 0;
 }
@@ -920,7 +920,7 @@ static NSInteger reviveDailyCount(void) {
     }
     NSInteger reviveLimitNow = reviveDailyLimit();
     if (reviveDailyCount() >= reviveLimitNow) {
-        [NSUserDefaults.standardUserDefaults setInteger:reviveLimitNow forKey:@"autoReviveCount"];
+        [NSUserDefaults.standardUserDefaults setInteger:reviveLimitNow forKey:afStatsScopedKey(@"autoReviveCount")];
         [self recordStage:[NSString stringWithFormat:@"复活 · 帮复活能量已达每日上限（%ld/%ld 次）", (long)reviveLimitNow, (long)reviveLimitNow]];
         reviveRunning = NO;
         reviveCurrentUserId = nil;
@@ -987,8 +987,8 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     if (now - sLastReviveRobFlagScanTime < 7200.0) return;
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSString *savedDay = [defaults stringForKey:@"reviveRobFlagScanDate"];
-    NSInteger todayScans = [savedDay isEqualToString:today] ? [defaults integerForKey:@"reviveRobFlagScanCount"] : 0;
+    NSString *savedDay = [defaults stringForKey:afStatsScopedKey(@"reviveRobFlagScanDate")];
+    NSInteger todayScans = [savedDay isEqualToString:today] ? [defaults integerForKey:afStatsScopedKey(@"reviveRobFlagScanCount")] : 0;
     if (todayScans >= 3) return;
     NSArray<NSString *> *allUids = nil;
     @synchronized(self) {
@@ -996,8 +996,8 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     }
     if (!allUids.count) return;
     sLastReviveRobFlagScanTime = now;
-    [defaults setObject:today forKey:@"reviveRobFlagScanDate"];
-    [defaults setInteger:(todayScans + 1) forKey:@"reviveRobFlagScanCount"];
+    [defaults setObject:today forKey:afStatsScopedKey(@"reviveRobFlagScanDate")];
+    [defaults setInteger:(todayScans + 1) forKey:afStatsScopedKey(@"reviveRobFlagScanCount")];
     
     NSMutableArray<NSString *> *targetUids = [NSMutableArray array];
     for (NSString *uid in allUids) {
@@ -1065,11 +1065,11 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
                      [[dict[@"resultCode"] description] isEqualToString:@"SUCCESS"];
     if (isSuccess) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSMutableArray *successList = [[defaults arrayForKey:@"autoReviveSuccessFriendsToday"] ?: @[] mutableCopy];
+        NSMutableArray *successList = [[defaults arrayForKey:afStatsScopedKey(@"autoReviveSuccessFriendsToday")] ?: @[] mutableCopy];
         if (reviveCurrentUserId.length && ![successList containsObject:reviveCurrentUserId]) {
             [successList addObject:reviveCurrentUserId];
-            [defaults setObject:successList forKey:@"autoReviveSuccessFriendsToday"];
-            [defaults setInteger:successList.count forKey:@"autoReviveCount"];
+            [defaults setObject:successList forKey:afStatsScopedKey(@"autoReviveSuccessFriendsToday")];
+            [defaults setInteger:successList.count forKey:afStatsScopedKey(@"autoReviveCount")];
         }
         if (reviveCurrentUserId.length) [reviveQueuedIds addObject:reviveCurrentUserId];
         NSInteger count = successList.count;
@@ -1114,8 +1114,8 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
                             [memo containsString:@"今天复活次数已达上限"] ||
                             [memo containsString:@"每日最多帮助"];
         if (isDailyLimit) {
-            [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"autoReviveLimitReachedToday"];
-            [NSUserDefaults.standardUserDefaults setInteger:reviveDailyLimit() forKey:@"autoReviveCount"];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:afStatsScopedKey(@"autoReviveLimitReachedToday")];
+            [NSUserDefaults.standardUserDefaults setInteger:reviveDailyLimit() forKey:afStatsScopedKey(@"autoReviveCount")];
             [NSUserDefaults.standardUserDefaults synchronize];
             [self recordStage:@"复活 · 帮复活能量已达支付宝官方上限（今天已用完，明天再继续吧）"];
             reviveRunning = NO;
@@ -1796,8 +1796,8 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
         [defaults removeObjectForKey:afStatsScopedKey(@"afPkFriendCollectRankToday")];
         [defaults removeObjectForKey:afStatsScopedKey(@"afPkRankMigrated615")];
         if (savedDate.length) {
-            [defaults removeObjectForKey:@"oceanLimitReachedToday"];
-            [defaults removeObjectForKey:@"oceanCleanedFriendsToday"];
+            [defaults removeObjectForKey:afStatsScopedKey(@"oceanLimitReachedToday")];
+            [defaults removeObjectForKey:afStatsScopedKey(@"oceanCleanedFriendsToday")];
             @synchronized (self) {
                 if (recordedCollectedBubbles) [recordedCollectedBubbles removeAllObjects];
                 if (pendingCollectBubbles) [pendingCollectBubbles removeAllObjects];
@@ -2201,20 +2201,20 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     
     // 1. 全局单日已收标记
-    NSString *savedAnimalDate = [defaults stringForKey:@"todayAnimalEnergyCollectedDate"];
+    NSString *savedAnimalDate = [defaults stringForKey:afStatsScopedKey(@"todayAnimalEnergyCollectedDate")];
     if ([today isEqualToString:savedAnimalDate]) {
         return YES;
     }
     
     // 2. 按动物名/Code 维度检查
     if (code.length) {
-        NSString *kCode = [NSString stringWithFormat:@"animal_%@_%@", today, code];
+        NSString *kCode = afStatsScopedKey([NSString stringWithFormat:@"animal_%@_%@", today, code]);
         if ([todayCollectedAnimalKeys containsObject:kCode] || [defaults boolForKey:kCode]) {
             return YES;
         }
     }
     if (name.length) {
-        NSString *kName = [NSString stringWithFormat:@"animal_%@_%@", today, name];
+        NSString *kName = afStatsScopedKey([NSString stringWithFormat:@"animal_%@_%@", today, name]);
         if ([todayCollectedAnimalKeys containsObject:kName] || [defaults boolForKey:kName]) {
             return YES;
         }
@@ -2225,16 +2225,16 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
 - (void)markAnimalEnergyCollectedTodayForCode:(NSString *)code name:(NSString *)name reason:(NSString *)reason {
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setObject:today forKey:@"todayAnimalEnergyCollectedDate"];
+    [defaults setObject:today forKey:afStatsScopedKey(@"todayAnimalEnergyCollectedDate")];
     
     if (!todayCollectedAnimalKeys) todayCollectedAnimalKeys = [NSMutableSet set];
     if (code.length) {
-        NSString *kCode = [NSString stringWithFormat:@"animal_%@_%@", today, code];
+        NSString *kCode = afStatsScopedKey([NSString stringWithFormat:@"animal_%@_%@", today, code]);
         [todayCollectedAnimalKeys addObject:kCode];
         [defaults setBool:YES forKey:kCode];
     }
     if (name.length) {
-        NSString *kName = [NSString stringWithFormat:@"animal_%@_%@", today, name];
+        NSString *kName = afStatsScopedKey([NSString stringWithFormat:@"animal_%@_%@", today, name]);
         [todayCollectedAnimalKeys addObject:kName];
         [defaults setBool:YES forKey:kName];
     }
@@ -2671,7 +2671,7 @@ static NSTimeInterval sLastOceanSweepTime = 0;
     // 3. 若今日尚未帮满 20 位好友清理，每隔 >= 25 分钟错峰补清一批好友海域（已满 20/20 则完全静默不再拉排行榜）
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    BOOL limitReached = [[defaults stringForKey:@"oceanCleanedDate"] isEqualToString:today] && [defaults boolForKey:@"oceanLimitReachedToday"];
+    BOOL limitReached = [[defaults stringForKey:afStatsScopedKey(@"oceanCleanedDate")] isEqualToString:today] && [defaults boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")];
     if (!limitReached && (sLastOceanFriendSweepAt == 0 || (now - sLastOceanFriendSweepAt >= 1500.0))) {
         sLastOceanFriendSweepAt = now;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -2746,12 +2746,12 @@ static NSTimeInterval sLastOceanSweepTime = 0;
     sLastOceanSweepTime = nowTs;
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if (![[defaults stringForKey:@"oceanCleanedDate"] isEqualToString:today]) {
-        [defaults setObject:today forKey:@"oceanCleanedDate"];
-        [defaults setObject:@[] forKey:@"oceanCleanedFriendsToday"];
-        [defaults setBool:NO forKey:@"oceanLimitReachedToday"];
+    if (![[defaults stringForKey:afStatsScopedKey(@"oceanCleanedDate")] isEqualToString:today]) {
+        [defaults setObject:today forKey:afStatsScopedKey(@"oceanCleanedDate")];
+        [defaults setObject:@[] forKey:afStatsScopedKey(@"oceanCleanedFriendsToday")];
+        [defaults setBool:NO forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
     }
-    if ([defaults boolForKey:@"oceanLimitReachedToday"]) return;
+    if ([defaults boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) return;
     NSString *timeStamp = [NSString stringWithFormat:@"%ld",(long)[[NSDate date] timeIntervalSince1970]*1000];
     NSString *randNum=[AntForestManager getNumberRandom:15];
     NSString *callbackId = [NSString stringWithFormat:@"rpc_af_silent_ocean_rank_%@.%@", timeStamp, randNum];
@@ -2833,11 +2833,11 @@ static void initDailyTaskCache(void) {
             [gLastTaskRightsTimes removeAllObjects];
         }
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        NSString *savedDate = [defaults stringForKey:@"vitality_task_cache_date"];
+        NSString *savedDate = [defaults stringForKey:afStatsScopedKey(@"vitality_task_cache_date")];
         if ([savedDate isEqualToString:today] && !isCrossDay) {
-            NSArray *completed = [defaults objectForKey:@"vitality_daily_completed"];
+            NSArray *completed = [defaults objectForKey:afStatsScopedKey(@"vitality_daily_completed")];
             gDailyCompletedTasks = [NSMutableSet setWithArray:completed ?: @[]];
-            NSArray *failed = [defaults objectForKey:@"vitality_daily_failed"];
+            NSArray *failed = [defaults objectForKey:afStatsScopedKey(@"vitality_daily_failed")];
             gDailyFailedTasks = [NSMutableSet setWithArray:failed ?: @[]];
             if (![defaults boolForKey:@"vitality_failed_reset_v331_leyuan3"]) {
                 NSMutableSet *keepFailed = [NSMutableSet set];
@@ -2847,7 +2847,7 @@ static void initDailyTaskCache(void) {
                     }
                 }
                 gDailyFailedTasks = keepFailed;
-                [defaults setObject:gDailyFailedTasks.allObjects forKey:@"vitality_daily_failed"];
+                [defaults setObject:gDailyFailedTasks.allObjects forKey:afStatsScopedKey(@"vitality_daily_failed")];
                 [defaults setBool:YES forKey:@"vitality_failed_reset_v331_leyuan3"];
                 [defaults synchronize];
             }
@@ -2859,7 +2859,7 @@ static void initDailyTaskCache(void) {
                     }
                 }
                 gDailyFailedTasks = keepFailedFarm;
-                [defaults setObject:gDailyFailedTasks.allObjects forKey:@"vitality_daily_failed"];
+                [defaults setObject:gDailyFailedTasks.allObjects forKey:afStatsScopedKey(@"vitality_daily_failed")];
                 [defaults setBool:YES forKey:@"vitality_failed_reset_v332_farm1"];
                 [defaults synchronize];
             }
@@ -2874,9 +2874,9 @@ static void initDailyTaskCache(void) {
             gCurrentExecutingTaskTitle = nil;
             gCurrentExecutingTaskAwardName = nil;
             gCurrentExecutingTaskIsMultiStage = NO;
-            [defaults setObject:today forKey:@"vitality_task_cache_date"];
-            [defaults setObject:@[] forKey:@"vitality_daily_completed"];
-            [defaults setObject:@[] forKey:@"vitality_daily_failed"];
+            [defaults setObject:today forKey:afStatsScopedKey(@"vitality_task_cache_date")];
+            [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_completed")];
+            [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_failed")];
             [defaults synchronize];
             NSLog(@"[AntForestPort] 日期已跨天（%@），彻底清空任务完成缓存与待执行队列", today);
         }
@@ -2891,9 +2891,9 @@ static void initDailyTaskCache(void) {
 static void saveDailyTaskCache(void) {
     if (!gDailyTaskDate.length) return;
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setObject:gDailyTaskDate forKey:@"vitality_task_cache_date"];
-    [defaults setObject:[gDailyCompletedTasks allObjects] forKey:@"vitality_daily_completed"];
-    [defaults setObject:[gDailyFailedTasks allObjects] forKey:@"vitality_daily_failed"];
+    [defaults setObject:gDailyTaskDate forKey:afStatsScopedKey(@"vitality_task_cache_date")];
+    [defaults setObject:[gDailyCompletedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_completed")];
+    [defaults setObject:[gDailyFailedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_failed")];
     [defaults synchronize];
 }
 
@@ -3805,7 +3805,7 @@ static NSString *sActivityDrawActivityId = nil;
     NSString *timeStamp = [NSString stringWithFormat:@"%ld",(long)[[NSDate date] timeIntervalSince1970]*1000];
     NSString *monopolyScene = @"ANTFOREST_MONOPOLY_TASK_HSDWY";
     NSString *urlMonopoly = self.monopolyH5Url ?: [self effectiveUrlForBridge:bridge] ?: [self effectiveUrlForSceneCode:monopolyScene];
-    NSString *savedRegion = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastMonopolyRegionCode"];
+    NSString *savedRegion = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"lastMonopolyRegionCode")];
     NSMutableArray<NSString *> *regions = [NSMutableArray array];
     if (savedRegion.length) [regions addObject:savedRegion];
     if (![regions containsObject:@"yushudongzhongbaohudi"]) [regions addObject:@"yushudongzhongbaohudi"];
@@ -4701,7 +4701,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
     if (!bridge) return;
     NSString *today = getCurrentDateString();
     if (!sEcoLifeDoneDate.length) {
-        sEcoLifeDoneDate = [[NSUserDefaults standardUserDefaults] stringForKey:@"ecoLifeDoneDate"];
+        sEcoLifeDoneDate = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"ecoLifeDoneDate")];
     }
     if ([sEcoLifeDoneDate isEqualToString:today]) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -4741,11 +4741,11 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
         NSString *afterId = extractEcoLifeImageIdFromUrl(afterUrl);
         if (beforeId.length && afterId.length) {
             NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-            NSString *oldBefore = [defaults stringForKey:@"ecoLifeDishBeforeImageId"];
-            NSString *oldAfter = [defaults stringForKey:@"ecoLifeDishAfterImageId"];
+            NSString *oldBefore = [defaults stringForKey:afStatsScopedKey(@"ecoLifeDishBeforeImageId")];
+            NSString *oldAfter = [defaults stringForKey:afStatsScopedKey(@"ecoLifeDishAfterImageId")];
             if (![oldBefore isEqualToString:beforeId] || ![oldAfter isEqualToString:afterId]) {
-                [defaults setObject:beforeId forKey:@"ecoLifeDishBeforeImageId"];
-                [defaults setObject:afterId forKey:@"ecoLifeDishAfterImageId"];
+                [defaults setObject:beforeId forKey:afStatsScopedKey(@"ecoLifeDishBeforeImageId")];
+                [defaults setObject:afterId forKey:afStatsScopedKey(@"ecoLifeDishAfterImageId")];
                 [defaults synchronize];
                 [self recordStage:@"光盘行动：已自动捕获并缓存餐前/餐后照片ID，后续每日将自动打卡"];
             }
@@ -4849,7 +4849,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
         if ([status isEqualToString:@"SUCCESS"]) {
             sEcoLifeInProgress = NO;
             sEcoLifeDoneDate = today;
-            [[NSUserDefaults standardUserDefaults] setObject:today forKey:@"ecoLifeDoneDate"];
+            [[NSUserDefaults standardUserDefaults] setObject:today forKey:afStatsScopedKey(@"ecoLifeDoneDate")];
             if (![sEcoLifeAlreadyDoneLoggedDate isEqualToString:today]) {
                 sEcoLifeAlreadyDoneLoggedDate = today;
                 [self recordStage:@"光盘行动：今日已完成光盘打卡"];
@@ -4857,8 +4857,8 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
             return;
         }
         NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        NSString *beforeId = [defaults stringForKey:@"ecoLifeDishBeforeImageId"];
-        NSString *afterId = [defaults stringForKey:@"ecoLifeDishAfterImageId"];
+        NSString *beforeId = [defaults stringForKey:afStatsScopedKey(@"ecoLifeDishBeforeImageId")];
+        NSString *afterId = [defaults stringForKey:afStatsScopedKey(@"ecoLifeDishAfterImageId")];
         if (!beforeId.length || !afterId.length) {
             sEcoLifeInProgress = NO;
             if (![sEcoLifeNoPhotoLoggedDate isEqualToString:today]) {
@@ -4881,7 +4881,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
             [self recordStage:@"光盘行动：餐前照片提交未成功，已中止本轮"];
             return;
         }
-        NSString *afterId = [[NSUserDefaults standardUserDefaults] stringForKey:@"ecoLifeDishAfterImageId"];
+        NSString *afterId = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"ecoLifeDishAfterImageId")];
         NSString *dayPoint = sEcoLifeDayPoint.length ? sEcoLifeDayPoint : today;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [self sendEcoLifeUploadDishImage:@"AFTER_MEALS" imageId:afterId dayPoint:dayPoint];
@@ -4916,7 +4916,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
         sEcoLifeInProgress = NO;
         if (isOk) {
             sEcoLifeDoneDate = today;
-            [[NSUserDefaults standardUserDefaults] setObject:today forKey:@"ecoLifeDoneDate"];
+            [[NSUserDefaults standardUserDefaults] setObject:today forKey:afStatsScopedKey(@"ecoLifeDoneDate")];
             NSString *toastMsg = [innerData[@"toastMsg"] isKindOfClass:NSString.class] ? innerData[@"toastMsg"] : @"打卡成功";
             [self recordStage:[NSString stringWithFormat:@"光盘行动：后台自动打卡完成（%@）", toastMsg]];
         } else {
@@ -7829,7 +7829,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 detectedRegion = data[@"regionInfo"][@"regionCode"];
             }
             if (detectedRegion.length) {
-                [[NSUserDefaults standardUserDefaults] setObject:detectedRegion forKey:@"lastMonopolyRegionCode"];
+                [[NSUserDefaults standardUserDefaults] setObject:detectedRegion forKey:afStatsScopedKey(@"lastMonopolyRegionCode")];
             }
             PSDJsBridge *monoBridge = self.monopolyBridge ?: self.jsBridge;
             NSString *monoUrl = self.monopolyH5Url ?: [self effectiveUrlForBridge:monoBridge] ?: @"https://render.alipay.com/p/yuyan/180020010001247580/home.html";
@@ -9631,7 +9631,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     
     NSString *today = getCurrentDateString();
-    NSString *lastSignDate = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastManorSignDate"];
+    NSString *lastSignDate = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"lastManorSignDate")];
     if ([lastSignDate isEqualToString:today]) {
         return;
     }
@@ -9820,7 +9820,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
      "}catch(e){console.error(e);}})();"];
     
     NSString *today = getCurrentDateString();
-    [[NSUserDefaults standardUserDefaults] setObject:today forKey:@"lastManorAnswerDate"];
+    [[NSUserDefaults standardUserDefaults] setObject:today forKey:afStatsScopedKey(@"lastManorAnswerDate")];
     [self recordStage:@"蚂蚁庄园：庄园小课堂答题已提交（稳拿 180g 饲料）"];
 }
 
@@ -9828,7 +9828,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     if (!self.enableAutoManor) return;
     
     NSString *today = getCurrentDateString();
-    NSString *lastAnswerDate = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastManorAnswerDate"];
+    NSString *lastAnswerDate = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"lastManorAnswerDate")];
     if ([lastAnswerDate isEqualToString:today]) {
         return;
     }
@@ -10027,7 +10027,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             manorDoneCount++;
             if ([bizKey isEqualToString:@"ANSWER"]) {
                 NSString *today = getCurrentDateString();
-                [[NSUserDefaults standardUserDefaults] setObject:today forKey:@"lastManorAnswerDate"];
+                [[NSUserDefaults standardUserDefaults] setObject:today forKey:afStatsScopedKey(@"lastManorAnswerDate")];
             }
             continue;
         }
@@ -10062,7 +10062,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         if ([status isEqualToString:@"TODO"]) {
             if ([bizKey isEqualToString:@"ANSWER"]) {
                 NSString *today = getCurrentDateString();
-                NSString *lastAnswerDate = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastManorAnswerDate"];
+                NSString *lastAnswerDate = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"lastManorAnswerDate")];
                 if (![lastAnswerDate isEqualToString:today]) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1000 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                         [self answerManorClassroomQuestion];
@@ -10271,6 +10271,19 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         sSerialScoutCountToday = 0;
         sLastSerialScoutAt = 0;
         sManorSkippedInRound1 = NO;
+        // v6.5.8 P0 切号隔离：所有按UID scoped 的每日去重 key 都有对应内存镜像，
+        //   切号后必须一并重置，否则新号读到 scoped key 前会命中旧号残留的内存缓存直接跳过。
+        if (todayCollectedAnimalKeys) [todayCollectedAnimalKeys removeAllObjects];  // 保护地动物每日去重集合
+        gDailyTaskDate = nil;                 // 活力任务每日缓存（触发 checkDailyTaskCacheIfNeeded 重读新号 key）
+        gDailyCompletedTasks = nil;
+        gDailyFailedTasks = nil;
+        sEcoLifeDoneDate = nil;               // 光盘每日完成
+        sEcoLifeNoPhotoLoggedDate = nil;
+        sEcoLifeAlreadyDoneLoggedDate = nil;
+        sEcoLifeDayPoint = nil;
+        self.lastManorFarmId = nil;           // 庄园状态缓存（setter 写入新号 scoped key）
+        self.lastManorFoodStock = 0;
+        self.lastManorFoodStockLimit = 0;
         // 好友能量榜同样有 static 延迟变量，切号后丢弃旧号的待扫描队列。
         rankScanPending = NO;
         [deferredFriendRankIds removeAllObjects];
@@ -10283,7 +10296,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 
 - (NSString *)lastManorFarmId {
     if (_lastManorFarmId.length) return _lastManorFarmId;
-    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:@"antforest_lastManorFarmId"];
+    NSString *saved = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"antforest_lastManorFarmId")];
     if (saved.length) {
         _lastManorFarmId = [saved copy];
         return _lastManorFarmId;
@@ -10294,7 +10307,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 - (void)setLastManorFarmId:(NSString *)lastManorFarmId {
     _lastManorFarmId = [lastManorFarmId copy];
     if (_lastManorFarmId.length) {
-        [[NSUserDefaults standardUserDefaults] setObject:_lastManorFarmId forKey:@"antforest_lastManorFarmId"];
+        [[NSUserDefaults standardUserDefaults] setObject:_lastManorFarmId forKey:afStatsScopedKey(@"antforest_lastManorFarmId")];
         [[NSUserDefaults standardUserDefaults] synchronize];
     }
 }
@@ -10303,7 +10316,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 
 - (NSInteger)lastManorFoodStock {
     if (_lastManorFoodStock > 0) return _lastManorFoodStock;
-    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"antforest_lastManorFoodStock"];
+    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:afStatsScopedKey(@"antforest_lastManorFoodStock")];
     if (saved > 0) {
         _lastManorFoodStock = saved;
         return _lastManorFoodStock;
@@ -10314,7 +10327,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 - (void)setLastManorFoodStock:(NSInteger)lastManorFoodStock {
     _lastManorFoodStock = lastManorFoodStock;
     if (lastManorFoodStock >= 0) {
-        [[NSUserDefaults standardUserDefaults] setInteger:lastManorFoodStock forKey:@"antforest_lastManorFoodStock"];
+        [[NSUserDefaults standardUserDefaults] setInteger:lastManorFoodStock forKey:afStatsScopedKey(@"antforest_lastManorFoodStock")];
         [[NSUserDefaults standardUserDefaults] synchronize];
     }
 }
@@ -10323,7 +10336,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 
 - (NSInteger)lastManorFoodStockLimit {
     if (_lastManorFoodStockLimit > 0) return _lastManorFoodStockLimit;
-    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:@"antforest_lastManorFoodStockLimit"];
+    NSInteger saved = [[NSUserDefaults standardUserDefaults] integerForKey:afStatsScopedKey(@"antforest_lastManorFoodStockLimit")];
     if (saved > 0) {
         _lastManorFoodStockLimit = saved;
         return _lastManorFoodStockLimit;
@@ -10334,7 +10347,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 - (void)setLastManorFoodStockLimit:(NSInteger)lastManorFoodStockLimit {
     _lastManorFoodStockLimit = lastManorFoodStockLimit;
     if (lastManorFoodStockLimit > 0) {
-        [[NSUserDefaults standardUserDefaults] setInteger:lastManorFoodStockLimit forKey:@"antforest_lastManorFoodStockLimit"];
+        [[NSUserDefaults standardUserDefaults] setInteger:lastManorFoodStockLimit forKey:afStatsScopedKey(@"antforest_lastManorFoodStockLimit")];
         [[NSUserDefaults standardUserDefaults] synchronize];
     }
 }
@@ -11665,7 +11678,7 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 if (![lastLoggedSignKey isEqualToString:today]) {
                     lastLoggedSignKey = [today copy];
                     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：今日已连续签到（已连签 %ld 天），已稳拿 %ldg 饲料", (long)contDays, (long)award]];
-                    [[NSUserDefaults standardUserDefaults] setObject:today forKey:@"lastManorSignDate"];
+                    [[NSUserDefaults standardUserDefaults] setObject:today forKey:afStatsScopedKey(@"lastManorSignDate")];
                 }
             } else {
                 [self signManorDaily];
@@ -14669,15 +14682,15 @@ static const NSUInteger kOceanMaxCleanPerRound = 20;
     
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if (![[defaults stringForKey:@"oceanCleanedDate"] isEqualToString:today]) {
-        [defaults setObject:today forKey:@"oceanCleanedDate"];
-        [defaults setObject:@[] forKey:@"oceanCleanedFriendsToday"];
-        [defaults setBool:NO forKey:@"oceanLimitReachedToday"];
+    if (![[defaults stringForKey:afStatsScopedKey(@"oceanCleanedDate")] isEqualToString:today]) {
+        [defaults setObject:today forKey:afStatsScopedKey(@"oceanCleanedDate")];
+        [defaults setObject:@[] forKey:afStatsScopedKey(@"oceanCleanedFriendsToday")];
+        [defaults setBool:NO forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
     }
-    NSArray *cleanedArr = [defaults arrayForKey:@"oceanCleanedFriendsToday"] ?: @[];
+    NSArray *cleanedArr = [defaults arrayForKey:afStatsScopedKey(@"oceanCleanedFriendsToday")] ?: @[];
     NSMutableSet *cleanedSet = [NSMutableSet setWithArray:cleanedArr];
-    if (cleanedSet.count >= 20 || ([defaults boolForKey:@"oceanLimitReachedToday"] && cleanedSet.count >= 20)) {
-        [defaults setBool:YES forKey:@"oceanLimitReachedToday"];
+    if (cleanedSet.count >= 20 || ([defaults boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")] && cleanedSet.count >= 20)) {
+        [defaults setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
         [self recordStage:@"神奇海洋：今日已帮满 20 位好友清理，已达每日上限"];
         oceanRunning = NO;
         oceanCurrentUserId = nil;
@@ -14738,14 +14751,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
     
     NSString *today = getCurrentDateString();
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if (![[defaults stringForKey:@"oceanCleanedDate"] isEqualToString:today]) {
-        [defaults setObject:today forKey:@"oceanCleanedDate"];
-        [defaults setObject:@[] forKey:@"oceanCleanedFriendsToday"];
-        [defaults setBool:NO forKey:@"oceanLimitReachedToday"];
+    if (![[defaults stringForKey:afStatsScopedKey(@"oceanCleanedDate")] isEqualToString:today]) {
+        [defaults setObject:today forKey:afStatsScopedKey(@"oceanCleanedDate")];
+        [defaults setObject:@[] forKey:afStatsScopedKey(@"oceanCleanedFriendsToday")];
+        [defaults setBool:NO forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
     }
-    NSArray *cleanedArr = [defaults arrayForKey:@"oceanCleanedFriendsToday"] ?: @[];
+    NSArray *cleanedArr = [defaults arrayForKey:afStatsScopedKey(@"oceanCleanedFriendsToday")] ?: @[];
     NSMutableSet *cleanedSet = [NSMutableSet setWithArray:cleanedArr];
-    if (cleanedSet.count >= 20 || ([defaults boolForKey:@"oceanLimitReachedToday"] && cleanedSet.count >= 20)) return;
+    if (cleanedSet.count >= 20 || ([defaults boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")] && cleanedSet.count >= 20)) return;
     
     NSUInteger added = 0;
     for (NSString *uid in friendIds) {
@@ -15039,10 +15052,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
         //   模式 1（静默查漏补缺）：若首轮实际执行过大批任务/跨模块解锁或存在超时模块，15~25 分钟后自动静默复核补漏（最多 2 次，无漏网任务则零日志通过）。
         //   模式 2（低频新任务静默侦察）：封板后常规 10 分钟循环只收能量与喂小鸡；仅每隔 >= 4 小时（每日最多 2 次）对动态任务模块做一次静默轻检，没新任务零日志，有新任务立即自动做完。
         void (^scheduleSerialRoutineModules)(void) = ^{
-            if (!self.enableDailyTasks) return; // v6.4.5: 日常任务链改由任务总闸控制，不再受偷取能量开关聚合
-            if (isEnergyPriorityQuietWindow()) {
-                return;
-            }
+            // v6.5.8 P1 门禁收口：改用三件套单一出口，与领奖timer口径一致；活跃时段仍是链专属附加门禁。
+            if (![self afAutomationBaseGateOpen]) return;
             if (!isWithinTaskActiveHours()) {
                 return;
             }
@@ -15271,7 +15282,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 void (^keepStepAlive)(NSUInteger) = runStepAtIndex;
                 (void)keepStepAlive;
                 __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (!strongSelf || myRunToken != sSerialRoutineRunToken || !strongSelf.enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) { // v6.4.5: 改任务总闸
+                if (!strongSelf || myRunToken != sSerialRoutineRunToken || ![strongSelf afAutomationBaseGateOpen] || isForestFriendRestricted()) { // v6.5.8 P1: 三件套门禁单一出口
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
                         sSerialRoutineSilentScout = NO;
@@ -15972,7 +15983,7 @@ static BOOL sAFLogFlushScheduled = NO;
             BOOL isOceanCleanResp = isOceanSilentResp || isOceanCleanOp || resData[@"cleanRewardVOS"] || resData[@"canClearFriendSeaToday"];
             
             if (isOceanCleanResp && ([resultCode isEqualToString:@"LIMIT_EXCEEDED"] || [resultCode isEqualToString:@"ACCESS_DENIED"] || [resultCode isEqualToString:@"FORBIDDEN"] || [memo containsString:@"拒绝"] || [memo containsString:@"代理"] || [memo containsString:@"风控"])) {
-                [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                 [self recordStage:@"神奇海洋：收到服务端安全风险拦截，已自动熔断暂停本日清理（保护账号安全）"];
             }
             
@@ -15980,7 +15991,7 @@ static BOOL sAFLogFlushScheduled = NO;
             if (resData && isOceanCleanResp) {
                 NSNumber *canClearToday = resData[@"canClearFriendSeaToday"];
                 if ((canClearToday && [canClearToday boolValue] == NO) || isOceanLimit) {
-                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                     [self recordStage:@"神奇海洋：服务端确认今日海域清理已达上限（勤劳的你，明天见～）"];
                     [self oceanStopWithReason:nil];
                     return;
@@ -16011,13 +16022,13 @@ static BOOL sAFLogFlushScheduled = NO;
                     if (!isSelfOcean) {
                         NSString *displayName = [self waterDisplayNameForUser:cleanedUid];
                         targetName = displayName.length ? [NSString stringWithFormat:@"好友“%@”", displayName] : @"好友";
-                        NSArray *cleanedArr = [[NSUserDefaults standardUserDefaults] arrayForKey:@"oceanCleanedFriendsToday"] ?: @[];
+                        NSArray *cleanedArr = [[NSUserDefaults standardUserDefaults] arrayForKey:afStatsScopedKey(@"oceanCleanedFriendsToday")] ?: @[];
                         NSMutableSet *cleanedSet = [NSMutableSet setWithArray:cleanedArr];
                         if (cleanedUid.length) [cleanedSet addObject:cleanedUid];
                         currentCleanedCount = cleanedSet.count;
-                        [[NSUserDefaults standardUserDefaults] setObject:cleanedSet.allObjects forKey:@"oceanCleanedFriendsToday"];
+                        [[NSUserDefaults standardUserDefaults] setObject:cleanedSet.allObjects forKey:afStatsScopedKey(@"oceanCleanedFriendsToday")];
                         if (cleanedSet.count >= 20) {
-                            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                             [self recordStage:[NSString stringWithFormat:@"神奇海洋：今日已帮满 20 位好友清理，已达每日上限"]];
                             [self oceanStopWithReason:nil];
                         }
@@ -16062,7 +16073,7 @@ static BOOL sAFLogFlushScheduled = NO;
                     NSString *name = displayName.length ? [NSString stringWithFormat:@"好友“%@”", displayName] : @"好友";
                     NSString *failMsg = resData[@"resultDesc"] ?: resData[@"resultMsg"] ?: dict[@"resultDesc"] ?: dict[@"resultMsg"] ?: @"海域暂无可清理垃圾，尝试下一位";
                     if ([failMsg containsString:@"上限"] || [failMsg containsString:@"已达"] || [failMsg containsString:@"20次"] || [resultCode isEqualToString:@"CLEAN_TIMES_EXCEED"] || [resultCode isEqualToString:@"USER_CLEAN_TIRED"] || [resultCode isEqualToString:@"HELP_CLEAN_LIMIT"]) {
-                        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                         [self recordStage:[NSString stringWithFormat:@"神奇海洋：服务端确认今日清理已达上限（%@）", failMsg]];
                         [self oceanStopWithReason:nil];
                     } else {
@@ -16107,7 +16118,7 @@ static BOOL sAFLogFlushScheduled = NO;
             if (isOceanRespContext) {
                 NSString *oceanErrDesc = [NSString stringWithFormat:@"%@ %@", resData[@"resultDesc"] ?: @"", dict[@"errorMessage"] ?: @""];
                 if ([oceanErrDesc containsString:@"上限"]) {
-                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                     [self recordStage:[NSString stringWithFormat:@"神奇海洋：%@", resData[@"resultDesc"] ?: @"今日帮清理好友次数已达上限"]];
                     [self oceanStopWithReason:nil];
                 } else if ([oceanErrDesc containsString:@"访问被拒绝"] || [oceanErrDesc containsString:@"代理"] || [oceanErrDesc containsString:@"VPN"] || [oceanErrDesc containsString:@"风控"] || [oceanErrDesc containsString:@"过于频繁"] || [dict[@"error"] integerValue] == 3000) {
@@ -16117,7 +16128,7 @@ static BOOL sAFLogFlushScheduled = NO;
                 
                 // 对齐 Sesame-GR：解析 queryUserRanking / fillUserFlag 返回的 fillFlagVOList（仅收集 canClean == true 的好友）
                 NSArray *fillFlags = [resData[@"fillFlagVOList"] isKindOfClass:NSArray.class] ? resData[@"fillFlagVOList"] : ([dict[@"fillFlagVOList"] isKindOfClass:NSArray.class] ? dict[@"fillFlagVOList"] : nil);
-                if (fillFlags.count && ![[NSUserDefaults standardUserDefaults] boolForKey:@"oceanLimitReachedToday"]) {
+                if (fillFlags.count && ![[NSUserDefaults standardUserDefaults] boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) {
                     NSMutableArray<NSString *> *cleanableFriends = [NSMutableArray array];
                     for (id f in fillFlags) {
                         if (![f isKindOfClass:NSDictionary.class]) continue;
@@ -16134,7 +16145,7 @@ static BOOL sAFLogFlushScheduled = NO;
                 }
                 // 对齐 Sesame-GR：若 queryUserRanking 返回 allRankingList 超过 20 位，按每 20 位分批调 fillUserFlag 探测后续好友的 canClean 标记
                 NSArray *allRank = [resData[@"allRankingList"] isKindOfClass:NSArray.class] ? resData[@"allRankingList"] : ([dict[@"allRankingList"] isKindOfClass:NSArray.class] ? dict[@"allRankingList"] : nil);
-                if (allRank.count > 20 && ![[NSUserDefaults standardUserDefaults] boolForKey:@"oceanLimitReachedToday"]) {
+                if (allRank.count > 20 && ![[NSUserDefaults standardUserDefaults] boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) {
                     NSMutableArray<NSString *> *extraIds = [NSMutableArray array];
                     for (NSUInteger i = 20; i < allRank.count && extraIds.count < 200; i++) {
                         id f = allRank[i];
@@ -16157,7 +16168,7 @@ static BOOL sAFLogFlushScheduled = NO;
                             double delaySec = 1.2 + batchIndex * 1.5;
                             batchIndex++;
                             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                                if (!self.enableCleanOcean || [[NSUserDefaults standardUserDefaults] boolForKey:@"oceanLimitReachedToday"]) return;
+                                if (!self.enableCleanOcean || [[NSUserDefaults standardUserDefaults] boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) return;
                                 if ([[NSDate date] timeIntervalSince1970] < sOceanRiskCooldownUntil) return;
                                 NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
                                 NSString *rn = [AntForestManager getNumberRandom:15];
@@ -16172,7 +16183,7 @@ static BOOL sAFLogFlushScheduled = NO;
                 NSNumber *canClearFriendSeaToday = resData[@"canClearFriendSeaToday"] ?: resData[@"canCleanFriendSea"] ?: resData[@"canClearFriendSea"] ?: resData[@"canClearSea"];
                 NSInteger todayCleaned = [resData[@"todayCleanCount"] integerValue] ?: [resData[@"cleanedCount"] integerValue] ?: [resData[@"todayCleanedCount"] integerValue];
                 if ((canClearFriendSeaToday && [canClearFriendSeaToday boolValue] == NO) || todayCleaned >= 20) {
-                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"oceanLimitReachedToday"];
+                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:afStatsScopedKey(@"oceanLimitReachedToday")];
                     [self recordStage:[NSString stringWithFormat:@"神奇海洋：服务端确认今日清理好友已达上限（%ld/20 位）", (long)MAX(20, todayCleaned)]];
                     [self oceanStopWithReason:nil];
                 } else {
@@ -17032,8 +17043,8 @@ static BOOL sAFLogFlushScheduled = NO;
                             if (!mine && [bizType isEqualToString:@"fuhuo"]) {
                                 NSDictionary *wbExt = [wb[@"extInfo"] isKindOfClass:NSDictionary.class] ? wb[@"extInfo"] : nil;
                                 if (wbExt && wbExt[@"restTimes"] != nil && [wbExt[@"restTimes"] integerValue] == 0) {
-                                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"autoReviveLimitReachedToday"];
-                                    [NSUserDefaults.standardUserDefaults setInteger:6 forKey:@"autoReviveCount"];
+                                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afStatsScopedKey(@"autoReviveLimitReachedToday")];
+                                    [NSUserDefaults.standardUserDefaults setInteger:6 forKey:afStatsScopedKey(@"autoReviveCount")];
                                     [NSUserDefaults.standardUserDefaults synchronize];
                                 }
                             }
@@ -17289,6 +17300,18 @@ static BOOL sAFLogFlushScheduled = NO;
 // v6.3.9: 暴露给 PortEntry.m 的跨文件静默期判据入口，直接复用同一 static 函数，零逻辑重复。
 - (BOOL)afEnergyPriorityQuietWindow639 { return isEnergyPriorityQuietWindow(); }
 
+// v6.5.8 P1 门禁收口：全局总开关 + 任务总闸 + 能量优先静默期 三件套单一出口。
+//   领奖 timer / 无纸化阅读 timer / 日常任务链统一调本方法，避免两套门禁日后漂移。
+//   口径与旧代码逐条等价：原先各处都是这三行判断，收敛到此不再重复。
+//   注意：①软风控冷却 afSoftRiskCooldownUntil72 是设备级软降温，不属于全局口径，仍留在各模块自身；
+//        ②活跃时段 isWithinTaskActiveHours 是链专属附加门禁，不在本三件套内，链另行判断。
+- (BOOL)afAutomationBaseGateOpen {
+    if (!self.enableGlobalAutomation) return NO;
+    if (!self.enableDailyTasks) return NO;
+    if (isEnergyPriorityQuietWindow()) return NO;
+    return YES;
+}
+
 - (NSString *)quietWindowsDescription {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *w1s = self.quietWindow1Start != nil ? self.quietWindow1Start : ([defaults objectForKey:@"quietWindow1Start"] != nil ? [defaults stringForKey:@"quietWindow1Start"] : @"00:00");
@@ -17340,15 +17363,15 @@ static BOOL sAFLogFlushScheduled = NO;
 
 #pragma mark - LoveTreeDonate (真爱树每日自动攒能量与领奖)
 
-static NSString *const AFLoveTreeDonateDateKey = @"loveTreeDonateDate";
-static NSString *const AFLoveTreeClaimDateKey = @"loveTreeClaimDate";
-static NSString *const AFLoveTreeClaimAttemptDateKey = @"loveTreeClaimAttemptDate";
-static NSString *const AFLoveTreeEligibleDateKey = @"loveTreeEligibleDate";
-static NSString *const AFLoveTreeNoEntryDateKey = @"loveTreeNoEntryDate";
-static NSString *const AFLoveTreeLearnedOpKey = @"loveTreeLearnedOperationType";
-static NSString *const AFLoveTreeLearnedReqKey = @"loveTreeLearnedRequestData";
-static NSString *const AFLoveTreeClaimLearnedOpKey = @"loveTreeClaimLearnedOperationType";
-static NSString *const AFLoveTreeClaimLearnedReqKey = @"loveTreeClaimLearnedRequestData";
+#define AFLoveTreeDonateDateKey afStatsScopedKey(@"loveTreeDonateDate") // v6.5.8 按UID隔离
+#define AFLoveTreeClaimDateKey afStatsScopedKey(@"loveTreeClaimDate") // v6.5.8 按UID隔离
+#define AFLoveTreeClaimAttemptDateKey afStatsScopedKey(@"loveTreeClaimAttemptDate") // v6.5.8 按UID隔离
+#define AFLoveTreeEligibleDateKey afStatsScopedKey(@"loveTreeEligibleDate") // v6.5.8 按UID隔离
+#define AFLoveTreeNoEntryDateKey afStatsScopedKey(@"loveTreeNoEntryDate") // v6.5.8 按UID隔离
+#define AFLoveTreeLearnedOpKey afStatsScopedKey(@"loveTreeLearnedOperationType") // v6.5.8 按UID隔离
+#define AFLoveTreeLearnedReqKey afStatsScopedKey(@"loveTreeLearnedRequestData") // v6.5.8 按UID隔离
+#define AFLoveTreeClaimLearnedOpKey afStatsScopedKey(@"loveTreeClaimLearnedOperationType") // v6.5.8 按UID隔离
+#define AFLoveTreeClaimLearnedReqKey afStatsScopedKey(@"loveTreeClaimLearnedRequestData") // v6.5.8 按UID隔离
 
 static BOOL sLoveTreeProbeRunning = NO;
 static NSTimeInterval sLoveTreeLastCheckAt = 0;

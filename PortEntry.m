@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.7"
+#define AF_VERSION_TAG  @"v6.5.8"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1373,9 +1373,7 @@ static void afAiKitchenMarkDone620(void) {
 
 // v6.2.0 小鸡大厨注入：复用森林首页 H5 bridge（antfarm 场景），与捐蛋同容器。
 static void afRunAiKitchen620(void) {
-    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
-    if (![AntForestManager sharedInstance].enableDailyTasks) return; // v6.3.9：任务总闸联动（关则整组停）
-    if ([[AntForestManager sharedInstance] afEnergyPriorityQuietWindow639]) return; // v6.3.9：静默期只收能量不领奖
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afAiKitchenOn620()) return;
     // 软风控降温期不注入（跨文件 static 依赖，用偏好键）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -1457,9 +1455,7 @@ static void afSportsBundleMarkDone630(NSString *mid) {
                                               forKey:[NSString stringWithFormat:@"afSportsBundleLastDay630_%@_%@", mid, uid]];
 }
 static void afRunSportsBundle630(void) {
-    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
-    if (![AntForestManager sharedInstance].enableDailyTasks) return; // v6.3.9：任务总闸联动（关则整组停）
-    if ([[AntForestManager sharedInstance] afEnergyPriorityQuietWindow639]) return; // v6.3.9：静默期只收能量不领奖
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afSportsBundleOn630()) return;
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
     id controller = findAnyForestController();
@@ -1557,9 +1553,7 @@ static NSString *afExtLabel640(NSString *mid) {
     return mid;
 }
 static void afRunExtClaim640(void) {
-    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
-    if (![AntForestManager sharedInstance].enableDailyTasks) return; // v6.3.9：任务总闸联动（关则整组停）
-    if ([[AntForestManager sharedInstance] afEnergyPriorityQuietWindow639]) return; // v6.3.9：静默期只收能量不领奖
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
@@ -1622,9 +1616,7 @@ static void afRunExtClaim640(void) {
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
-    if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8：全局总开关联动（关则整组停）
-    if (![AntForestManager sharedInstance].enableDailyTasks) return; // v6.3.9：任务总闸联动（关则整组停）
-    if ([[AntForestManager sharedInstance] afEnergyPriorityQuietWindow639]) return; // v6.3.9：静默期只收能量不领奖
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afDonateOn61()) return;
     // 联动阶段1软降温：读同一个 key，限流期不注入（避免跨文件 static 依赖）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -1888,7 +1880,7 @@ static BOOL afSleepOn61(void) {
 static void afSleepDecision61(NSString *scene, NSString *result, NSString *reason) {
     if (!scene.length) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSString *key = [@"afSleepDecision61_" stringByAppendingString:afSleepDate61()];
+    NSString *key = afPortStatsScopedKey([@"afSleepDecision61_" stringByAppendingString:afSleepDate61()]);
     NSMutableArray *arr = [[d arrayForKey:key] mutableCopy] ?: [NSMutableArray array];
     [arr addObject:[NSString stringWithFormat:@"%@ | %@ | %@", scene, result, (reason.length ? reason : @"-")]];
     if (arr.count > 120) [arr removeObjectsInRange:NSMakeRange(0, arr.count - 120)];
@@ -1934,7 +1926,7 @@ static void afSleepSkip61(NSString *why) {
     // 睡眠时段 20:00~次日07:59；白天 08:00~19:59 完全不动。
     if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
     NSString *day518 = afSleepDate61();
-    NSString *dk518 = [NSString stringWithFormat:@"afChickenSleep518_%@", day518];
+    NSString *dk518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518]);
     if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，静默跳过发包
         return;
     }
@@ -1952,8 +1944,8 @@ static void afSleepSkip61(NSString *why) {
     if ([gid518 isEqualToString:@"(null)"]) gid518 = @"";
     NSString *space518 = [NSString stringWithFormat:@"%@", own518[@"spaceType"] ?: (data518[@"spaceType"] ?: @"")];
     if ([space518 isEqualToString:@"(null)"]) space518 = @"";
-    if (!space518.length) space518 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveSpace522"] ?: @"";
-    if (!gid518.length) gid518 = [NSUserDefaults.standardUserDefaults stringForKey:@"afLoveGroup522"] ?: @"";
+    if (!space518.length) space518 = [NSUserDefaults.standardUserDefaults stringForKey:afPortStatsScopedKey(@"afLoveSpace522")] ?: @"";
+    if (!gid518.length) gid518 = [NSUserDefaults.standardUserDefaults stringForKey:afPortStatsScopedKey(@"afLoveGroup522")] ?: @"";
     BOOL family518 = (gid518.length > 0) || [space518 isEqualToString:@"ChickFamily"];
     NSString *url518 = self.manorH5Url.length ? self.manorH5Url : [self effectiveUrlForBridge:b518];
     if (!url518.length) url518 = @"https://66666674.h5app.alipay.com/www/index.html";
@@ -1993,13 +1985,13 @@ static void afSleepSkip61(NSString *why) {
     if ([space522 isEqualToString:@"(null)"]) space522 = @"";
     NSString *gid522 = [NSString stringWithFormat:@"%@", d522[@"groupId"] ?: (own522[@"groupId"] ?: @"")];
     if ([gid522 isEqualToString:@"(null)"]) gid522 = @"";
-    if (space522.length) [u522 setObject:space522 forKey:@"afLoveSpace522"];
-    if (gid522.length) [u522 setObject:gid522 forKey:@"afLoveGroup522"];
+    if (space522.length) [u522 setObject:space522 forKey:afPortStatsScopedKey(@"afLoveSpace522")];
+    if (gid522.length) [u522 setObject:gid522 forKey:afPortStatsScopedKey(@"afLoveGroup522")];
     if (nt522) {
         id cs522 = nt522[@"canSleep"];
         BOOL can522 = [cs522 respondsToSelector:@selector(boolValue)] ? [cs522 boolValue] : YES;
-        [u522 setBool:can522 forKey:@"afLoveCanSleep522"];
-        [u522 setObject:afSleepDate61() forKey:@"afLoveCanSleepDay522"];
+        [u522 setBool:can522 forKey:afPortStatsScopedKey(@"afLoveCanSleep522")];
+        [u522 setObject:afSleepDate61() forKey:afPortStatsScopedKey(@"afLoveCanSleepDay522")];
     }
 }
 
@@ -4173,6 +4165,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【P0 业务去重按账号隔离】v6.5.8 把此前跨账号共用的每日业务状态/去重 key 全部按 UID 隔离：浇水(waterDaily*)、复活(autoRevive*/reviveRobFlagScan*)、海洋(oceanCleaned*/oceanLimitReachedToday)、保护地动物(todayAnimalEnergyCollectedDate/animal_日期_code)、光盘(ecoLifeDoneDate/ecoLifeDish*ImageId)、活力任务(vitality_task_cache_date/vitality_daily_*)、庄园答题签到(lastManorAnswerDate/lastManorSignDate)、庄园状态缓存(antforest_lastManor*)、寻宝地区码、真爱树(9个key)、小鸡睡觉(afChickenSleep518/决策日志/家庭信息522)、无纸化阅读登录态(token/cookie/authCode/day/done)。读写两端成对挂 UID，切号时一并重置对应 static/ivar 内存缓存（动物集合/活力任务/光盘/庄园/今日已睡），彻底解决“切号后新号读到旧号已完成标记而跳过任务”。注意：软风控冷却、用户开关设置、设备级 key 保持不动，发包判据/风控口径零改动。",
+                @"【P1 门禁单一出口】v6.5.8 抽出公共门禁 afAutomationBaseGateOpen（全局总开关+任务总闸+能量优先静默期三件套），4组领奖 timer、无纸化阅读 timer、三级日常任务链统一调用，避免两套门禁日后漂移。口径逐条等价：领奖原本就是这三件套；无纸化阅读原本只有全局+总闸两道，本次补齐静默期（收紧不放松）；链的活跃时段 isWithinTaskActiveHours 作为链专属附加门禁保留。软风控设备级冷却仍是各模块自身判断，不在三件套内。零行为放宽、风控口径不变。",
                 @"【全局自动化总开关】主面板左上角新增电源按钮，关闭后包括收取、后台循环、定时任务与真后台保活全部停止；开启时震动反馈并给出提示。",
                 @"【定时关闭全局自动化】默认每日 23:00 到点自动关闭全局开关并停掉真后台；设置页可开关、改时刻并查看最近执行日期；四列开关第三列也可操作。",
                 @"【日常任务总闸】12 项日常任务增加独立总闸（默认开启，保持原有行为）；关闭时任务一律不发请求，设置页顶部提示卡会变成橙色，点一下直接开启。",
@@ -8012,7 +8006,7 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 1) {
         AntForestManager *mgr = AntForestManager.sharedInstance;
-        NSArray *todayRevived = [[NSUserDefaults standardUserDefaults] arrayForKey:@"autoReviveSuccessFriendsToday"];
+        NSArray *todayRevived = [[NSUserDefaults standardUserDefaults] arrayForKey:afPortStatsScopedKey(@"autoReviveSuccessFriendsToday")]; // v6.5.8 按UID隔离,与写入端一致
         return [NSString stringWithFormat:@"当前：%@ · 生效时段 %@–%@（支持跨午夜）· 每日最多 %ld 位 · 今日已成功复活 %lu 位。\n只复活好友即将过期的能量球，不受任务总闸和静默时段影响，只受账号风控约束。",
                 mgr.enableAutoRevive ? @"已开启" : @"已关闭", [self startTimeString], [self endTimeString],
                 (long)[self limitValue], (unsigned long)([todayRevived isKindOfClass:NSArray.class] ? todayRevived.count : 0)];
@@ -8601,8 +8595,8 @@ static void initializeManager(void) {
     manager.manorHireMinFoodStock = manorHireMinFoodInit;
     manager.enableLoveTreeDonate = [defaults objectForKey:@"enableLoveTreeDonate"] ? [defaults boolForKey:@"enableLoveTreeDonate"] : YES;
     manager.enableLoveTreeAutoClaim = [defaults objectForKey:@"enableLoveTreeAutoClaim"] ? [defaults boolForKey:@"enableLoveTreeAutoClaim"] : YES;
-    manager.loveTreeLearnedOperationType = [defaults stringForKey:@"loveTreeLearnedOperationType"];
-    manager.loveTreeLearnedRequestData = [defaults stringForKey:@"loveTreeLearnedRequestData"];
+    manager.loveTreeLearnedOperationType = [defaults stringForKey:afPortStatsScopedKey(@"loveTreeLearnedOperationType")];
+    manager.loveTreeLearnedRequestData = [defaults stringForKey:afPortStatsScopedKey(@"loveTreeLearnedRequestData")];
     manager.enableAutoAIFish = [defaults objectForKey:@"enableAutoAIFish"] ? [defaults boolForKey:@"enableAutoAIFish"] : YES;
     manager.enableAutoDodoTasks = [defaults objectForKey:@"enableAutoDodoTasks"] ? [defaults boolForKey:@"enableAutoDodoTasks"] : YES;
     manager.enableAutoFarmTasks = [defaults objectForKey:@"enableAutoFarmTasks"] ? [defaults boolForKey:@"enableAutoFarmTasks"] : YES;

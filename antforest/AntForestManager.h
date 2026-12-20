@@ -348,6 +348,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSString *)quietWindowsDescription;
 - (void)resetQuietWindowsToDefault;
 - (BOOL)afEnergyPriorityQuietWindow639; // v6.3.9: 供 PortEntry 跨文件复用静默期判据（内部即 isEnergyPriorityQuietWindow）
+- (BOOL)afAutomationBaseGateOpen; // v6.5.8 P1: 全局总开关+任务总闸+静默期三件套统一门禁，链与领奖timer单一出口
 @end
 
 @interface AntForestManager (AntVillage)

@@ -12,9 +12,9 @@
 static NSString *const kBRAppId   = @"2021003114652763";
 static NSString *const kBRVersion = @"0.2.2410251510.53";
 static NSString *const kBRHost    = @"https://m.zhangwenwh.com/api";
-static NSString *const kBRTokenKey = @"afBookReadToken";
-static NSString *const kBRDayKey   = @"afBookReadDay";
-static NSString *const kBRDoneKey  = @"afBookReadDone";
+#define kBRTokenKey BRScopedKey(@"afBookReadToken") // v6.5.8 按UID隔离登录态
+#define kBRDayKey BRScopedKey(@"afBookReadDay") // v6.5.8 按UID隔离登录态
+#define kBRDoneKey BRScopedKey(@"afBookReadDone") // v6.5.8 按UID隔离登录态
 
 // ── 多开/换号隔离 + 每本书的阅读进度 ────────────────────────────────
 // 阅读网关只给“没读过能量”的章节算进度，重读老章节是 0 收益。
@@ -189,7 +189,7 @@ static NSString *BRUserAgent(void) {
 // 16:38 那份 fix160 日志里，章节请求 /book/chapter?chapter_id=2949100003、上报 /user/updateWel
 // 全都发出去了，一个 Bearer 都没有，用户翻页翻得很正常 —— 说明"必须有 token"这个前提就是错的。
 // 所以这里把页面 Cookie 存下来，自己的请求原样带上，不再等 token。
-static NSString *const kBRCookieKey = @"afBookReadCookie";
+#define kBRCookieKey BRScopedKey(@"afBookReadCookie") // v6.5.8 按UID隔离登录态
 // 芝麻粒每次请求都带 alipayminimark（AlipayMiniMarkHelper 取的），空着也能登，但带上更稳
 static NSString *gBRMiniMark = nil;
 
@@ -771,7 +771,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             token = nil;
         } else {
         if (!authCode.length) {
-            authCode = [[NSUserDefaults standardUserDefaults] stringForKey:@"afBookReadAuthCode"];
+            authCode = [[NSUserDefaults standardUserDefaults] stringForKey:BRScopedKey(@"afBookReadAuthCode")];
         }
         if (!authCode.length) {
             // 页面其实一直在发 Bearer，只是这一轮还没轮到抓包回调；别再教用户"去打开一次小程序"
@@ -799,7 +799,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         }
         token = tk;
         [self saveToken:token];
-        [[NSUserDefaults standardUserDefaults] setObject:authCode forKey:@"afBookReadAuthCode"];
+        [[NSUserDefaults standardUserDefaults] setObject:authCode forKey:BRScopedKey(@"afBookReadAuthCode")];
         BRLog(@"无纸化阅读 · 登录成功，token 已缓存");
         }
         }
@@ -1030,8 +1030,8 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
 //   不依赖任何页面 webview；没有缓存登录态时会打一条低频日志后返回，等进一次阅读页抓登录态。
 - (void)runFromHomeLoop {
     if (![self enabled]) return;
-    AntForestManager *gateMgr = [AntForestManager sharedInstance];
-    if (!gateMgr.enableGlobalAutomation || !gateMgr.enableDailyTasks) return;
+    // v6.5.8 P1 门禁收口：接入三件套单一出口（全局+总闸+静默），静默期不再上报，风控口径收紧不放松。
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;
     if ([self doneToday]) return;
     if (gBRRunning) return; // 页面流程正在跑，避免重复
     // 没有任何登录态：低频日志提示后返回（不进页面拿不到，符合 iOS 能力边界）
