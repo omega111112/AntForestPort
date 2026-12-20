@@ -360,8 +360,11 @@ static id BRJSON(NSString *text) {
                 [AFBookRead pokeFirstBook:webView];
             }
             [AFBookRead grabPageCookie:webView];
-            if (d <= 16.0) {
-                [AFBookRead dumpWebViewCookies:^(NSString *ck) {
+            // v6.5.4：独立 Cookie 罐要在页面跑完首页 API / 点开书之后才会写入阅读站登录态。
+            // 老逻辑只在 0.6/5/15 秒读一次（那时还没有），后面再也不读。现在在 45/90 秒
+            // （点过第一本书之后）再各读一次，给登录态落罐留出时间。
+            if (d <= 16.0 || d == 45.0 || d == 90.0) {
+                [AFBookRead dumpWebViewCookiesInWebView:webView completion:^(NSString *ck) {
                     if (!ck.length || gBRStartedForPage) return;
                     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                         BOOL ok = [[AFBookRead shared] cookieValid];
@@ -410,12 +413,32 @@ static id BRJSON(NSString *text) {
     }
 }
 
-// 把页面 document.cookie 抄下来（这个网关就靠它，token 是次要的）
 // 小程序页是 WKWebView，document.cookie 看不到 HttpOnly 的那些，真正的登录态在
-// WKWebsiteDataStore 的 httpCookieStore 里。直接从那儿读，别猜。
-+ (void)dumpWebViewCookies:(void (^)(NSString *cookie))completion {
+// WKWebsiteDataStore 的 httpCookieStore 里。
+// v6.5.4 修复：支付宝小程序用的是它自己独立的 WKWebsiteDataStore（非 defaultDataStore），
+// 之前读 defaultDataStore 只拿到支付宝主站的 Cookie，没有阅读站域名（日志里 384 个 Cookie
+// 全都不是 zhangwenwh）。现在优先从传入 webview 自身的 configuration.websiteDataStore 读，
+// 那里才有阅读站的 HttpOnly Cookie；读不到才退回 defaultDataStore。
++ (void)dumpWebViewCookiesInWebView:(id)webView completion:(void (^)(NSString *cookie))completion {
     if (@available(iOS 11.0, *)) {
-        WKHTTPCookieStore *store = WKWebsiteDataStore.defaultDataStore.httpCookieStore;
+        // 小程序容器可能是 WKWebView 的子类或自定义封装，用 respondsToSelector + KVC 兜底取 configuration，
+        // 不写死 [webView configuration] 直接调用，避免自定义类没暴露属性时崩溃。
+        WKHTTPCookieStore *store = nil;
+        id cfgObj = nil;
+        if ([webView respondsToSelector:@selector(configuration)]) {
+            cfgObj = ((id (*)(id, SEL))objc_msgSend)(webView, @selector(configuration));
+        }
+        if (!cfgObj) {
+            @try { cfgObj = [webView valueForKey:@"configuration"]; } @catch (__unused NSException *e) { cfgObj = nil; }
+        }
+        if (cfgObj && [cfgObj respondsToSelector:@selector(websiteDataStore)]) {
+            id ds = ((id (*)(id, SEL))objc_msgSend)(cfgObj, @selector(websiteDataStore));
+            if ([ds isKindOfClass:WKWebsiteDataStore.class] && [ds respondsToSelector:@selector(httpCookieStore)]) {
+                store = ((id (*)(id, SEL))objc_msgSend)(ds, @selector(httpCookieStore));
+            }
+        }
+        BOOL usedOwnStore = (store != nil);
+        if (!store) store = WKWebsiteDataStore.defaultDataStore.httpCookieStore;
         [store getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
             NSMutableArray *pairs = [NSMutableArray array];
             NSMutableArray *names = [NSMutableArray array];
@@ -430,15 +453,16 @@ static id BRJSON(NSString *text) {
                 BOOL changed = ![ck isEqualToString:BRStoredCookie() ?: @""];
                 BRSetCookie(ck);
                 if (changed) {
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 从 WebView Cookie 罐读到 %lu 个（%@）",
-                           (unsigned long)pairs.count, [names componentsJoinedByString:@","]]);
+                    BRLog([NSString stringWithFormat:@"无纸化阅读 · 从%@Cookie 罐读到 %lu 个（%@）",
+                           usedOwnStore ? @"小程序独立" : @"默认", (unsigned long)pairs.count, [names componentsJoinedByString:@","]]);
                 }
             } else {
                 static NSTimeInterval lastDump = 0;
                 NSTimeInterval now = [NSDate date].timeIntervalSince1970;
                 if (now - lastDump > 45) {
                     lastDump = now;
-                    BRLog([NSString stringWithFormat:@"无纸化阅读 · WebView Cookie 罐里没有阅读站 Cookie（总共 %lu 个 Cookie）", (unsigned long)cookies.count]);
+                    BRLog([NSString stringWithFormat:@"无纸化阅读 · %@Cookie 罐里没有阅读站 Cookie（总共 %lu 个 Cookie）",
+                           usedOwnStore ? @"小程序独立" : @"默认", (unsigned long)cookies.count]);
                 }
             }
             if (completion) completion(ck);

@@ -3,8 +3,9 @@
 //  AntForestPort (v6.5.3 移植)
 //
 //  无纸化阅读：直连第三方网关 m.zhangwenwh.com/api，上报阅读时长换森林绿色能量。
-//  不走支付宝 RPC。登录态（Cookie/token）由阅读小程序页面抓取并缓存，
-//  首页后台循环用缓存登录态直接跑；token 失效时需再进一次阅读页刷新。
+//  不走支付宝 RPC。登录态（Cookie/token）由阅读小程序页面抓取并缓存：
+//  v6.5.4 起优先从小程序 webview 自己的 websiteDataStore Cookie 罐读取（HttpOnly 登录态在这里），
+//  首页后台循环用缓存登录态直接跑；Cookie 失效时需再进一次阅读页刷新。
 //
 
 #import <Foundation/Foundation.h>

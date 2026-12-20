@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.3"
+#define AF_VERSION_TAG  @"v6.5.4"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4226,6 +4226,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【删除小镇领奖】v6.5.2 按用户要求移除小镇领奖(town)整个模块：脚本分支、mods注册、日志标签映射、设置页文案全部删除；小镇与蚂蚁保障共用的开关 afEnableExtClaim640 保留给蚂蚁保障独占，错峰由0/8/16调整为0/8秒。蚂蚁保障/芝麻会员两模块及其判据/门禁/去重逻辑零改动。",
                 @"【日志分类补齐领奖模块】v6.5.2 修复运动/商家/蚂蚁保障/芝麻会员日志落“系统”类：归类函数补关键词——运动/商家/运动币/积分球/保障/安心豆/芝麻/炼金归“任务”。仅改日志归类，不影响任何功能逻辑。",
                 @"【新增无纸化阅读】v6.5.3 移植自 Sesame 系上游(Android ReadForestTask/iOS AFBookRead)：直连阅读网关 m.zhangwenwh.com/api 上报阅读时长换森林绿色能量，不走支付宝RPC。登录态由阅读小程序页抓取(Cookie/localStorage/authCode)并缓存，进一次页面后首页后台每30分钟用缓存登录态自动跑，满额150g停。独立开关默认关、需真机验证，并接入全局总开关+任务总闸+静默期三道门禁；游戏收益并入统一记账入口(AFBookRead 通过 addPlayEnergy 桥接 afAddPlayEnergy61)。补齐 AFBookRead.h、去 AFCompat/AFNoteExtraEnergy 依赖。参照 GitHub 上游实现，不放宽风控。",
+                @"【无纸化阅读登录态修复】v6.5.4 修复“进了阅读小程序但一直抓不到登录态”：旧版从 WKWebsiteDataStore.defaultDataStore 读 Cookie，那里只有支付宝主站 Cookie（384 个里没有阅读站域名），而阅读站 HttpOnly 登录态实际在小程序 webview 自己的 configuration.websiteDataStore 里。现优先从传入 webview 的独立 Cookie 罐读（动态取 configuration 兼容自定义容器，取不到才退回默认罐），并把读取时机从仅 0.6/5/15 秒扩展到点过第一本书后的 45/90 秒再各读一次；日志标注“小程序独立/默认”罐来源便于验证。门禁/发包判据/风控零改动。",
                 @"【首页触发门槛修复】v6.4.4 修复 v6.4.3 诊断看不到、小鸡到点不睡的真正根因：旧版“首页触发”与睡觉触发被埋在 finishForestHomeStart 内，而该函数依赖 ForestHomeStartKey（仅“自动收取/自动浇水”开启时才设置）；两开关都关的用户进森林首页时函数第一行即 return，既不打诊断也不尝试睡觉。现把触发/诊断移到 portViewDidAppear 的本人森林首页命中分支（无收能量开关门槛），进首页即打诊断并尝试睡觉；时段/模块开关/今日已睡等门禁与发包逻辑全部不变。",
                 @"【偷取能量开关解耦】v6.4.5 按用户要求让“偷取能量/自动收取”开关只管收能量，不再聚合12项日常任务：此前日常任务串行链嵌在收能量主循环函数内，入口/链内4处门禁/定时器启停全看 enableAutoCollect，关掉偷取能量会连日常任务一起停。现改为——函数入口“收能量与任务总闸都关才早退”、链内4处门禁改用 enableDailyTasks（任务总闸）、主循环定时器在“收能量或任务任一开”时启动、关偷取能量时只要任务总闸还开就不停定时器、开任务总闸独立启动定时器。收能量发包门禁/静默期/风控/全局开关全部不变；现在关掉偷取能量只停收能量，日常任务照常跑。",
                 @"【设置页修复】v6.0.2 修复部分开关不显示导致设置页空白的问题。",
