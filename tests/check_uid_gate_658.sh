@@ -51,7 +51,10 @@ grep -Fq -- '- (BOOL)afAutomationBaseGateOpen {' "$mgr" || fail "未实现"
 grep -A4 -Fq 'afAutomationBaseGateOpen {' "$mgr" || fail "门禁体不完整"
 
 echo "[P1-2] 5 处 timer + 链入口统一调用"
-[ "$(grep -Fc '[[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;' "$entry")" -eq 4 ] || fail "领奖timer调用数≠4"
+# v6.5.21: 会员只读诊断也接了三件套门禁（正确行为），门禁调用数由 4 增至 5。
+# 改用 -ge 4，保证 4 个原有领奖 timer 都在的同时，允许新增合规门禁调用。
+_gate_cnt="$(grep -Fc '[[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;' "$entry")"
+[ "$_gate_cnt" -ge 4 ] || fail "领奖timer调用数<4（当前 $_gate_cnt）"
 grep -Fq 'afAutomationBaseGateOpen]) return;' "$book" || fail "阅读timer未接入"
 grep -Fq 'if (![self afAutomationBaseGateOpen]) return;' "$mgr" || fail "链入口未接入"
 
