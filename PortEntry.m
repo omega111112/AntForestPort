@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.17"
+#define AF_VERSION_TAG  @"v6.5.18"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2742,6 +2742,9 @@ static void installEarnEnergyCollector(id controller) {
 // v6.4.0: 日常任务状态看板（只读诊断页，对齐薛宇航 3.3.2）
 @interface AFDailyTaskStatusPanel : UIViewController
 @property (nonatomic, strong) UITextView *statusTextView;
+// v6.5.18: 任务 chip 网格容器 + 定时刷新（切号/新日志后实时更新，纯展示不发包）
+@property (nonatomic, strong) UIStackView *taskGridHost6518;
+@property (nonatomic, strong) NSTimer *dailyRefreshTimer6518;
 @end
 
 @interface AntForestSchedulePanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -4295,6 +4298,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【进度条与拖拽修复】v6.5.16 修复两处：① 进度条一直卡在“全局自动化已关闭”——v6.5.15 误读了一个从未写入的 key（afEnableGlobalAutomation，恒为 NO），改为读真实属性 enableGlobalAutomation（启动时已从正确 key 恢复、默认开），进度条现按真实调度状态刷新。② 设置页卡片长按拖不动却弹“已保存”——长按手势 allowableMovement 原为 30pt，手指稍移即 Failed、还没走到换位判定就结束；放大到 CGFLOAT_MAX，并让卡片拖动时实时跟随手指、命中判定改用视觉中心、只有真正换位才保存并提示。两项均为纯 UI/显示层修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，覆盖更新不会丢失、无需重拖。",
                 @"【拖拽换位根因修复】v6.5.17 修复“开关长按能提起但滑动换不了位、松手回原位”：真正根因是长按手势被 UIScrollView 的 pan 抢占而转 Cancelled，卡片还没走到换位判定就被复位。改为长按成立即暂时禁用 scrollView pan（松手/取消恢复，短按滑动仍可正常滚动列表）；命中判定改用手指在 contentView 的坐标、去掉被重复计入的 dy；换位改为即时重建约束并重置位移基准，避免控制器动画中间态与跳动。纯 UI 手势修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，不会因覆盖更新丢失。",
                 @"【三模块发包只读诊断】v6.5.17 应要求临时加入只读诊断（标记“🔍诊断6517”，验证后删除）：在串行链调度决策、农场/海洋任务/海洋清理/庄园日常各入口记录 runMode、今日是否已完成、门禁、各开关与 bridge 绑定、是否进入链，用于确认森林首页后台这三个独立模块是否真的被调度与发包。仅记录状态、不发包、不改任何判据与门禁。",
+                @"【四项最优修复】v6.5.18：① 删除全部 🔍诊断6517 只读诊断（新号日志已验证农场/海洋/庄园独立日常在森林首页后台能跑、诊断任务完成）。② 进度条切号后一直卡“等待本轮日常链启动”——切号会清空内存 static，而这些只在链调度时才从新号 scoped key 重载；进度条定时器先读到空值且不自愈。改为读 static 前惰性重载当前 UID 的 scoped key，切号后立刻显示新号真实状态。③ 设置页卡片长按能提起但换不了位——旧判定取“手指下方最后一张卡片”且不以被拖卡片为锚点，往下拖却往上换、重建约束后又换回，反复拉锯。改为“手指落在哪张卡片就换到哪”，用 exchange 交换，交换后手指落在被拖卡片自身被跳过，拉锯消除。④ 日常任务状态看板切号串号——原来扫全局日志判定完成，日志不带 UID，旧号日志算到新号；改为 addLog 写日志时旁路按 UID+日期打标记（日志正文零改动），看板读标记并加 5 秒定时刷新，清日志时一并清标记；首次进入做一次性历史兼容扫日志补标，避免旧任务变灰。四项均为纯展示/记账/UI 层，不发包、不改任何功能判据与风控。",
             ]
         },
         @{
@@ -5203,24 +5207,35 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             CGFloat newY = MIN(maxY, scrollY + 14);
             [sv setContentOffset:CGPointMake(0, newY) animated:NO];
         }
-        // v6.5.17: 命中判定直接用手指在 contentView 的 y 与各卡片 frame 中点比较。
-        //   原实现 fingerCenterY = CGRectGetMidY(moving.frame) + dy 把位移算了两次
-        //   （moving.frame 已含 transform 平移），判定飘移导致几乎换不了位。
+        // v6.5.18 换位根因修复（前三版都没修到点上）：
+        //   旧判定 `if (loc.y >= CGRectGetMidY(cand.frame)) targetIdx = i` 取"手指下方最后一张卡片"，
+        //   却跳过 moving 自身、又不以 moving 为锚点 → 往下拖 10pt 会命中 moving 上方所有卡片，
+        //   targetIdx 落到 moving 上面那张：往下拖却往上换，方向天然反了。重建约束后 frame 变化，
+        //   下一帧再把刚换的位置换回来，反复拉锯，松手看起来就是"回原位"。
+        //   新判定改为"手指当前落在哪张（非 moving）卡片的 frame 范围内"就换到哪：
+        //   交换后 moving 占据手指所在位置，下一帧手指落在 moving 自身被跳过 → 不再触发，拉锯消除。
+        //   用 exchange 而非 remove+insert，避免下标偏移错乱。
         NSInteger currentIdx = (NSInteger)[self.settingsCards indexOfObject:moving];
-        NSInteger targetIdx = currentIdx;
-        for (NSInteger i = 0; i < (NSInteger)self.settingsCards.count; i++) {
-            UIView *cand = self.settingsCards[i];
-            if (cand == moving) continue;
-            if (loc.y >= CGRectGetMidY(cand.frame)) targetIdx = i;
+        NSInteger targetIdx = NSNotFound;
+        if (currentIdx >= 0) {
+            for (NSInteger i = 0; i < (NSInteger)self.settingsCards.count; i++) {
+                UIView *cand = self.settingsCards[i];
+                if (cand == moving) continue;
+                CGRect cf = cand.frame;
+                if (loc.y >= CGRectGetMinY(cf) && loc.y <= CGRectGetMaxY(cf)) {
+                    targetIdx = i;
+                    break;
+                }
+            }
         }
-        if (targetIdx != currentIdx && targetIdx >= 0 && targetIdx < (NSInteger)self.settingsCards.count) {
-            [self.settingsCards removeObjectAtIndex:currentIdx];
-            [self.settingsCards insertObject:moving atIndex:targetIdx];
+        // 手指落在移动卡片自身或卡片间隙时不换位（这是稳定态，切勿用"最近卡片"兜底，否则又拉锯）。
+        if (targetIdx != NSNotFound && targetIdx != currentIdx && targetIdx >= 0 && targetIdx < (NSInteger)self.settingsCards.count) {
+            [self.settingsCards exchangeObjectAtIndex:currentIdx withObjectAtIndex:targetIdx];
             self.didReorder6516 = YES;
-            // v6.5.17: 即时重建约束（不用 0.2s 动画），避免动画中间态 frame 干扰后续命中判定
+            // 即时重建约束（不用动画），避免动画中间态 frame 干扰判定；复位平移让 moving 落到新约束位。
             [self rebuildSettingsOrderConstraintsAnimated:NO];
-            // 复位平移、并把两个基准点重置到当前手指位置，避免叠加旧位移产生跳动
             moving.transform = CGAffineTransformMakeScale(1.035, 1.035);
+            // 重置两个基准点到当前手指位置，避免叠加旧位移产生跳动。
             self.dragStartPoint = loc;
             self.dragStartScreenPoint = screenLoc;
         }
@@ -6366,6 +6381,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         AntForestManager *manager = [AntForestManager sharedInstance];
         [manager.logRecord removeAllObjects];
         [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"logRecord"];
+        // v6.5.18: 清日志时一并清当天看板标记（不动统计克数）。
+        [manager afClearDailyDoneMap6518ForDay:nil];
         manager.todayCollectedEnergy = 0;
         manager.totalCollectedEnergy = 0;
         // v6.0.0: 同时清 scoped key, 否则切号隔离后清空无效/回弹。
@@ -6417,6 +6434,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     AntForestManager *manager = [AntForestManager sharedInstance];
     [manager.logRecord removeAllObjects];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"logRecord"];
+    // v6.5.18: 清日志时一并清当天看板标记（纯展示记账，语义与日志一致，不动统计克数）。
+    [manager afClearDailyDoneMap6518ForDay:nil];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [self resetLogReadingState];
     [manager notifyActiveH5PageToRefresh];
@@ -8505,19 +8524,33 @@ static UIView *afDailyChip6514(NSString *title, BOOL on, BOOL showCheck) {
     return chip;
 }
 // 依据当天运行日志判定 15 项日常任务今日是否跑过（v6.5.14 新增 无纸化阅读/捐蛋/捐步）。
+// v6.5.18: 改读按 UID+日期隔离的旁路标记（addLog 写日志时同步打标），切号不再串号；日志正文零改动。
 static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     AntForestManager *mgr = AntForestManager.sharedInstance;
     NSString *today = afDailyTaskTodayString640();
-    NSMutableArray<NSString *> *todayBodies = [NSMutableArray array];
-    for (id obj in mgr.logRecord) {
-        NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
-        if (!raw.length || ![raw hasPrefix:today]) continue;
-        NSRange nl = [raw rangeOfString:@"\n"];
-        [todayBodies addObject:(nl.location != NSNotFound ? [raw substringFromIndex:nl.location + 1] : raw)];
+    // 15 项关键词（与 AntForestManager.m 的 afDailyDoneKeywords6518 一一对应）。
+    NSArray<NSString *> *keywords = @[@"能量雨", @"打地鼠", @"蚂蚁庄园", @"芭芭农场", @"金豆", @"保护地", @"海洋",
+                                      @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"无纸化阅读", @"捐蛋", @"捐步"];
+    // 读当前 UID + 今天的标记字典。
+    NSMutableDictionary *doneMap = [[mgr afDailyDoneMap6518ForDay:today] mutableCopy] ?: [NSMutableDictionary dictionary];
+    // 历史兼容：若该 UID 今天尚无标记（升级前的旧日志没经过旁路打标），首次用旧逻辑扫一次日志补标，
+    //   避免当前已完成任务突然全变灰。补完写入该 UID 的 scoped key，下次直接走旁路标记。
+    if (doneMap.count == 0) {
+        NSMutableDictionary *backfill = [NSMutableDictionary dictionary];
+        for (id obj in mgr.logRecord) {
+            NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
+            if (!raw.length || ![raw hasPrefix:today]) continue;
+            NSRange nl = [raw rangeOfString:@"\n"];
+            NSString *body = (nl.location != NSNotFound ? [raw substringFromIndex:nl.location + 1] : raw);
+            for (NSString *kw in keywords) if ([body containsString:kw]) backfill[kw] = @(YES);
+        }
+        if (backfill.count) {
+            [mgr afSetDailyDoneMap6518ForDay:today map:backfill];
+            doneMap = backfill;
+        }
     }
     BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
-        for (NSString *b in todayBodies) if ([b containsString:kw]) return YES;
-        return NO;
+        return [doneMap[kw] boolValue];
     };
     NSArray<NSArray<NSString *> *> *defs = @[
         @[@"能量雨",     @"能量雨"],
@@ -8624,13 +8657,14 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     AntForestManager *mgr = AntForestManager.sharedInstance;
 
     // 1. 小标题 + 15 项任务 chip（3 列网格，完成后显示 ✓）
+    // v6.5.18: chip 网格放进独立容器，支持定时刷新（切号/新日志后实时更新，纯展示）。
     [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况")];
-    NSMutableArray *taskChips = [NSMutableArray array];
-    NSArray<NSDictionary *> *items = afDailyTaskItems();
-    for (NSDictionary *it in items) {
-        [taskChips addObject:afDailyChip6514(it[@"name"], [it[@"done"] boolValue], YES)];
-    }
-    afAddChipGrid6514(root, taskChips, 3);
+    UIStackView *taskHost = [[UIStackView alloc] init];
+    taskHost.axis = UILayoutConstraintAxisVertical;
+    taskHost.spacing = 8;
+    self.taskGridHost6518 = taskHost;
+    [root addArrangedSubview:taskHost];
+    [self rebuildTaskGrid6518];
 
     // 2. 小标题 + 能量四开关 chip（4 列，开=绿底、关=灰底，不带 ✓）
     [root addArrangedSubview:afDailySectionTitle6514(@"能量")];
@@ -8695,6 +8729,35 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     ]];
     // 为底部固定的“复制”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
     scrollView.contentInset = UIEdgeInsetsMake(0, 0, 80, 0);
+    // v6.5.18: 任务状态 5 秒定时刷新（纯展示、读 scoped 标记，零发包）。
+    self.dailyRefreshTimer6518 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(rebuildTaskGrid6518) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.dailyRefreshTimer6518 forMode:NSRunLoopCommonModes];
+}
+
+// v6.5.18: 重建 15 项任务 chip 网格（只在状态签名变化时重绘，避免每秒影响布局）。
+- (void)rebuildTaskGrid6518 {
+    UIStackView *host = self.taskGridHost6518;
+    if (!host) return;
+    NSArray<NSDictionary *> *items = afDailyTaskItems();
+    // 用当前完成状态做签名，状态没变就不重绘，避免不必要的 UI 抖动。
+    NSMutableString *sig = [NSMutableString string];
+    for (NSDictionary *it in items) [sig appendFormat:@"%@%@", it[@"name"], [it[@"done"] boolValue] ? @"1" : @"0"];
+    if ([host.accessibilityIdentifier isEqualToString:sig]) return;
+    host.accessibilityIdentifier = sig;
+    for (UIView *v in [host.arrangedSubviews copy]) {
+        [host removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    NSMutableArray *taskChips = [NSMutableArray array];
+    for (NSDictionary *it in items) {
+        [taskChips addObject:afDailyChip6514(it[@"name"], [it[@"done"] boolValue], YES)];
+    }
+    afAddChipGrid6514(host, taskChips, 3);
+}
+
+- (void)dealloc {
+    [self.dailyRefreshTimer6518 invalidate];
+    self.dailyRefreshTimer6518 = nil;
 }
 
 - (void)copyStatus {

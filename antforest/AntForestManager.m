@@ -32,6 +32,44 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
 // 分项键：rain 能量雨 / mole 打地鼠 / friend 好友气泡 / animal 保护地巡护 / reward 领奖 / species 神奇物种 / self 自己。
 // 持久化按 uid 作用域（切号不串味），并随跨天校验一起清零。
 NSString* getCurrentDateString(); // v6.5.9: 前向声明（实体定义在本文件 1974 行）
+
+// ===== v6.5.18: 日常任务看板"已跑"旁路标记（日志正文零改动，按 UID+日期隔离）=====
+// 看板原来扫全局 logRecord 判定任务是否跑过；日志正文不带 UID，切号后旧号当天日志会算到新号头上。
+// 现改为 addLog 写日志的同一时刻旁路打标记，key 用 afStatsScopedKey（UID 隔离）+ 当天日期，看板只读标记。
+// 纯展示记账：不发包、不改任何判据与风控；日志正文格式完全不变。
+// 关键词与 PortEntry.m 看板 defs 的 keyword 一一对应（15 项）。
+static NSArray<NSString *> *afDailyDoneKeywords6518(void) {
+    static NSArray *kws = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        kws = @[@"能量雨", @"打地鼠", @"蚂蚁庄园", @"芭芭农场", @"金豆", @"保护地", @"海洋",
+                @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"无纸化阅读", @"捐蛋", @"捐步"];
+    });
+    return kws;
+}
+static NSString *afDailyDoneKey6518(NSString *day) {
+    return afStatsScopedKey([NSString stringWithFormat:@"afDailyDone6518_%@", day.length ? day : @""]);
+}
+static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
+    if (!cleanMessage.length) return;
+    NSString *body = cleanMessage;
+    NSRange nl = [cleanMessage rangeOfString:@"\n"];
+    if (nl.location != NSNotFound) body = [cleanMessage substringFromIndex:nl.location + 1];
+    if (!body.length) return;
+    NSString *day = getCurrentDateString();
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = afDailyDoneKey6518(day);
+    NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+    for (NSString *kw in afDailyDoneKeywords6518()) {
+        if (![marks[kw] boolValue] && [body containsString:kw]) {
+            marks[kw] = @(YES);
+            changed = YES;
+        }
+    }
+    if (changed) [d setObject:marks forKey:key];
+}
+
 static NSString * const kAfBreakdown61 = @"afTodayEnergyBreakdown61";
 static void afAddEnergyBreakdown61(NSInteger grams, NSString *source) {
     if (grams <= 0 || source.length == 0) return;
@@ -1505,19 +1543,6 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     if (self.logRecord) [self addLog:[NSString stringWithFormat:@"%@\n%@", getCurrentDateTimeString(), cleanStage]];
 }
 
-// ===== v6.5.17 只读诊断（验证后删除）：仅记录 gate/发包事实，不改任何判据、不发包 =====
-// 前缀特意不以"诊断 ·"开头，确保写入导出日志面板；同一 tag 20 秒内只记一条，避免后台循环刷屏。
-static void afDiag6517(AntForestManager *mgr, NSString *tag, NSString *detail) {
-    static NSMutableDictionary<NSString *, NSNumber *> *sAfDiag6517Last = nil;
-    static dispatch_once_t sAfDiag6517Once;
-    dispatch_once(&sAfDiag6517Once, ^{ sAfDiag6517Last = [NSMutableDictionary dictionary]; });
-    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    NSNumber *last = sAfDiag6517Last[tag];
-    if (last && now - last.doubleValue < 20.0) return;
-    sAfDiag6517Last[tag] = @(now);
-    [mgr recordStage:[NSString stringWithFormat:@"🔍诊断6517 · %@ · %@", tag, detail]];
-}
-
 static NSMutableArray<NSString *> *patrolProbeLogs = nil;
 
 static BOOL isNoiseProbeLog(NSString *log) {
@@ -2652,11 +2677,6 @@ static NSTimeInterval sOceanRiskCooldownUntil = 0;
 static NSTimeInterval sLastOceanSweepTime = 0;
 
 -(void)cleanMyOceanThoroughly {
-    // v6.5.17 只读诊断：记录海洋清理入口 gate（验证后删除）
-    afDiag6517(self, @"海洋清理入口", [NSString stringWithFormat:@"活跃时段=%d 清理开关=%d 风控冷却剩余=%.0fs bridge海洋=%d bridge森林=%d",
-        isWithinTaskActiveHours() ? 1 : 0, self.enableCleanOcean ? 1 : 0,
-        MAX(0, sOceanRiskCooldownUntil - [[NSDate date] timeIntervalSince1970]),
-        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -2668,12 +2688,6 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 // 神奇海洋持续监控（独立于每日一次性任务，与收能量/蚂蚁庄园照看同级）：
 // 定期清理自己海域新刷出的垃圾、收取成熟海洋能量球与惊喜拼图，并在未达每日 20 位上限前错峰清理好友海域（无垃圾/无能量球时全程静默零日志）
 -(void)runOceanBackgroundMonitor {
-    // v6.5.17 只读诊断：记录海洋监控入口 gate（验证后删除）
-    afDiag6517(self, @"海洋监控入口", [NSString stringWithFormat:@"清理开关=%d 活跃时段=%d 静默期=%d 好友受限=%d 风控冷却剩余=%.0fs bridge海洋=%d bridge森林=%d",
-        self.enableCleanOcean ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0,
-        isEnergyPriorityQuietWindow() ? 1 : 0, isForestFriendRestricted() ? 1 : 0,
-        MAX(0, sOceanRiskCooldownUntil - [[NSDate date] timeIntervalSince1970]),
-        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!self.enableCleanOcean || !isWithinTaskActiveHours() || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -3879,10 +3893,6 @@ static NSString *sOceanQuizCompletedDate = nil;
 }
 
 -(void)queryOceanTaskListWithForce:(BOOL)force {
-    // v6.5.17 只读诊断：记录海洋任务入口 gate（验证后删除）
-    afDiag6517(self, @"海洋任务入口", [NSString stringWithFormat:@"force=%d 活跃时段=%d 开关=%d bridge海洋=%d bridge森林=%d",
-        force ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0, self.enableAutoOceanTasks ? 1 : 0,
-        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     if (!self.enableAutoOceanTasks) return;
     PSDJsBridge *bridge = self.oceanBridge ?: self.jsBridge;
@@ -5430,10 +5440,6 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
 }
 
 -(void)queryFarmTaskListWithForce:(BOOL)force {
-    // v6.5.17 只读诊断：记录农场任务入口 gate（验证后删除）
-    afDiag6517(self, @"农场任务入口", [NSString stringWithFormat:@"force=%d 活跃时段=%d 开关=%d bridge农场=%d bridge森林=%d",
-        force ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0, self.enableAutoFarmTasks ? 1 : 0,
-        self.farmBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     if (!self.enableAutoFarmTasks) return;
     PSDJsBridge *bridge = self.farmBridge ?: self.jsBridge;
@@ -11141,11 +11147,6 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 }
 
 - (void)checkAndRunManorAutomations {
-    // v6.5.17 只读诊断：记录庄园日常入口 gate（验证后删除）
-    afDiag6517(self, @"庄园日常入口", [NSString stringWithFormat:@"总开关=%d 任务总闸=%d 静默期=%d 庄园=%d 风控受限=%d bridge庄园=%d bridge森林=%d",
-        self.enableGlobalAutomation ? 1 : 0, self.enableDailyTasks ? 1 : 0,
-        isEnergyPriorityQuietWindow() ? 1 : 0, self.enableAutoManor ? 1 : 0,
-        isManorRiskRestricted() ? 1 : 0, self.manorBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!self.enableGlobalAutomation || !self.enableDailyTasks || isEnergyPriorityQuietWindow()) return;
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     
@@ -15154,14 +15155,6 @@ static BOOL oceanPlanLoggedThisRound = NO;
         //   模式 1（静默查漏补缺）：若首轮实际执行过大批任务/跨模块解锁或存在超时模块，15~25 分钟后自动静默复核补漏（最多 2 次，无漏网任务则零日志通过）。
         //   模式 2（低频新任务静默侦察）：封板后常规 10 分钟循环只收能量与喂小鸡；仅每隔 >= 4 小时（每日最多 2 次）对动态任务模块做一次静默轻检，没新任务零日志，有新任务立即自动做完。
         void (^scheduleSerialRoutineModules)(void) = ^{
-            // v6.5.17 只读诊断：链被触发即记一条，确认"跑一半退出后是否还可再进链"（验证后删除）
-            afDiag6517(self, @"链触发", [NSString stringWithFormat:@"运行中=%d 全量门禁=%d 活跃时段=%d 今日完成日=%@ 最近开始=%.0fs前 上次完成=%.0fs前",
-                sSerialRoutineRunning ? 1 : 0,
-                [self afAutomationBaseGateOpen] ? 1 : 0,
-                isWithinTaskActiveHours() ? 1 : 0,
-                sLastRoutineCompletedDay.length ? sLastRoutineCompletedDay : @"空",
-                sSerialRoutineStartedAt > 0 ? [[NSDate date] timeIntervalSince1970] - sSerialRoutineStartedAt : -1,
-                sLastSerialRoutineCompletedAt > 0 ? [[NSDate date] timeIntervalSince1970] - sLastSerialRoutineCompletedAt : -1]);
             // v6.5.8 P1 门禁收口：改用三件套单一出口，与领奖timer口径一致；活跃时段仍是链专属附加门禁。
             if (![self afAutomationBaseGateOpen]) return;
             if (!isWithinTaskActiveHours()) {
@@ -15255,17 +15248,6 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sSerialRoutineHadWork = NO;
             sSerialRoutineHitRefreshCap = NO;
             NSUInteger myRunToken = ++sSerialRoutineRunToken;
-            // v6.5.17 只读诊断：记录本轮链模式与各模块 switch/bridge 状态，确认三模块是否被调度（验证后删除）
-            afDiag6517(self, @"链调度", [NSString stringWithFormat:@"runMode=%ld 今日已完成=%d 全量门禁=%d 活跃时段=%d 好友受限=%d | 庄园=%d 农场=%d 海洋清理=%d 海洋任务=%d | bridge森林=%d 庄园=%d 农场=%d 海洋=%d",
-                (long)runMode,
-                [sLastRoutineCompletedDay isEqualToString:getCurrentDateString()] ? 1 : 0,
-                [self afAutomationBaseGateOpen] ? 1 : 0,
-                isWithinTaskActiveHours() ? 1 : 0,
-                isForestFriendRestricted() ? 1 : 0,
-                self.enableAutoManor ? 1 : 0, self.enableAutoFarmTasks ? 1 : 0,
-                self.enableCleanOcean ? 1 : 0, self.enableAutoOceanTasks ? 1 : 0,
-                self.jsBridge ? 1 : 0, self.manorBridge ? 1 : 0,
-                self.farmBridge ? 1 : 0, self.oceanBridge ? 1 : 0]);
             if (runMode == 0) {
                 sManorSkippedInRound1 = (self.enableAutoManor && isManorRiskRestricted());
                 [defaults setDouble:nowSec forKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
@@ -15765,6 +15747,9 @@ static BOOL sAFLogFlushScheduled = NO;
     } else if ([cleanMessage hasPrefix:@"收取 ·"]) {
         cleanMessage = [cleanMessage substringFromIndex:@"收取 ·".length];
     }
+    // v6.5.18: 旁路记账——按日志正文关键词给"当前 UID + 今天"的任务打已跑标记。
+    //   只写独立的 scoped key，绝不改动 cleanMessage（日志正文零改动、导出照旧干净）。
+    afMarkDailyDone6518FromLog(cleanMessage);
     
     //日志持久化
     @try {
@@ -17450,6 +17435,22 @@ static BOOL sAFLogFlushScheduled = NO;
 - (NSString *)afRoutineProgressText6515 {
     NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
     NSString *today = getCurrentDateString();
+    // v6.5.18 切号后进度条卡"等待启动"根治：
+    //   切号时会把 sLastRoutineCompletedDay 等内存 static 清成 nil（10310 附近），但这些 static
+    //   只在链真正调度时（scheduleSerialRoutineModules 内）才从当前 uid 的 scoped key 重载。
+    //   进度条 5 秒定时器先于链调度读到 nil → 一路走到兜底"○ 等待本轮日常链启动…"且永不自愈。
+    //   这里在读 static 前做一次惰性重载（与链调度同口径），切号后进度条立刻反映新号真实状态。
+    //   纯显示层读取，不发包、不改任何判据。
+    NSUserDefaults *progressDefaults = NSUserDefaults.standardUserDefaults;
+    if (!sLastRoutineActiveDay.length) {
+        sLastRoutineActiveDay = [progressDefaults stringForKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
+    }
+    if (!sLastRoutineCompletedDay.length) {
+        sLastRoutineCompletedDay = [progressDefaults stringForKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
+    }
+    if (sLastSerialRoutineCompletedAt <= 0) {
+        sLastSerialRoutineCompletedAt = [progressDefaults doubleForKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
+    }
     if (isEnergyPriorityQuietWindow()) {
         return @"⚡️ 能量黄金时段 · 日常链静默优先收能量";
     }
@@ -17477,6 +17478,21 @@ static BOOL sAFLogFlushScheduled = NO;
     if (!self.enableGlobalAutomation) return @"⏻ 全局自动化已关闭";
     if (!self.enableDailyTasks) return @"⊘ 任务总闸已关闭";
     return @"○ 等待本轮日常链启动…";
+}
+
+// v6.5.18: 供 PortEntry 看板读取"当前 UID + 指定日期"的任务已跑标记（纯展示，按 UID 隔离）。
+- (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:afDailyDoneKey6518(day)] ?: @{};
+}
+// v6.5.18: 历史兼容一次性补标写入（按 UID+日期隔离）。
+- (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map {
+    if (!map) return;
+    [NSUserDefaults.standardUserDefaults setObject:map forKey:afDailyDoneKey6518(day)];
+}
+// v6.5.18: 清日志时一并清当天标记（语义一致），不动统计克数。day 传 nil/空即当天。
+- (void)afClearDailyDoneMap6518ForDay:(NSString *)day {
+    NSString *d = day.length ? day : getCurrentDateString();
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:afDailyDoneKey6518(d)];
 }
 
 - (NSString *)quietWindowsDescription {

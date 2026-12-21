@@ -354,6 +354,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSNumber * _Nullable)afManorOwnChickenAtHome6515;
 // v6.5.15: 三级调度实时进度文案（纯展示，只读内存状态，供日志面板进度条定时刷新）。
 - (NSString *)afRoutineProgressText6515;
+// v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
+- (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day;
+- (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map;
+- (void)afClearDailyDoneMap6518ForDay:(NSString *)day;
 @end
 
 @interface AntForestManager (AntVillage)
