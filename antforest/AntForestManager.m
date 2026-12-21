@@ -81,12 +81,12 @@ static void afTaskOrderApplySteps(NSMutableArray *steps, NSMutableArray<NSString
     NSUInteger i = 0;
     while (i < keys.count) {
         NSString *k = keys[i];
-        NSMutableArray *grp = [NSMutableArray arrayWithObjects:k, [NSMutableArray array], nil];
+        NSMutableArray<dispatch_block_t> *grpSteps = [NSMutableArray array];
         while (i < keys.count && [keys[i] isEqualToString:k]) {
-            [grp[1] addObject:steps[i]];
+            [grpSteps addObject:steps[i]];
             i++;
         }
-        [groups addObject:grp];
+        [groups addObject:[NSMutableArray arrayWithObjects:k, grpSteps, nil]];
     }
     // 按用户顺序输出组；order 未覆盖的组（如新增模块）按原相对顺序追加到末尾，绝不丢步
     NSMutableArray *newSteps = [NSMutableArray array];
@@ -94,18 +94,20 @@ static void afTaskOrderApplySteps(NSMutableArray *steps, NSMutableArray<NSString
     NSMutableSet *used = [NSMutableSet set];
     for (NSString *k in order) {
         for (NSMutableArray *grp in groups) {
+            NSArray<dispatch_block_t> *grpSteps = (NSArray<dispatch_block_t> *)grp[1];
             if ([grp[0] isEqualToString:k] && ![used containsObject:k]) {
-                [newSteps addObjectsFromArray:grp[1]];
-                for (NSUInteger j = 0; j < [grp[1] count]; j++) [newKeys addObject:k];
+                [newSteps addObjectsFromArray:grpSteps];
+                for (NSUInteger j = 0; j < grpSteps.count; j++) [newKeys addObject:k];
                 [used addObject:k];
                 break;
             }
         }
     }
     for (NSMutableArray *grp in groups) {
+        NSArray<dispatch_block_t> *grpSteps = (NSArray<dispatch_block_t> *)grp[1];
         if (![used containsObject:grp[0]]) {
-            [newSteps addObjectsFromArray:grp[1]];
-            for (NSUInteger j = 0; j < [grp[1] count]; j++) [newKeys addObject:grp[0]];
+            [newSteps addObjectsFromArray:grpSteps];
+            for (NSUInteger j = 0; j < grpSteps.count; j++) [newKeys addObject:grp[0]];
             [used addObject:grp[0]];
         }
     }
