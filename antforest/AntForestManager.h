@@ -349,6 +349,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resetQuietWindowsToDefault;
 - (BOOL)afEnergyPriorityQuietWindow639; // v6.3.9: 供 PortEntry 跨文件复用静默期判据（内部即 isEnergyPriorityQuietWindow）
 - (BOOL)afAutomationBaseGateOpen; // v6.5.8 P1: 全局总开关+任务总闸+静默期三件套统一门禁，链与领奖timer单一出口
+// v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
+//   返回 nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME在家 / @(NO)=外出不在家。
+- (NSNumber * _Nullable)afManorOwnChickenAtHome6515;
+// v6.5.15: 三级调度实时进度文案（纯展示，只读内存状态，供日志面板进度条定时刷新）。
+- (NSString *)afRoutineProgressText6515;
 @end
 
 @interface AntForestManager (AntVillage)

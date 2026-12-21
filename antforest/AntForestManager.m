@@ -10439,6 +10439,13 @@ static NSString *sManorOwnFeedStatus6513 = nil;
 static NSString *sManorOwnFeedStatusUid6513 = nil;
 static NSTimeInterval sManorOwnFeedStatusAt6513 = 0;
 
+// v6.5.15: 缓存自家小鸡“在家/外出”真值(animalInteractStatus)，供睡觉发包前判据使用。
+//   HOME=在家；HIRE/STEALING/...=外出。按 UID + 5 分钟时效隔离；无有效缓存时睡觉发包按现状兜底。
+//   纯读回包、不发包；发包前判据见 PortEntry.m afTryChickenSleep61WithRaw。
+static NSString *sManorOwnInteractStatus6515 = nil;
+static NSString *sManorOwnInteractStatusUid6515 = nil;
+static NSTimeInterval sManorOwnInteractStatusAt6515 = 0;
+
 static BOOL afManorSleepPauseFeed61(void) {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"]) return NO;
     NSString *uidNow6513 = [AntForestManager sharedInstance].myUserId ?: @"";
@@ -11473,6 +11480,14 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                                 sManorOwnFeedStatusUid6513 = [(self.myUserId ?: @"") copy];
                                 sManorOwnFeedStatusAt6513 = [[NSDate date] timeIntervalSince1970];
                             }
+                            // v6.5.15: 同步缓存自家小鸡在家/外出真值(animalInteractStatus)，供睡觉发包前判据使用。
+                            NSString *interact6515 = [NSString stringWithFormat:@"%@", feedVO6513[@"animalInteractStatus"] ?: (animal[@"animalInteractStatus"] ?: @"")];
+                            if ([interact6515 isEqualToString:@"(null)"]) interact6515 = @"";
+                            if (interact6515.length) {
+                                sManorOwnInteractStatus6515 = [interact6515 copy];
+                                sManorOwnInteractStatusUid6515 = [(self.myUserId ?: @"") copy];
+                                sManorOwnInteractStatusAt6515 = [[NSDate date] timeIntervalSince1970];
+                            }
                             break;
                         }
                     }
@@ -11601,6 +11616,12 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             BOOL isOwnChickenAway = NO;
             if (checkAnimal) {
                 NSString *interactStatus = [NSString stringWithFormat:@"%@", checkAnimal[@"animalStatusVO"][@"animalInteractStatus"] ?: (checkAnimal[@"animalInteractStatus"] ?: @"HOME")];
+                // v6.5.15: Step2 已用 masterFarmId==farmId 精确锁定自家鸡，这里同步刷新在家/外出真值缓存（更准），供睡觉判据复用。
+                if (interactStatus.length && ![interactStatus isEqualToString:@"(null)"]) {
+                    sManorOwnInteractStatus6515 = [interactStatus copy];
+                    sManorOwnInteractStatusUid6515 = [(self.myUserId ?: @"") copy];
+                    sManorOwnInteractStatusAt6515 = [[NSDate date] timeIntervalSince1970];
+                }
                 if (interactStatus.length && ![interactStatus isEqualToString:@"HOME"]) {
                     isOwnChickenAway = YES;
                     NSString *aid = [NSString stringWithFormat:@"%@", checkAnimal[@"animalId"] ?: (self.lastManorAnimalId ?: @"")];
@@ -17354,6 +17375,50 @@ static BOOL sAFLogFlushScheduled = NO;
     if (!self.enableDailyTasks) return NO;
     if (isEnergyPriorityQuietWindow()) return NO;
     return YES;
+}
+
+// v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
+//   nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME / @(NO)=外出。纯只读、不发包。
+- (NSNumber *)afManorOwnChickenAtHome6515 {
+    NSString *uidNow = self.myUserId ?: @"";
+    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+    if (sManorOwnInteractStatus6515.length && uidNow.length &&
+        [sManorOwnInteractStatusUid6515 isEqualToString:uidNow] &&
+        nowT - sManorOwnInteractStatusAt6515 < 300.0) {
+        return @([sManorOwnInteractStatus6515 isEqualToString:@"HOME"]);
+    }
+    return nil;
+}
+
+// v6.5.15: 三级调度实时进度文案（纯展示，只读内存静态状态，不发包、不碰判据）。
+- (NSString *)afRoutineProgressText6515 {
+    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+    NSString *today = getCurrentDateString();
+    if (isEnergyPriorityQuietWindow()) {
+        return @"⚡️ 能量黄金时段 · 日常链静默优先收能量";
+    }
+    if (sSerialRoutineRunning) {
+        NSTimeInterval elapsed = MAX(0, nowT - sSerialRoutineStartedAt);
+        NSInteger mins = (NSInteger)(elapsed / 60.0);
+        NSString *mode = sSerialRoutineSilentScout ? @"静默补漏/侦察" : @"首轮全量";
+        NSString *wait = (vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning) ? @" · 等待前序模块收尾" : @"";
+        return [NSString stringWithFormat:@"▶ 日常链运行中（%@）· 已跑 %ld 分%@", mode, (long)mins, wait];
+    }
+    NSString *doneDay = sLastRoutineCompletedDay ?: @"";
+    BOOL todayDone = [doneDay isEqualToString:today];
+    if (todayDone) {
+        NSTimeInterval since = sLastSerialRoutineCompletedAt > 0 ? MAX(0, nowT - sLastSerialRoutineCompletedAt) : -1;
+        NSString *ago = since < 0 ? @"" : (since < 3600 ? [NSString stringWithFormat:@" · 上次完成 %ld 分钟前", (long)(since / 60)] : [NSString stringWithFormat:@" · 上次完成 %.1f 小时前", since / 3600.0]);
+        NSString *next = @"后续仅收能量/照看小鸡，并低频侦察新任务";
+        if (sSerialGapFillPending) next = @"待静默补漏残留任务";
+        return [NSString stringWithFormat:@"✓ 今日全量已完成%@ · %@", ago, next];
+    }
+    if (!isWithinTaskActiveHours()) {
+        return [NSString stringWithFormat:@"💤 非活跃时段 · 日常链于 %@ 开启", getTaskActiveStartTimeString()];
+    }
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableGlobalAutomation"]) return @"⏻ 全局自动化已关闭";
+    if (!self.enableDailyTasks) return @"⊘ 任务总闸已关闭";
+    return @"○ 等待本轮日常链启动…";
 }
 
 - (NSString *)quietWindowsDescription {

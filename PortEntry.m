@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.14"
+#define AF_VERSION_TAG  @"v6.5.15"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1959,6 +1959,21 @@ static void afSleepSkip61(NSString *why) {
         return;
     }
 
+    // v6.5.15: 小鸡确实在家才发睡觉包——读回包缓存的 animalInteractStatus（UID+5分钟时效）。
+    //   明确外出(HIRE/STEALING/...) → 跳过本轮、不占当日名额（今晚召回后仍可再试）；
+    //   明确 HOME → 照常发；无有效真值 → 按现状兜底发包（不放宽风控、不漏睡）。
+    //   纯读缓存，不额外发包：真值来自进庄园本就有的回包。
+    NSNumber *home6515 = [[AntForestManager sharedInstance] afManorOwnChickenAtHome6515];
+    if (home6515 && !home6515.boolValue) {
+        static NSTimeInterval sSleepAwayLogAt6515 = 0;
+        NSTimeInterval nowAway6515 = [[NSDate date] timeIntervalSince1970];
+        if (nowAway6515 - sSleepAwayLogAt6515 > 300.0) {
+            sSleepAwayLogAt6515 = nowAway6515;
+            [self recordStage:@"小鸡睡觉：小鸡外出不在家，本轮跳过睡觉发包（回家后再试，不占当日名额）"];
+        }
+        return;
+    }
+
     // 桥选择: 5.1.22 弱依赖——传入桥 > 庄园桥 > 森林首页桥 > 奖励桥，不判死、不判跨容器。
     PSDJsBridge *b518 = (PSDJsBridge *)bridge;
     if (!b518) b518 = (self.manorBridge ?: self.jsBridge);
@@ -2679,6 +2694,8 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UILabel *todayLabel;
 @property (nonatomic, strong) UILabel *totalLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UILabel *routineProgressLabel6515; // v6.5.15: 三级调度实时进度条（纯展示）
+@property (nonatomic, strong) NSTimer *routineProgressTimer6515;
 @property (nonatomic, strong) UIButton *intervalButton;
 @property (nonatomic, strong) UIView *switchCard;
 @property (nonatomic, strong) UILabel *switchToggleLabel;
@@ -4271,6 +4288,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【限流误伤修复】v6.4.9 小镇领奖等扩展领奖的限流判据剔除“系统出错/系统繁忙”两个泛化错误文案（真机命中“系统出错，正在排查”被误判为服务端限流、白进20分钟冷却），只保留“操作频繁/访问频繁/请求频繁/触发限流/请稍后再试/TOO_MANY/RATE_LIMIT”等真正的频率限流信号；命中诊断继续保留，判据整体更严格、不放宽风控。",
                 @"【庄园睡眠暂停投喂修复】v6.5.13 修复“小鸡被雇佣没睡成、召回后醒着饿着却在睡眠时段被误暂停投喂”：暂停判据由“纯时间 20:00~07:59 一刀切”改为“按小鸡真实进食状态 animalFeedStatus”——真睡着(SLEEPY)才暂停，醒着(HUNGRY/EATING)照常喂。真值取本人庄园回包 subFarm.animals[].animalFeedStatus，按 UID + 5 分钟时效隔离，无真值时回退原时间判据兜底。真睡着仍零新增发包，醒鸡投喂走原有 30 秒空盆节流，不放宽风控、发包判据不变。v6.5.12 只读诊断经真机确认 SLEEPY/HUNGRY 两态可读后已按约定删除。",
                 @"【日常任务状态看板美化】v6.5.14 按用户要求把看板从纯文本列表改为薛宇航 3.3.2 风格：任务/能量开关/定时时刻全部改为浅绿圆角 chip 网格（完成打 ✓、开关分绿灰底），底部保留深绿“复制”按钮。任务清单由 12 项扩到 15 项，新增 无纸化阅读 / 捐蛋 / 捐步 三项（按今日日志关键词判定是否跑过）。纯 UI + 显示逻辑，只读、不发包、不碰任何功能判据与风控口径。",
+                @"【睡觉前判在家】v6.5.15 小鸡确实在家才发睡觉包：发包前读进庄园回包里现成的 animalInteractStatus（按 UID + 5 分钟时效缓存），明确外出(HIRE/STEALING 等)则本轮跳过睡觉发包、不占当日名额（召回后当晚仍可再睡），明确 HOME 照常发，无有效真值时按原逻辑兜底发包（不漏睡、不放宽）。纯读缓存、零额外发包，收能量/浇水/偷取等发包判据一律不动。",
+                @"【P0 实时进度条】v6.5.15 日志面板版本号下方新增一条三级调度实时进度文案（运行中/模式/已跑时长/等待模块，或今日已完成/上次完成距今/下次动作，或静默/非活跃/门禁状态），每 5 秒只读刷新一次。纯展示，不发包、不碰调度判据。P1（设置页卡片拖拽排序）当前版已实现，本次核对确认、不重复改。",
             ]
         },
         @{
@@ -5845,6 +5864,21 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     middleStack.spacing = 10;
     middleStack.translatesAutoresizingMaskIntoConstraints = NO;
 
+    // v6.5.15: 三级调度实时进度条（纯展示，只读内存状态，不发包、不碰判据），位于版本号下方。
+    UILabel *routineProgress = [[UILabel alloc] init];
+    routineProgress.text = [[AntForestManager sharedInstance] afRoutineProgressText6515];
+    routineProgress.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    routineProgress.textColor = afAccentGreen();
+    routineProgress.textAlignment = NSTextAlignmentCenter;
+    routineProgress.numberOfLines = 1;
+    routineProgress.adjustsFontSizeToFitWidth = YES;
+    routineProgress.minimumScaleFactor = 0.72;
+    routineProgress.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.5];
+    routineProgress.layer.cornerRadius = 9;
+    routineProgress.translatesAutoresizingMaskIntoConstraints = NO;
+    self.routineProgressLabel6515 = routineProgress;
+    [self.view addSubview:routineProgress];
+
     // 7. 序号 + 彩色图标日志列表
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
@@ -5919,7 +5953,13 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [versionButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [versionButton.heightAnchor constraintEqualToConstant:20],
 
-        [middleStack.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:8],
+        // v6.5.15: 进度条插在版本号与开关区之间
+        [self.routineProgressLabel6515.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:6],
+        [self.routineProgressLabel6515.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
+        [self.routineProgressLabel6515.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
+        [self.routineProgressLabel6515.heightAnchor constraintEqualToConstant:22],
+
+        [middleStack.topAnchor constraintEqualToAnchor:self.routineProgressLabel6515.bottomAnchor constant:8],
         [middleStack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
         [middleStack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
         [quickBar.heightAnchor constraintEqualToConstant:62],
@@ -5944,6 +5984,17 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self syncQuickSwitchStates];
     [self updateGlobalAutomationButton];
     [self refresh];
+    // v6.5.15: 进度条每 5 秒刷新一次（纯展示，读内存状态，零开销、不发包）。
+    self.routineProgressTimer6515 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(refreshRoutineProgress6515) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.routineProgressTimer6515 forMode:NSRunLoopCommonModes];
+}
+
+// v6.5.15: 刷新三级调度实时进度文案（纯展示）。
+- (void)refreshRoutineProgress6515 {
+    NSString *t = [[AntForestManager sharedInstance] afRoutineProgressText6515];
+    if (t.length && self.routineProgressLabel6515 && ![self.routineProgressLabel6515.text isEqualToString:t]) {
+        self.routineProgressLabel6515.text = t;
+    }
 }
 
 - (UIStackView *)compactStatRowWithIcon:(NSString *)iconName label:(UILabel *)label {
@@ -6590,6 +6641,21 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [super viewWillAppear:animated];
     [self syncQuickSwitchStates];
     [self updateGlobalAutomationButton];
+    [self refreshRoutineProgress6515];
+    // v6.5.15: 若曾被其它面板覆盖导致定时器停止，重进时恢复刷新。
+    if (!self.routineProgressTimer6515) {
+        self.routineProgressTimer6515 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(refreshRoutineProgress6515) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:self.routineProgressTimer6515 forMode:NSRunLoopCommonModes];
+    }
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    // v6.5.15: 面板离开时停掉进度刷新定时器，避免后台空转。
+    if (self.routineProgressTimer6515) {
+        [self.routineProgressTimer6515 invalidate];
+        self.routineProgressTimer6515 = nil;
+    }
 }
 
 - (UIView *)quickTileWithTitle:(NSString *)title icon:(NSString *)iconName switchTag:(NSInteger)swTag showTimeButton:(BOOL)showTimeButton {

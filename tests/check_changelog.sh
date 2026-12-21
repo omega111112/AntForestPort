@@ -7,7 +7,9 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.5.14"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.5.15"' "$entry_file"
+grep -Fq '【睡觉前判在家】v6.5.15' "$entry_file"
+grep -Fq '【P0 实时进度条】v6.5.15' "$entry_file"
 grep -Fq '【日常任务状态看板美化】v6.5.14' "$entry_file"
 grep -Fq '【切号统计串号根治】v6.5.11' "$entry_file"
 if grep -Fq '【庄园回包真值临时诊断】v6.5.12' "$entry_file"; then echo "临时诊断条目未清理(v6.5.12)" >&2; exit 1; fi
