@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.16"
+#define AF_VERSION_TAG  @"v6.5.17"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2788,7 +2788,8 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UIView *settingsContentView;
 @property (nonatomic, strong) NSMutableArray<UIView *> *settingsCards;
 @property (nonatomic, weak) UIView *draggingCard;
-@property (nonatomic, assign) CGPoint dragStartPoint;
+@property (nonatomic, assign) CGPoint dragStartPoint; // 手指在 contentView 的坐标（命中判定用，随滚动变化）
+@property (nonatomic, assign) CGPoint dragStartScreenPoint; // v6.5.17: 手指在 self.view 的坐标（跟手用，不受滚动影响）
 @property (nonatomic, assign) BOOL dragMoved;
 @property (nonatomic, assign) BOOL didReorder6516; // v6.5.16: 只有真正发生换位才保存并提示
 @property (nonatomic, assign) BOOL settingsOrderInitialized;
@@ -4292,6 +4293,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【睡觉前判在家】v6.5.15 小鸡确实在家才发睡觉包：发包前读进庄园回包里现成的 animalInteractStatus（按 UID + 5 分钟时效缓存），明确外出(HIRE/STEALING 等)则本轮跳过睡觉发包、不占当日名额（召回后当晚仍可再睡），明确 HOME 照常发，无有效真值时按原逻辑兜底发包（不漏睡、不放宽）。纯读缓存、零额外发包，收能量/浇水/偷取等发包判据一律不动。",
                 @"【P0 实时进度条】v6.5.15 日志面板版本号下方新增一条三级调度实时进度文案（运行中/模式/已跑时长/等待模块，或今日已完成/上次完成距今/下次动作，或静默/非活跃/门禁状态），每 5 秒只读刷新一次。纯展示，不发包、不碰调度判据。P1（设置页卡片拖拽排序）当前版已实现，本次核对确认、不重复改。",
                 @"【进度条与拖拽修复】v6.5.16 修复两处：① 进度条一直卡在“全局自动化已关闭”——v6.5.15 误读了一个从未写入的 key（afEnableGlobalAutomation，恒为 NO），改为读真实属性 enableGlobalAutomation（启动时已从正确 key 恢复、默认开），进度条现按真实调度状态刷新。② 设置页卡片长按拖不动却弹“已保存”——长按手势 allowableMovement 原为 30pt，手指稍移即 Failed、还没走到换位判定就结束；放大到 CGFLOAT_MAX，并让卡片拖动时实时跟随手指、命中判定改用视觉中心、只有真正换位才保存并提示。两项均为纯 UI/显示层修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，覆盖更新不会丢失、无需重拖。",
+                @"【拖拽换位根因修复】v6.5.17 修复“开关长按能提起但滑动换不了位、松手回原位”：真正根因是长按手势被 UIScrollView 的 pan 抢占而转 Cancelled，卡片还没走到换位判定就被复位。改为长按成立即暂时禁用 scrollView pan（松手/取消恢复，短按滑动仍可正常滚动列表）；命中判定改用手指在 contentView 的坐标、去掉被重复计入的 dy；换位改为即时重建约束并重置位移基准，避免控制器动画中间态与跳动。纯 UI 手势修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，不会因覆盖更新丢失。",
+                @"【三模块发包只读诊断】v6.5.17 应要求临时加入只读诊断（标记“🔍诊断6517”，验证后删除）：在串行链调度决策、农场/海洋任务/海洋清理/庄园日常各入口记录 runMode、今日是否已完成、门禁、各开关与 bridge 绑定、是否进入链，用于确认森林首页后台这三个独立模块是否真的被调度与发包。仅记录状态、不发包、不改任何判据与门禁。",
             ]
         },
         @{
@@ -5159,11 +5162,18 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIView *card = gesture.view;
     if (!card) return;
     CGPoint loc = [gesture locationInView:self.settingsContentView];
+    CGPoint screenLoc = [gesture locationInView:self.view];
     if (gesture.state == UIGestureRecognizerStateBegan) {
+        // v6.5.17 根因修复：长按成立即暂时禁用 scrollView 的 pan 手势。
+        //   原实现里手指一滑，UIScrollView 的 pan 抢占手势 → 长按转 Cancelled → 卡片复位回原位，
+        //   表现就是"能提起但拖不动、松手回原位置"。禁用后长按可独占后续 Changed 完成换位；
+        //   只在长按成立时禁用，短按滑动仍可正常滚动列表，松手/取消后恢复。
+        self.settingsScrollView.panGestureRecognizer.enabled = NO;
         self.draggingCard = card;
         self.dragMoved = NO;
         self.didReorder6516 = NO;
         self.dragStartPoint = loc;
+        self.dragStartScreenPoint = screenLoc;
         [self.settingsContentView bringSubviewToFront:card];
         [UIView animateWithDuration:0.15 animations:^{
             card.transform = CGAffineTransformMakeScale(1.035, 1.035);
@@ -5174,12 +5184,13 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     }
     if (!self.draggingCard) return;
     if (gesture.state == UIGestureRecognizerStateChanged) {
-        CGFloat dx = loc.x - self.dragStartPoint.x;
-        CGFloat dy = loc.y - self.dragStartPoint.y;
-        if (fabs(dx) + fabs(dy) > 10.0) self.dragMoved = YES;
-        if (!self.dragMoved) return;
-        // v6.5.16: 让被拖卡片实时跟随手指（缩放 + 平移），拖到哪跟到哪，视觉上明确"正在拖动"
         UIView *moving = self.draggingCard;
+        // v6.5.17: 跟手位移改用 self.view 屏幕坐标，不受边缘自动滚动的 contentOffset 影响；
+        //   命中判定仍用 contentView 坐标 loc（见下方），两坐标系各司其职。
+        CGFloat dx = screenLoc.x - self.dragStartScreenPoint.x;
+        CGFloat dy = screenLoc.y - self.dragStartScreenPoint.y;
+        if (fabs(dx) + fabs(dy) > 8.0) self.dragMoved = YES;
+        if (!self.dragMoved) return;
         moving.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(1.035, 1.035), CGAffineTransformMakeTranslation(dx, dy));
         UIScrollView *sv = self.settingsScrollView;
         CGFloat scrollY = sv.contentOffset.y;
@@ -5189,31 +5200,37 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             [sv setContentOffset:CGPointMake(0, newY) animated:NO];
         } else if (loc.y > scrollY + viewH - 100) {
             CGFloat maxY = MAX(0, sv.contentSize.height - viewH);
-            CGFloat newY = MIN(maxY, scrollY + 16);
+            CGFloat newY = MIN(maxY, scrollY + 14);
             [sv setContentOffset:CGPointMake(0, newY) animated:NO];
         }
-        // v6.5.16: 命中判定改用卡片"视觉中心"（含已滚动位移），不再只认字面 frame 的窄区间；
-        //   并把位置接近的卡片整体挪位，一次拖动可跨多张。
+        // v6.5.17: 命中判定直接用手指在 contentView 的 y 与各卡片 frame 中点比较。
+        //   原实现 fingerCenterY = CGRectGetMidY(moving.frame) + dy 把位移算了两次
+        //   （moving.frame 已含 transform 平移），判定飘移导致几乎换不了位。
         NSInteger currentIdx = (NSInteger)[self.settingsCards indexOfObject:moving];
         NSInteger targetIdx = currentIdx;
-        CGFloat fingerCenterY = CGRectGetMidY(moving.frame) + dy;
         for (NSInteger i = 0; i < (NSInteger)self.settingsCards.count; i++) {
             UIView *cand = self.settingsCards[i];
             if (cand == moving) continue;
-            if (fingerCenterY >= CGRectGetMidY(cand.frame)) targetIdx = i;
+            if (loc.y >= CGRectGetMidY(cand.frame)) targetIdx = i;
         }
         if (targetIdx != currentIdx && targetIdx >= 0 && targetIdx < (NSInteger)self.settingsCards.count) {
             [self.settingsCards removeObjectAtIndex:currentIdx];
             [self.settingsCards insertObject:moving atIndex:targetIdx];
             self.didReorder6516 = YES;
-            [self rebuildSettingsOrderConstraintsAnimated:YES];
+            // v6.5.17: 即时重建约束（不用 0.2s 动画），避免动画中间态 frame 干扰后续命中判定
+            [self rebuildSettingsOrderConstraintsAnimated:NO];
+            // 复位平移、并把两个基准点重置到当前手指位置，避免叠加旧位移产生跳动
+            moving.transform = CGAffineTransformMakeScale(1.035, 1.035);
+            self.dragStartPoint = loc;
+            self.dragStartScreenPoint = screenLoc;
         }
         return;
     }
     if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
         UIView *ending = self.draggingCard;
         self.draggingCard = nil;
-        // v6.5.16: 先复位平移/缩放，让卡片落回约束指定的新位置，再决定是否保存
+        // v6.5.17: 恢复 scrollView 的 pan，保证松手后列表能正常滚动
+        self.settingsScrollView.panGestureRecognizer.enabled = YES;
         [UIView animateWithDuration:0.18 animations:^{
             ending.transform = CGAffineTransformIdentity;
             ending.layer.shadowOpacity = 0.10;

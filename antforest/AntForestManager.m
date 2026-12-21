@@ -1505,6 +1505,19 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     if (self.logRecord) [self addLog:[NSString stringWithFormat:@"%@\n%@", getCurrentDateTimeString(), cleanStage]];
 }
 
+// ===== v6.5.17 只读诊断（验证后删除）：仅记录 gate/发包事实，不改任何判据、不发包 =====
+// 前缀特意不以"诊断 ·"开头，确保写入导出日志面板；同一 tag 20 秒内只记一条，避免后台循环刷屏。
+static void afDiag6517(AntForestManager *mgr, NSString *tag, NSString *detail) {
+    static NSMutableDictionary<NSString *, NSNumber *> *sAfDiag6517Last = nil;
+    static dispatch_once_t sAfDiag6517Once;
+    dispatch_once(&sAfDiag6517Once, ^{ sAfDiag6517Last = [NSMutableDictionary dictionary]; });
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSNumber *last = sAfDiag6517Last[tag];
+    if (last && now - last.doubleValue < 20.0) return;
+    sAfDiag6517Last[tag] = @(now);
+    [mgr recordStage:[NSString stringWithFormat:@"🔍诊断6517 · %@ · %@", tag, detail]];
+}
+
 static NSMutableArray<NSString *> *patrolProbeLogs = nil;
 
 static BOOL isNoiseProbeLog(NSString *log) {
@@ -2639,6 +2652,11 @@ static NSTimeInterval sOceanRiskCooldownUntil = 0;
 static NSTimeInterval sLastOceanSweepTime = 0;
 
 -(void)cleanMyOceanThoroughly {
+    // v6.5.17 只读诊断：记录海洋清理入口 gate（验证后删除）
+    afDiag6517(self, @"海洋清理入口", [NSString stringWithFormat:@"活跃时段=%d 清理开关=%d 风控冷却剩余=%.0fs bridge海洋=%d bridge森林=%d",
+        isWithinTaskActiveHours() ? 1 : 0, self.enableCleanOcean ? 1 : 0,
+        MAX(0, sOceanRiskCooldownUntil - [[NSDate date] timeIntervalSince1970]),
+        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -2650,6 +2668,12 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 // 神奇海洋持续监控（独立于每日一次性任务，与收能量/蚂蚁庄园照看同级）：
 // 定期清理自己海域新刷出的垃圾、收取成熟海洋能量球与惊喜拼图，并在未达每日 20 位上限前错峰清理好友海域（无垃圾/无能量球时全程静默零日志）
 -(void)runOceanBackgroundMonitor {
+    // v6.5.17 只读诊断：记录海洋监控入口 gate（验证后删除）
+    afDiag6517(self, @"海洋监控入口", [NSString stringWithFormat:@"清理开关=%d 活跃时段=%d 静默期=%d 好友受限=%d 风控冷却剩余=%.0fs bridge海洋=%d bridge森林=%d",
+        self.enableCleanOcean ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0,
+        isEnergyPriorityQuietWindow() ? 1 : 0, isForestFriendRestricted() ? 1 : 0,
+        MAX(0, sOceanRiskCooldownUntil - [[NSDate date] timeIntervalSince1970]),
+        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!self.enableCleanOcean || !isWithinTaskActiveHours() || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -3855,6 +3879,10 @@ static NSString *sOceanQuizCompletedDate = nil;
 }
 
 -(void)queryOceanTaskListWithForce:(BOOL)force {
+    // v6.5.17 只读诊断：记录海洋任务入口 gate（验证后删除）
+    afDiag6517(self, @"海洋任务入口", [NSString stringWithFormat:@"force=%d 活跃时段=%d 开关=%d bridge海洋=%d bridge森林=%d",
+        force ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0, self.enableAutoOceanTasks ? 1 : 0,
+        self.oceanBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     if (!self.enableAutoOceanTasks) return;
     PSDJsBridge *bridge = self.oceanBridge ?: self.jsBridge;
@@ -5402,6 +5430,10 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
 }
 
 -(void)queryFarmTaskListWithForce:(BOOL)force {
+    // v6.5.17 只读诊断：记录农场任务入口 gate（验证后删除）
+    afDiag6517(self, @"农场任务入口", [NSString stringWithFormat:@"force=%d 活跃时段=%d 开关=%d bridge农场=%d bridge森林=%d",
+        force ? 1 : 0, isWithinTaskActiveHours() ? 1 : 0, self.enableAutoFarmTasks ? 1 : 0,
+        self.farmBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!isWithinTaskActiveHours()) return;
     if (!self.enableAutoFarmTasks) return;
     PSDJsBridge *bridge = self.farmBridge ?: self.jsBridge;
@@ -11109,6 +11141,11 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 }
 
 - (void)checkAndRunManorAutomations {
+    // v6.5.17 只读诊断：记录庄园日常入口 gate（验证后删除）
+    afDiag6517(self, @"庄园日常入口", [NSString stringWithFormat:@"总开关=%d 任务总闸=%d 静默期=%d 庄园=%d 风控受限=%d bridge庄园=%d bridge森林=%d",
+        self.enableGlobalAutomation ? 1 : 0, self.enableDailyTasks ? 1 : 0,
+        isEnergyPriorityQuietWindow() ? 1 : 0, self.enableAutoManor ? 1 : 0,
+        isManorRiskRestricted() ? 1 : 0, self.manorBridge ? 1 : 0, self.jsBridge ? 1 : 0]);
     if (!self.enableGlobalAutomation || !self.enableDailyTasks || isEnergyPriorityQuietWindow()) return;
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     
@@ -15117,6 +15154,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
         //   模式 1（静默查漏补缺）：若首轮实际执行过大批任务/跨模块解锁或存在超时模块，15~25 分钟后自动静默复核补漏（最多 2 次，无漏网任务则零日志通过）。
         //   模式 2（低频新任务静默侦察）：封板后常规 10 分钟循环只收能量与喂小鸡；仅每隔 >= 4 小时（每日最多 2 次）对动态任务模块做一次静默轻检，没新任务零日志，有新任务立即自动做完。
         void (^scheduleSerialRoutineModules)(void) = ^{
+            // v6.5.17 只读诊断：链被触发即记一条，确认"跑一半退出后是否还可再进链"（验证后删除）
+            afDiag6517(self, @"链触发", [NSString stringWithFormat:@"运行中=%d 全量门禁=%d 活跃时段=%d 今日完成日=%@ 最近开始=%.0fs前 上次完成=%.0fs前",
+                sSerialRoutineRunning ? 1 : 0,
+                [self afAutomationBaseGateOpen] ? 1 : 0,
+                isWithinTaskActiveHours() ? 1 : 0,
+                sLastRoutineCompletedDay.length ? sLastRoutineCompletedDay : @"空",
+                sSerialRoutineStartedAt > 0 ? [[NSDate date] timeIntervalSince1970] - sSerialRoutineStartedAt : -1,
+                sLastSerialRoutineCompletedAt > 0 ? [[NSDate date] timeIntervalSince1970] - sLastSerialRoutineCompletedAt : -1]);
             // v6.5.8 P1 门禁收口：改用三件套单一出口，与领奖timer口径一致；活跃时段仍是链专属附加门禁。
             if (![self afAutomationBaseGateOpen]) return;
             if (!isWithinTaskActiveHours()) {
@@ -15210,6 +15255,17 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sSerialRoutineHadWork = NO;
             sSerialRoutineHitRefreshCap = NO;
             NSUInteger myRunToken = ++sSerialRoutineRunToken;
+            // v6.5.17 只读诊断：记录本轮链模式与各模块 switch/bridge 状态，确认三模块是否被调度（验证后删除）
+            afDiag6517(self, @"链调度", [NSString stringWithFormat:@"runMode=%ld 今日已完成=%d 全量门禁=%d 活跃时段=%d 好友受限=%d | 庄园=%d 农场=%d 海洋清理=%d 海洋任务=%d | bridge森林=%d 庄园=%d 农场=%d 海洋=%d",
+                (long)runMode,
+                [sLastRoutineCompletedDay isEqualToString:getCurrentDateString()] ? 1 : 0,
+                [self afAutomationBaseGateOpen] ? 1 : 0,
+                isWithinTaskActiveHours() ? 1 : 0,
+                isForestFriendRestricted() ? 1 : 0,
+                self.enableAutoManor ? 1 : 0, self.enableAutoFarmTasks ? 1 : 0,
+                self.enableCleanOcean ? 1 : 0, self.enableAutoOceanTasks ? 1 : 0,
+                self.jsBridge ? 1 : 0, self.manorBridge ? 1 : 0,
+                self.farmBridge ? 1 : 0, self.oceanBridge ? 1 : 0]);
             if (runMode == 0) {
                 sManorSkippedInRound1 = (self.enableAutoManor && isManorRiskRestricted());
                 [defaults setDouble:nowSec forKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
