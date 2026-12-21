@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.37"
+#define AF_VERSION_TAG  @"v6.5.38"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3122,6 +3122,18 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UIView *tipCardView;
 @property (nonatomic, strong) UIScrollView *settingsScrollView;
 @property (nonatomic, strong) UIView *settingsContentView;
+// v6.5.38: 设置页卡片拖拽排序（严格对照薛宇航3.3.2的抓点+快照+槽位+自动滚动机制）
+@property (nonatomic, strong) NSMutableArray<UIView *> *settingsCards;   // 当前顺序的卡片
+@property (nonatomic, weak) UIView *afDraggingCard;                      // 被拖起卡片
+@property (nonatomic, assign) CGPoint afDragStartContentPoint;           // 长按起点(contentView坐标)
+@property (nonatomic, assign) CGFloat afDragGrabOffsetY;                 // 抓点相对卡片顶部偏移(薛宇航grabOffsetY)
+@property (nonatomic, assign) BOOL afDragMoved;                          // 是否真正拖动过
+@property (nonatomic, assign) BOOL afDidReorder6538;                     // 本轮是否真正换位
+@property (nonatomic, assign) NSUInteger afDragSlot;                     // 当前目标槽位(薛宇航slot)
+@property (nonatomic, strong) NSArray<NSValue *> *afDragSlotFrames;      // 冻结的槽位快照(薛宇航snapshots)
+@property (nonatomic, strong) NSTimer *afDragAutoScrollTimer;            // 边缘自动滚动timer
+@property (nonatomic, assign) CGPoint afDragAutoScrollTouchPoint;        // 当前触点(tick读取)
+@property (nonatomic, assign) BOOL settingsOrderInitialized6538;
 @end
 
 @interface AntForestQuietWindowPanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -3129,6 +3141,12 @@ static void installEarnEnergyCollector(id controller) {
 @end
 
 @interface AFRPCCapturePanel : UITableViewController
+@end
+
+// v6.5.38: 任务执行顺序页（严格对照薛宇航3.3.2 AFTaskOrderController）
+// 系统原生 reorder 把手拖动，越靠上越先跑，下一轮串行链生效。纯调度顺序，不碰判据/风控。
+@interface AFTaskOrderController6538 : UITableViewController
+@property (nonatomic, strong) NSMutableArray<NSString *> *orderKeys;
 @end
 
 @interface AntForestRainGrantPanel : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
@@ -4254,6 +4272,81 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 
 @end
 
+// v6.5.38: 任务执行顺序页（严格对照薛宇航3.3.2 AFTaskOrderController）
+@implementation AFTaskOrderController6538
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"任务执行顺序";
+    afThemeApply(self);
+    self.orderKeys = [[AntForestManager afTaskOrderKeys6538] mutableCopy];
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"返回" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"恢复默认" style:UIBarButtonItemStylePlain target:self action:@selector(resetOrder)];
+}
+
+- (void)close {
+    [AntForestManager afTaskOrderSave6538:self.orderKeys];
+    [self.navigationController popViewControllerAnimated:YES];
+}
+
+- (void)resetOrder {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"恢复默认顺序"
+                                                                   message:@"按插件原本的顺序重排：能量雨 → 打地鼠 → 光盘打卡 → 蚂蚁庄园 → 金豆夺宝 → 芭芭农场 → 蚂蚁新村 → 领奖励 → 保护地 → 海洋清理 → 海洋任务 → 海洋摸鱼 → 神奇物种。下一轮生效。",
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+        [AntForestManager afTaskOrderReset6538];
+        self.orderKeys = [[AntForestManager afTaskOrderKeys6538] mutableCopy];
+        [self.tableView reloadData];
+        [[AntForestManager sharedInstance] recordStage:@"任务调度 · 已恢复默认顺序"];
+        afShowToast(@"已恢复默认顺序");
+    }]];
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return self.orderKeys.count; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @"拖动右侧把手调整先后，越靠上越先跑（下一轮开始生效）"; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return @"依赖约束：芭芭农场需在金豆夺宝之后；蚂蚁庄园日常与抽抽乐为一组一起走；能量雨/打地鼠/海洋清理只在每轮开头全量里跑，补漏轮不出现。仅调整执行先后，不加快频率、不改任何发包判据。";
+}
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return 52; }
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath { return YES; }
+- (BOOL)tableView:(UITableView *)tableView canMoveRowAtIndexPath:(NSIndexPath *)indexPath { return YES; }
+- (UITableViewCellEditingStyle)tableView:(UITableView *)tableView editingStyleForRowAtIndexPath:(NSIndexPath *)indexPath { return UITableViewCellEditingStyleNone; }
+- (BOOL)tableView:(UITableView *)tableView shouldIndentWhileEditingRowAtIndexPath:(NSIndexPath *)indexPath { return NO; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"taskOrder6538"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"taskOrder6538"];
+    NSString *key = self.orderKeys[indexPath.row];
+    cell.textLabel.text = [NSString stringWithFormat:@"%lu. %@", (unsigned long)(indexPath.row + 1), [AntForestManager afTaskOrderName6538:key]];
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    cell.detailTextLabel.text = [NSString stringWithFormat:@"模块标识：%@ · 下一轮生效", key];
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.showsReorderControl = YES;
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView moveRowAtIndexPath:(NSIndexPath *)fromIndexPath toIndexPath:(NSIndexPath *)toIndexPath {
+    if (fromIndexPath.row == toIndexPath.row) return;
+    NSString *key = self.orderKeys[fromIndexPath.row];
+    [self.orderKeys removeObjectAtIndex:fromIndexPath.row];
+    [self.orderKeys insertObject:key atIndex:toIndexPath.row];
+    // 依赖强制（薛宇航 afEnforceOrderDeps 等价：金豆必须在芭芭农场前）
+    NSUInteger gi = [self.orderKeys indexOfObject:@"golden"];
+    NSUInteger fi = [self.orderKeys indexOfObject:@"farm"];
+    if (gi != NSNotFound && fi != NSNotFound && gi > fi) {
+        [self.orderKeys removeObjectAtIndex:gi];
+        [self.orderKeys insertObject:@"golden" atIndex:fi];
+        [tableView reloadData];
+        afShowToast(@"芭芭农场依赖金豆夺宝，已自动排到其后");
+    }
+    [AntForestManager afTaskOrderSave6538:self.orderKeys];
+}
+@end
+
 @implementation AntForestQuietWindowPanel
 
 - (void)viewDidLoad {
@@ -4541,6 +4634,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【设置页卡片拖拽排序 · 重做】v6.5.38 严格对照薛宇航3.3.2机制重新移植设置页卡片长按拖动排序：手势挂在内容覆盖层(不再挂单个按钮，根治“长按变开关”)、抓点偏移+冻结槽位快照+槽位判定+独立边缘自动滚动timer(根治“换位拉锯/松手回原位”)；短按弹说明、单击照常触发、真正换位才保存并提示。顺序存本机按UID隔离，覆盖更新不丢。纯UI层，不发包、不碰任何功能判据与风控。",
+                @"【任务执行顺序页】v6.5.38 严格对照薛宇航3.3.2 AFTaskOrderController：设置页新增「任务执行顺序」入口，独立页面用系统原生把手拖动13个日常模块(能量雨/打地鼠/光盘/庄园/金豆/芭芭农场/蚂蚁新村/领奖励/保护地/海洋清理/海洋任务/海洋摸鱼/物种)先后，越靠上越先跑，下一轮串行链生效，支持一键恢复默认；依赖强制(芭芭农场在金豆之后)自动纠正。串行链steps按模块组整体重排、绝不拆散模块内部步骤，补漏/侦察轮保持原顺序。仅调整执行先后，不加快频率、不改任何发包判据与风控。",
                 @"【切号统计串号根治】v6.5.11 修复“切号后分项逐项全0、全归其它”的根因：todayCollectedEnergy/totalCollectedEnergy 是纯内存属性，此前仅“跨天”才清零、同一天切号从不从新账号 scoped key 重载，导致内存留着旧号数值(如281)而 breakdown 按新UID读(空)、差额全归其它。本版在切号分支无条件按新号 scoped key 重载这两个内存值，与 breakdown 口径对齐。同时表头改为分项按需显示(值>0才列出)，不再无条件显示“能量雨0+打地鼠0+好友0”；breakdown 的 friend 兜底类改称“其它收取”、不再误标“好友”(真实好友收取见好友榜合计)。仅改统计显示与切号重载，能量累加口径、发包判据、风控口径零改动。",
                 @"【今日统计分项修复】v6.5.10 修复榜单表头分项显示：读取端改为始终读取分项真实值、不再因缺日期标记把分项整份当空（v6.5.9 曾误把老数据全部归到“其它”），每项都保留具体数值；仅当分项之和>今日总和(旧数据残留)时按比例压缩、缺口归“其它”、today<=0 全归零，保证分解严格等于今日总和。分项字典 afTodayEnergyBreakdown61 写入时自带 _day 日期戳、非今日重建，从源头杜绝昨日残留。新增“神奇物种”独立分项，刮刮卡能量由领奖改记 species，不再混进好友/领奖；好友榜仍只记真实收取的好友能量，与分项口径互不干扰。仅改统计显示与分项标签，能量累加口径、发包判据、风控口径零改动。",
                 @"【P0 业务去重按账号隔离】v6.5.8 把此前跨账号共用的每日业务状态/去重 key 全部按 UID 隔离：浇水(waterDaily*)、复活(autoRevive*/reviveRobFlagScan*)、海洋(oceanCleaned*/oceanLimitReachedToday)、保护地动物(todayAnimalEnergyCollectedDate/animal_日期_code)、光盘(ecoLifeDoneDate/ecoLifeDish*ImageId)、活力任务(vitality_task_cache_date/vitality_daily_*)、庄园答题签到(lastManorAnswerDate/lastManorSignDate)、庄园状态缓存(antforest_lastManor*)、寻宝地区码、真爱树(9个key)、小鸡睡觉(afChickenSleep518/决策日志/家庭信息522)、无纸化阅读登录态(token/cookie/authCode/day/done)。读写两端成对挂 UID，切号时一并重置对应 static/ivar 内存缓存（动物集合/活力任务/光盘/庄园/今日已睡），彻底解决“切号后新号读到旧号已完成标记而跳过任务”。注意：软风控冷却、用户开关设置、设备级 key 保持不动，发包判据/风控口径零改动。",
@@ -4865,6 +4960,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     contentView.translatesAutoresizingMaskIntoConstraints = NO;
     [scrollView addSubview:contentView];
     self.settingsContentView = contentView;
+    self.settingsCards = [NSMutableArray array]; // v6.5.38: 拖拽排序卡片数组
     
     UIView *quietTipCard = [[UIView alloc] init];
     afGlassCard(quietTipCard, 20);
@@ -5026,6 +5122,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UIButton *dailyTaskRow = [self settingsButtonWithTitle:@"日常任务总闸（12 项）" detail:@"关着时 12 项日常任务一律不发请求；与全局自动化、静默时段是“与”的关系" icon:@"switch.2" action:@selector(handleTopTipTapped) showChevron:NO];
     self.dailyTasksRowButton = dailyTaskRow;
     UISwitch *dailyTaskSwitch = [[UISwitch alloc] init]; dailyTaskSwitch.on = mgrS.enableDailyTasks; afFixSwitchAutoLayoutSize(dailyTaskSwitch); [dailyTaskSwitch addTarget:self action:@selector(toggleDailyTasks:) forControlEvents:UIControlEventValueChanged]; [dailyTaskRow addSubview:dailyTaskSwitch]; self.dailyTasksSwitch = dailyTaskSwitch;
+    // v6.5.38: 任务执行顺序入口（严格对照薛宇航"点开逐项调先后，越靠上越先跑"）
+    UIButton *taskOrderRow = [self settingsButtonWithTitle:@"任务执行顺序（拖动调整）" detail:@"点开逐项调先后，越靠上越先跑，下一轮生效；支持恢复默认" icon:@"arrow.up.arrow.down" action:@selector(showTaskOrder6538)];
     UIButton *nightRow = [self settingsButtonWithTitle:@"夜间降频（00:35–06:50）" detail:@"降低庄园巡检（45 分钟）与森林扫描（30 分钟）频率；定时与蹲点抢收、收自己不受影响" icon:@"moon.stars.fill" action:nil showChevron:NO];
     UISwitch *nightSwitch = [[UISwitch alloc] init]; nightSwitch.on = mgrS.enableLateNightThrottle; afFixSwitchAutoLayoutSize(nightSwitch); [nightSwitch addTarget:self action:@selector(toggleLateNightThrottle:) forControlEvents:UIControlEventValueChanged]; [nightRow addSubview:nightSwitch]; self.lateNightSwitch = nightSwitch;
     UIButton *shutdownRow = [self settingsButtonWithTitle:@"定时关闭全局自动化" detail:[mgrS scheduledGlobalShutdownStatusText] icon:@"power" action:@selector(showScheduledShutdownTimePicker) showChevron:NO];
@@ -5122,7 +5220,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [captureRow.topAnchor constraintEqualToAnchor:ecoLife.bottomAnchor constant:12], [captureRow.leadingAnchor constraintEqualToAnchor:ecoLife.leadingAnchor], [captureRow.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor], [captureRow.heightAnchor constraintEqualToConstant:70],
         [captureLogRow.topAnchor constraintEqualToAnchor:captureRow.bottomAnchor constant:12], [captureLogRow.leadingAnchor constraintEqualToAnchor:ecoLife.leadingAnchor], [captureLogRow.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor], [captureLogRow.heightAnchor constraintEqualToConstant:64],
         [dailyTaskRow.topAnchor constraintEqualToAnchor:captureLogRow.bottomAnchor constant:12], [dailyTaskRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [dailyTaskRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [dailyTaskRow.heightAnchor constraintEqualToConstant:70],
-        [nightRow.topAnchor constraintEqualToAnchor:dailyTaskRow.bottomAnchor constant:12], [nightRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [nightRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [nightRow.heightAnchor constraintEqualToConstant:70],
+        [taskOrderRow.topAnchor constraintEqualToAnchor:dailyTaskRow.bottomAnchor constant:12], [taskOrderRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskOrderRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskOrderRow.heightAnchor constraintEqualToConstant:70],
+        [nightRow.topAnchor constraintEqualToAnchor:taskOrderRow.bottomAnchor constant:12], [nightRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [nightRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [nightRow.heightAnchor constraintEqualToConstant:70],
         [shutdownRow.topAnchor constraintEqualToAnchor:nightRow.bottomAnchor constant:12], [shutdownRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [shutdownRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [shutdownRow.heightAnchor constraintEqualToConstant:70],
         [keepAliveRow.topAnchor constraintEqualToAnchor:shutdownRow.bottomAnchor constant:12], [keepAliveRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [keepAliveRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [keepAliveRow.heightAnchor constraintEqualToConstant:70],
         [helpRow.topAnchor constraintEqualToAnchor:keepAliveRow.bottomAnchor constant:12], [helpRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [helpRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [helpRow.heightAnchor constraintEqualToConstant:70],
@@ -5182,7 +5281,235 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [ecoLifeSwitch.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor constant:-18], [ecoLifeSwitch.centerYAnchor constraintEqualToAnchor:ecoLife.centerYAnchor],
     ]];
     afTintSwitches(contentView);
+    [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
     [self updateSettingsTopTip];
+}
+
+// v6.5.38 设置页卡片拖拽排序 —— 严格对照薛宇航3.3.2机制
+// 关键：手势挂在 contentView(覆盖整张卡片列表)而非单个 UIButton 上，避免与 UIControl.touch 冲突
+//       （老版 v6.5.16~18 把长按挂在 button 上，长按后 button 的 touchUpInside 仍触发 = "长按变开关"）。
+//       用「抓点偏移 + 冻结槽位快照 + 槽位判定 + 独立自动滚动」替代老版的实时 frame + exchange，
+//       根治"换位拉锯/松手回原位"。纯 UI 层，不发包、不碰任何功能判据与风控。
+- (void)setupSettingsCardInteractions6538 {
+    if (!self.settingsContentView) return;
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress6538:)];
+    lp.minimumPressDuration = 0.5;
+    lp.delegate = (id< UIGestureRecognizerDelegate >)self; // 与 scrollView pan 共存判定
+    [self.settingsContentView addGestureRecognizer:lp];
+}
+
+// 允许长按手势与 contentView 上其它手势共存（不与子控件 tap 互斥，短按仍走 button 点击）
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    return YES;
+}
+
+// viewDidLayoutSubviews 里按 saved 顺序重建（薛宇航 afApplySettingsOrder 等价）
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (!self.settingsContentView || self.settingsOrderInitialized6538) return;
+    if (self.settingsContentView.bounds.size.height <= 1) return;
+    NSMutableArray<UIView *> *cards = [NSMutableArray array];
+    for (UIView *sub in self.settingsContentView.subviews) {
+        if (sub.accessibilityIdentifier.length > 0) [cards addObject:sub];
+    }
+    if (!cards.count) return;
+    [cards sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        if (a.frame.origin.y < b.frame.origin.y) return NSOrderedAscending;
+        if (a.frame.origin.y > b.frame.origin.y) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    self.settingsCards = cards;
+    self.settingsOrderInitialized6538 = YES;
+    NSArray<NSString *> *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:@"AFSettingsOrderKeys"];
+    if (saved.count) {
+        NSMutableArray<UIView *> *ordered = [cards mutableCopy];
+        [ordered sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            NSUInteger ia = [saved indexOfObject:a.accessibilityIdentifier];
+            NSUInteger ib = [saved indexOfObject:b.accessibilityIdentifier];
+            if (ia == NSNotFound) ia = 100000;
+            if (ib == NSNotFound) ib = 100000;
+            if (ia < ib) return NSOrderedAscending;
+            if (ia > ib) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
+        self.settingsCards = ordered;
+        [self rebuildSettingsOrderConstraints6538Animated:NO];
+    }
+}
+
+// 按 settingsCards 顺序重建链式 top/bottom 约束
+- (void)rebuildSettingsOrderConstraints6538Animated:(BOOL)animated {
+    if (!self.settingsContentView || !self.settingsCards.count) return;
+    NSMutableArray<NSLayoutConstraint *> *toRemove = [NSMutableArray array];
+    for (NSLayoutConstraint *c in self.settingsContentView.constraints) {
+        UIView *first = [c.firstItem isKindOfClass:UIView.class] ? (UIView *)c.firstItem : nil;
+        if (!first || ![self.settingsCards containsObject:first]) continue;
+        if (c.firstAttribute == NSLayoutAttributeTop) [toRemove addObject:c];
+        else if (c.firstAttribute == NSLayoutAttributeBottom && c.secondItem == self.settingsContentView) [toRemove addObject:c];
+    }
+    [NSLayoutConstraint deactivateConstraints:toRemove];
+    [self.settingsContentView removeConstraints:toRemove];
+    NSMutableArray<NSLayoutConstraint *> *newCons = [NSMutableArray array];
+    UIView *prev = nil;
+    for (UIView *card in self.settingsCards) {
+        CGFloat topConst = prev ? 12 : 14;
+        NSLayoutConstraint *top = [card.topAnchor constraintEqualToAnchor:(prev ? prev.bottomAnchor : self.settingsContentView.topAnchor) constant:topConst];
+        [newCons addObject:top];
+        prev = card;
+    }
+    if (prev) [newCons addObject:[prev.bottomAnchor constraintEqualToAnchor:self.settingsContentView.bottomAnchor constant:-24]];
+    [NSLayoutConstraint activateConstraints:newCons];
+    if (animated) {
+        [UIView animateWithDuration:0.18 animations:^{ [self.settingsContentView layoutIfNeeded]; }];
+    } else {
+        [self.settingsContentView layoutIfNeeded];
+    }
+}
+
+// 保存顺序（薛宇航 afSaveSettingsOrderFromStack 等价）
+- (void)saveSettingsCardOrder6538 {
+    NSMutableArray<NSString *> *keys = [NSMutableArray array];
+    for (UIView *card in self.settingsCards) {
+        if (card.accessibilityIdentifier.length) [keys addObject:card.accessibilityIdentifier];
+    }
+    if (!keys.count) return;
+    [[NSUserDefaults standardUserDefaults] setObject:keys forKey:@"AFSettingsOrderKeys"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
+// 冻结当前卡片槽位快照（薛宇航 snapshots 等价）—— 换位判定基于快照，避免约束重建后的 frame 抖动反馈
+- (void)freezeDragSlotFrames6538 {
+    NSMutableArray *frames = [NSMutableArray array];
+    for (UIView *card in self.settingsCards) {
+        [frames addObject:[NSValue valueWithCGRect:card.frame]];
+    }
+    self.afDragSlotFrames = frames;
+}
+
+// 边缘自动滚动 timer tick（薛宇航 afSettingsReorderAutoScrollTick 等价）
+- (void)afDragAutoScrollTick6538 {
+    if (!self.afDraggingCard) { [self stopDragAutoScroll6538]; return; }
+    UIScrollView *sv = self.settingsScrollView;
+    CGPoint p = self.afDragAutoScrollTouchPoint;
+    CGFloat scrollY = sv.contentOffset.y;
+    CGFloat viewH = sv.bounds.size.height;
+    CGFloat newY = scrollY;
+    if (p.y < scrollY + 90) newY = MAX(0, scrollY - 12);
+    else if (p.y > scrollY + viewH - 110) newY = MIN(MAX(0, sv.contentSize.height - viewH), scrollY + 12);
+    if (newY != scrollY) [sv setContentOffset:CGPointMake(0, newY) animated:NO];
+}
+
+- (void)startDragAutoScroll6538WithPoint:(CGPoint)contentPoint {
+    [self stopDragAutoScroll6538];
+    self.afDragAutoScrollTouchPoint = contentPoint;
+    self.afDragAutoScrollTimer = [NSTimer scheduledTimerWithTimeInterval:0.06 target:self selector:@selector(afDragAutoScrollTick6538) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:self.afDragAutoScrollTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopDragAutoScroll6538 {
+    if (self.afDragAutoScrollTimer) {
+        [self.afDragAutoScrollTimer invalidate];
+        self.afDragAutoScrollTimer = nil;
+    }
+}
+
+// 手势主处理（薛宇航 afHandleSettingsReorder / afUpdateSettingsReorderAtTouchPoint 等价）
+- (void)handleSettingsCardPress6538:(UILongPressGestureRecognizer *)gesture {
+    CGPoint contentPt = [gesture locationInView:self.settingsContentView];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        // 命中：手指落在哪张卡片上就拖哪张（用实时 frame 命中一次即可）
+        UIView *hit = nil;
+        for (UIView *card in self.settingsCards) {
+            if (CGRectContainsPoint(card.frame, contentPt)) { hit = card; break; }
+        }
+        if (!hit) return; // 落在卡片间隙/空白处不启动拖拽
+        self.afDraggingCard = hit;
+        self.afDragMoved = NO;
+        self.afDidReorder6538 = NO;
+        self.afDragStartContentPoint = contentPt;
+        self.afDragGrabOffsetY = contentPt.y - CGRectGetMinY(hit.frame);
+        self.afDragSlot = [self.settingsCards indexOfObject:hit];
+        [self freezeDragSlotFrames6538];
+        // 长按成立即禁用 scrollView pan（薛宇航机制），松手/取消恢复；短按滑动仍可正常滚动
+        self.settingsScrollView.panGestureRecognizer.enabled = NO;
+        [self.settingsContentView bringSubviewToFront:hit];
+        [UIView animateWithDuration:0.14 animations:^{
+            hit.transform = CGAffineTransformMakeScale(1.03, 1.03);
+            hit.layer.shadowOpacity = 0.26;
+            hit.layer.shadowRadius = 18;
+        }];
+        [self startDragAutoScroll6538WithPoint:contentPt];
+        return;
+    }
+    if (!self.afDraggingCard) return;
+    if (gesture.state == UIGestureRecognizerStateChanged) {
+        UIView *moving = self.afDraggingCard;
+        // 跟手位移用 contentView 坐标（与冻结快照同坐标系，扣掉抓点偏移）
+        CGFloat dy = contentPt.y - self.afDragStartContentPoint.y;
+        CGFloat dx = contentPt.x - self.afDragStartContentPoint.x;
+        if (fabs(dx) + fabs(dy) > 8.0) self.afDragMoved = YES;
+        moving.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(1.03, 1.03), CGAffineTransformMakeTranslation(dx, dy));
+        // 更新自动滚动触点（NSTimer.userInfo 只读，改为把触点存进属性供 tick 读取）
+        self.afDragAutoScrollTouchPoint = contentPt;
+        // 槽位判定：手指落点(fingerY) 与冻结快照各槽中心比较（薛宇航 slot 机制）
+        //   用手指位置而非被拖卡片视觉位置，避免与自身 frame 重叠造成拉锯。
+        NSUInteger fromSlot = [self.settingsCards indexOfObject:moving];
+        NSUInteger targetSlot = fromSlot;
+        NSArray *frames = self.afDragSlotFrames;
+        for (NSUInteger i = 0; i < frames.count; i++) {
+            CGRect fr = [frames[i] CGRectValue];
+            if (contentPt.y >= CGRectGetMinY(fr) && contentPt.y <= CGRectGetMaxY(fr)) {
+                targetSlot = i;
+                break;
+            }
+        }
+        if (targetSlot != fromSlot && targetSlot < self.settingsCards.count) {
+            [self.settingsCards removeObjectAtIndex:fromSlot];
+            [self.settingsCards insertObject:moving atIndex:targetSlot];
+            self.afDidReorder6538 = YES;
+            // 重排后重置抓点基准，冻结新快照，避免下一帧继续判定造成拉锯
+            self.afDragStartContentPoint = contentPt;
+            self.afDragGrabOffsetY = self.afDragGrabOffsetY; // 保持不变，视觉连续
+            [self rebuildSettingsOrderConstraints6538Animated:NO];
+            [self freezeDragSlotFrames6538];
+            moving.transform = CGAffineTransformMakeScale(1.03, 1.03);
+        }
+        return;
+    }
+    if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
+        UIView *ending = self.afDraggingCard;
+        self.afDraggingCard = nil;
+        self.settingsScrollView.panGestureRecognizer.enabled = YES;
+        [self stopDragAutoScroll6538];
+        self.afDragSlotFrames = nil;
+        if (ending) {
+            [UIView animateWithDuration:0.18 animations:^{
+                ending.transform = CGAffineTransformIdentity;
+                ending.layer.shadowOpacity = 0.10;
+                ending.layer.shadowRadius = 14;
+            }];
+        }
+        if (self.afDidReorder6538) {
+            [self saveSettingsCardOrder6538];
+            afShowToast(@"卡片顺序已保存");
+        } else if (!self.afDragMoved && ending) {
+            [self showExplanationForSettingsCard6538:ending]; // 短按弹说明，单击照常触发 button
+        }
+        // 拖过但未换位：静默复位
+        self.afDidReorder6538 = NO;
+        return;
+    }
+}
+
+// 短按卡片弹说明（薛宇航"长按不动弹出该卡说明"等价；拖动过则不弹）
+- (void)showExplanationForSettingsCard6538:(UIView *)card {
+    NSString *title = card.accessibilityIdentifier.length ? card.accessibilityIdentifier : @"卡片说明";
+    NSString *body = card.accessibilityLabel.length ? card.accessibilityLabel : @"长按卡片可拖动排序，松手自动保存顺序。";
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"说明 · %@", title]
+                                                                   message:[NSString stringWithFormat:@"%@\n\n提示：长按卡片拖动可调整顺序（靠近上下边缘自动滚动），松手自动保存。", body]
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (UIButton *)settingsButtonWithTitle:(NSString *)title detail:(NSString *)detail icon:(NSString *)icon action:(SEL)action showChevron:(BOOL)showChevron {
@@ -5597,6 +5924,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         : @"抓包 · 已关闭"];
 }
 - (void)showRPCCapture { afPushCard(self, [[AFRPCCapturePanel alloc] init]); }
+- (void)showTaskOrder6538 { afPushCard(self, [[AFTaskOrderController6538 alloc] init]); } // v6.5.38 任务执行顺序
 - (void)updateRewardButtonDetail {
     if (!self.rewardButton) return;
     UILabel *detailLabel = (UILabel *)[self.rewardButton viewWithTag:1002];
@@ -7915,7 +8243,7 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
         @{@"title": @"总控与调度", @"icon": @"power", @"body": @"【全局自动化】主面板左上角电源按钮，是最外层总开关；关掉后包括收取、后台循环、定时任务与真后台保活全部停止；开启时有提示反馈。\n\n【任务总闸】控制 12 项日常任务整体（默认开启，保持原有行为）；关着时这些任务一律不发请求。设置页顶部提示卡会变成橙色，点一下直接开启；主面板四列开关第二列也能开关。\n\n【三道门】全局自动化、任务总闸、静默时段三段是“与”的关系，任何一道关着任务都不动。\n\n【静默时段】共三段，可分别开关与设置起止时刻，支持跨午夜。静默期间任务域暂停，但森林收能量、收取本人能量、定时收取、蹲点秒收、好友浇水、自动复活、步数模拟不受影响。\n\n【夜间降频】00:35–06:50 降低频率：好友扫描约 30 分钟一轮、庄园巡检 45 分钟一轮；定时与蹲点抢收、收自己能量不受影响，可在设置页单独关闭。\n\n【定时关闭全局自动化】默认 23:00（可改），到点自动关闭全局开关并停真后台，不会自动恢复。\n\n【定时关闭真后台】在「常驻后台与真后台状态」里设置独立时刻，到点只停保活，不改全局开关。"},
         @{@"title": @"主面板与四列开关", @"icon": @"square.grid.2x2.fill", @"body": @"【四列开关】偷取能量（自动收取）、任务总闸、定时关闭、后台循环。长按任意一列的图标/标题/说明会弹出气泡说明；点定时关闭列可改关闭时刻。\n\n【常用开关】中间「常用开关」胶囊可展开四行详细开关（自动收取、收取自己能量、自动能量雨、后台循环）；展开时半屏会自动加高避免挤压，收起恢复半屏。\n\n【后台循环间隔】点击「常用开关」中「后台循环」行内的分钟按钮可改循环间隔（1～60 分钟，默认 5 分钟）。\n\n【日志】面板顶部显示今日/累计收取；右上角按钮依次为清空、复制当前可见日志与设置、手动浇水、立即扫描、功能设置。\n\n【日志分类】森林/庄园/海洋/农场/任务/系统六类，点分类只显示该类，再点一次取消；长按某个分类直接复制该类全部日志。\n\n【返回最新】上翻历史日志后，日志区右上角出现「返回最新」，有新日志时显示未读数；新日志会高亮。\n\n【清空管理】清空按钮里可以设置日志保留条数（100–1000，默认 200）、按分类清理、单独清理统计或抓包记录；清空日志后会刷新当前 H5 页面。\n\n【状态同步】面板顶部四列开关与展开后的常用开关控制同一状态（自动收取 / 后台循环），任一处切换另一处会同步更新。"},
         @{@"title": @"悬浮绿叶与常驻后台", @"icon": @"leaf.fill", @"body": @"【悬浮绿叶】绿叶挂在支付宝当前主窗口上，不随页面切换丢失；按住拖动可移动位置，松手自动吸附最近一侧并记住位置；静置约 2 秒自动贴边缩成竖把手，点一下或向内拖动可展开。\n\n【单击】打开/折叠收取记录面板（半屏）。\n\n【长按约 0.8 秒】开启或取消常驻后台，开启后绿叶右上角显示绿色圆点。\n\n【双击隐藏】双击绿叶可隐藏，边缘留下小圆点，点小圆点恢复。\n\n【常驻后台】使用 3 段静音 WAV 循环轮播，带音频中断续播、播放器重建、播完检查与 2 秒心跳；「常驻后台与真后台状态」页可查看 UIBackgroundModes、音频会话、播放器状态、后台心跳与持久化保活标志，并可手动自检、重建播放器、执行定时关闭检查。"},
-        @{@"title": @"任务与账号缓存", @"icon": @"checklist", @"body": @"【蚂蚁庄园设置】可设自动雇佣开关、雇佣数量（1–2 只）、雇佣模式（名单优先/仅指定名单/好友榜优先）、最低饲料存量门槛（0 为不限制）；指定好友名单按选择顺序依次探测，失败自动下一位，按模式决定是否回退好友榜。\n\n【自动复活设置】顶部可开关自动复活，并可设生效时段（默认 06:00–23:59，支持跨午夜）与每日上限（3/6/10/15/20，默认 6 位）；到上限当天停止、次日归零。\n\n【1V1 能量挑战】检测到未开启时每天自动调用 updateUserConfig 开启一次；检测到待领奖励自动领取。\n\n【好友缓存按账号隔离】好友昵称、能量球和排行榜缓存按账号分开保存并自动迁移旧数据；设置页可清空当前账号的浇水/能量雨好友缓存与勾选名单（保留浇水次数记录）。\n\n【风控冷却】森林与庄园独立冷却，设置页可点开查看并手动解除，也可一键复制冷却排查文本。\n\n【设置页交互】长按任意卡片会弹出该卡片说明；长按并拖动可调整卡片顺序（靠近上下边缘会自动滚动），松手自动保存；顶部提示卡可点按（总闸关闭时点它直接开启，否则打开本页说明）。\n\n【定时收取】自动收取关闭时，若定时收取开启，到点只收取本人能量。"},
+        @{@"title": @"任务与账号缓存", @"icon": @"checklist", @"body": @"【蚂蚁庄园设置】可设自动雇佣开关、雇佣数量（1–2 只）、雇佣模式（名单优先/仅指定名单/好友榜优先）、最低饲料存量门槛（0 为不限制）；指定好友名单按选择顺序依次探测，失败自动下一位，按模式决定是否回退好友榜。\n\n【自动复活设置】顶部可开关自动复活，并可设生效时段（默认 06:00–23:59，支持跨午夜）与每日上限（3/6/10/15/20，默认 6 位）；到上限当天停止、次日归零。\n\n【1V1 能量挑战】检测到未开启时每天自动调用 updateUserConfig 开启一次；检测到待领奖励自动领取。\n\n【好友缓存按账号隔离】好友昵称、能量球和排行榜缓存按账号分开保存并自动迁移旧数据；设置页可清空当前账号的浇水/能量雨好友缓存与勾选名单（保留浇水次数记录）。\n\n【风控冷却】森林与庄园独立冷却，设置页可点开查看并手动解除，也可一键复制冷却排查文本。\n\n【设置页交互】长按任意卡片会弹出该卡片说明；长按并拖动可调整卡片顺序（靠近上下边缘会自动滚动），松手自动保存；顶部提示卡可点按（总闸关闭时点它直接开启，否则打开本页说明）。\n\n【任务执行顺序】设置页「任务执行顺序」页可拖动 13 个日常模块的先后，越靠上越先跑，下一轮生效，支持恢复默认；只调先后，不加快频率、不改发包判据。\n\n【定时收取】自动收取关闭时，若定时收取开启，到点只收取本人能量。"},
         @{@"title": @"手动操作与更新日志", @"icon": @"hand.tap.fill", @"body": @"【手动操作面板】在设置页进入，可一键立即收好友能量、收自己能量、按已选好友浇水、执行蚂蚁庄园体检、执行蚂蚁新村自动化、拉取领奖励/寻宝任务、检查 1V1 奖励、执行神奇海洋监控。\n\n【更新日志】设置页右上角「更新日志」记录每个版本的更新内容；每次更新都会同步写入。"},
     ];
 

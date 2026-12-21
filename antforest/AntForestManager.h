@@ -358,6 +358,15 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)afClearDailyDoneMap6518ForDay:(NSString *)day;
 @end
 
+// v6.5.38: 任务执行顺序（严格对照薛宇航3.3.2，纯调度顺序，不改任何发包判据/风控）。
+@interface AntForestManager (TaskOrder6538)
++ (NSArray<NSString *> *)afTaskOrderKeys6538;          // 当前顺序(UID隔离,缺省为默认)
++ (NSArray<NSString *> *)afTaskOrderDefaults6538;      // 默认顺序
++ (void)afTaskOrderSave6538:(NSArray<NSString *> *)keys; // 保存顺序(下一轮生效)
++ (void)afTaskOrderReset6538;                          // 恢复默认
++ (NSString *)afTaskOrderName6538:(NSString *)key;     // key→中文短名
+@end
+
 @interface AntForestManager (AntVillage)
 + (BOOL)isVillageURL:(nullable NSURL *)url;
 + (BOOL)isVillageResponse:(nullable id)value;

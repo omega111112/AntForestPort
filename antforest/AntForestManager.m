@@ -26,6 +26,94 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// ===== v6.5.38: 任务执行顺序（严格对照薛宇航3.3.2 AFTaskOrderController/AFApplyTaskOrderToSteps）=====
+// 用户可在设置页拖动调整 12 个日常模块的先后，顺序存本机，下一轮串行链生效。
+// 只读排序：仅改变 steps 执行先后，绝不改任何模块的发包判据、门禁、风控、去重。
+static NSString *afTaskOrderShortName6538(NSString *key) {
+    NSDictionary *m = @{
+        @"rain":@"能量雨", @"mole":@"打地鼠", @"eco":@"光盘打卡", @"manor":@"蚂蚁庄园",
+        @"golden":@"金豆夺宝", @"farm":@"芭芭农场", @"village":@"蚂蚁新村", @"reward":@"领奖励",
+        @"patrol":@"保护地", @"ocean":@"海洋清理", @"oceanTasks":@"海洋任务", @"aifish":@"海洋摸鱼", @"dodo":@"神奇物种"
+    };
+    return m[key] ?: key;
+}
+static NSArray<NSString *> *afTaskOrderDefaultKeys(void) {
+    // 与当前分支串行链 steps 顺序严格一致（能量雨→打地鼠→光盘→庄园→金豆→农场→新村→领奖→保护地→海洋清理→海洋任务→摸鱼→物种）
+    // 严格对照薛宇航12项 + 本分支多出的"蚂蚁新村"(village)，保持未排序时行为完全不变。
+    return @[@"rain", @"mole", @"eco", @"manor", @"golden", @"farm", @"village", @"reward", @"patrol", @"ocean", @"oceanTasks", @"aifish", @"dodo"];
+}
+static NSString *afTaskOrderStoreKey(void) {
+    // 顺序按 UID 隔离（切号各自独立，薛宇航 afTaskOrderKeys 等价 + 本分支 UID 隔离惯例）
+    return afStatsScopedKey(@"AFTaskOrderKeys6538");
+}
+static NSArray<NSString *> *afTaskOrderCurrentKeys(void) {
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:afTaskOrderStoreKey()];
+    NSArray *def = afTaskOrderDefaultKeys();
+    if (!saved.count) return def;
+    // 兼容：补齐缺失 key、丢弃非法 key，保证默认 12 项齐全
+    NSMutableArray *valid = [NSMutableArray array];
+    for (NSString *k in saved) if ([def containsObject:k] && ![valid containsObject:k]) [valid addObject:k];
+    for (NSString *k in def) if (![valid containsObject:k]) [valid addObject:k];
+    return valid;
+}
+// 依赖强制（薛宇航 afEnforceOrderDeps 等价）：
+//   ① 阶梯大奖(reward)依赖领奖励/绿洲结果，本分支 reward step 内部已合并，无需再拆；
+//   ② 芭芭农场(farm)依赖金豆(golden)攒豆 → golden 必须在 farm 前；
+//   ③ 庄园日常与抽抽乐一组 → 本分支同在 manor step，不会被拆开。
+// 这里只强制 golden 先于 farm，其余保持用户排序，避免破坏现有判据。
+static NSArray<NSString *> *afTaskOrderEnforceDeps(NSArray<NSString *> *keys) {
+    NSMutableArray *arr = [keys mutableCopy];
+    NSUInteger gi = [arr indexOfObject:@"golden"];
+    NSUInteger fi = [arr indexOfObject:@"farm"];
+    if (gi != NSNotFound && fi != NSNotFound && gi > fi) {
+        [arr removeObjectAtIndex:gi];
+        [arr insertObject:@"golden" atIndex:fi];
+    }
+    return arr;
+}
+// 按给定顺序重排 steps / keys 两个并行数组（薛宇航 AFApplyTaskOrderToSteps 等价）
+// 关键：同一 key 的连续 steps 作为"组"整体移动，绝不拆散模块内部步骤（庄园日常/睡觉/抽抽乐、领奖多步）。
+static void afTaskOrderApplySteps(NSMutableArray *steps, NSMutableArray<NSString *> *keys) {
+    if (steps.count != keys.count || steps.count < 2) return;
+    NSArray *order = afTaskOrderEnforceDeps(afTaskOrderCurrentKeys());
+    // 先把连续相同 key 聚合成"组"（保持模块内步骤原顺序）
+    NSMutableArray<NSMutableArray *> *groups = [NSMutableArray array]; // 每组: [key, [steps...]]
+    NSUInteger i = 0;
+    while (i < keys.count) {
+        NSString *k = keys[i];
+        NSMutableArray *grp = [NSMutableArray arrayWithObjects:k, [NSMutableArray array], nil];
+        while (i < keys.count && [keys[i] isEqualToString:k]) {
+            [grp[1] addObject:steps[i]];
+            i++;
+        }
+        [groups addObject:grp];
+    }
+    // 按用户顺序输出组；order 未覆盖的组（如新增模块）按原相对顺序追加到末尾，绝不丢步
+    NSMutableArray *newSteps = [NSMutableArray array];
+    NSMutableArray *newKeys = [NSMutableArray array];
+    NSMutableSet *used = [NSMutableSet set];
+    for (NSString *k in order) {
+        for (NSMutableArray *grp in groups) {
+            if ([grp[0] isEqualToString:k] && ![used containsObject:k]) {
+                [newSteps addObjectsFromArray:grp[1]];
+                for (NSUInteger j = 0; j < [grp[1] count]; j++) [newKeys addObject:k];
+                [used addObject:k];
+                break;
+            }
+        }
+    }
+    for (NSMutableArray *grp in groups) {
+        if (![used containsObject:grp[0]]) {
+            [newSteps addObjectsFromArray:grp[1]];
+            for (NSUInteger j = 0; j < [grp[1] count]; j++) [newKeys addObject:grp[0]];
+            [used addObject:grp[0]];
+        }
+    }
+    if (newSteps.count != steps.count) return; // 兜底：数量不符则放弃重排，保持原顺序
+    [steps removeAllObjects]; [steps addObjectsFromArray:newSteps];
+    [keys removeAllObjects];  [keys addObjectsFromArray:newKeys];
+}
+
 // ===== v6.1.4 分项对账：每笔"今日能量"入账时旁路打来源标签，分项之和严格等于今日总和 =====
 // 设计原则：绝不改动 todayCollectedEnergy 本身的累加逻辑（已验证的统计口径保持原样），
 //   只在每处累加的同一位置，额外往分项字典的对应来源 +grams，保证 Σ分项 == 今日总和恒成立。
@@ -15301,73 +15389,60 @@ static BOOL oceanPlanLoggedThisRound = NO;
             }
             
             NSMutableArray<dispatch_block_t> *steps = [NSMutableArray array];
+            NSMutableArray<NSString *> *stepKeys = [NSMutableArray array]; // v6.5.38: 与 steps 一一对应的模块 key（任务执行顺序用）
             if (runMode == 0) {
                 if (self.enableAutoRain) {
-                    [steps addObject:^{
-                        [self runBackgroundEnergyRainWithForce:YES];
-                    }];
+                    [steps addObject:^{ [self runBackgroundEnergyRainWithForce:YES]; }];
+                    [stepKeys addObject:@"rain"];
                 }
                 if (self.enableAutoEarn) {
-                    [steps addObject:^{
-                        [self runBackgroundWhackMoleWithForce:YES];
-                    }];
+                    [steps addObject:^{ [self runBackgroundWhackMoleWithForce:YES]; }];
+                    [stepKeys addObject:@"mole"];
                 }
                 if (self.enableAutoEcoLife) {
-                    [steps addObject:^{
-                        [self runBackgroundEcoLifeWithForce:YES];
-                    }];
+                    [steps addObject:^{ [self runBackgroundEcoLifeWithForce:YES]; }];
+                    [stepKeys addObject:@"eco"];
                 }
                 // 蚂蚁庄园独立走专属 RPC（不占用 vitalityTaskQueue），提前调度确保真后台每次都能稳定触发喂食/雇佣/小课堂
                 if (self.enableAutoManor) {
-                    [steps addObject:^{
-                        [self checkAndRunManorAutomations];
-                    }];
+                    [steps addObject:^{ [self checkAndRunManorAutomations]; }];
+                    [stepKeys addObject:@"manor"];
                     // v6.0.3 小鸡睡觉 tick（内部有时段/每日/开关/3次封顶门禁，关闭时零开销）
-                    [steps addObject:^{
-                        [self afChickenSleepTick61];
-                    }];
+                    [steps addObject:^{ [self afChickenSleepTick61]; }];
+                    [stepKeys addObject:@"manor"];
                     // 蚂蚁庄园装扮抽抽乐作为紧随其后的独立串行步骤：先日常池（含新解锁任务复刷），彻底结束后再 IP 池，绝不与其他模块交错
-                    [steps addObject:^{
-                        [self runManorDrawMachineBackground];
-                    }];
+                    [steps addObject:^{ [self runManorDrawMachineBackground]; }];
+                    [stepKeys addObject:@"manor"];
                 }
             } else if (runMode == 1 && self.enableAutoManor && sManorSkippedInRound1 && !isManorRiskRestricted()) {
                 // 若首轮期间庄园恰巧在风控冷却中而跳过，补漏时自动补跑一次庄园日常与装扮抽抽乐
                 sManorSkippedInRound1 = NO;
-                [steps addObject:^{
-                    [self checkAndRunManorAutomations];
-                }];
-                [steps addObject:^{
-                    [self runManorDrawMachineBackground];
-                }];
+                [steps addObject:^{ [self checkAndRunManorAutomations]; }];
+                [stepKeys addObject:@"manor"];
+                [steps addObject:^{ [self runManorDrawMachineBackground]; }];
+                [stepKeys addObject:@"manor"];
             }
             // 金豆夺宝安排在芭芭农场之前：零消耗先攒支金豆，紧接着芭芭农场直接解锁抽抽乐攒豆档位与抽奖闭环
             if (self.enableAutoGoldenBean) {
-                [steps addObject:^{
-                    [self runGoldenBeanAutomationWithForce:YES];
-                }];
+                [steps addObject:^{ [self runGoldenBeanAutomationWithForce:YES]; }];
+                [stepKeys addObject:@"golden"];
             }
             // 芭芭农场提前至蚂蚁庄园后优先调度，避免排在最后被绿洲乐园/海洋长耗时任务挤占
             if (self.enableAutoFarmTasks) {
-                [steps addObject:^{
-                    [self queryFarmTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryFarmTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"farm"];
             }
             if (self.enableAutoAntVillage) {
-                [steps addObject:^{
-                    [self runAntVillageAutomationWithForce:NO];
-                }];
+                [steps addObject:^{ [self runAntVillageAutomationWithForce:NO]; }];
+                [stepKeys addObject:@"village"];
             }
             if (self.enableAutoRewardTasks) {
-                [steps addObject:^{
-                    [self queryVitalityTaskListWithForce:YES];
-                }];
-                [steps addObject:^{
-                    [self queryLotteryTaskListWithForce:YES];
-                }];
-                [steps addObject:^{
-                    [self queryLeyuanTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryVitalityTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"reward"];
+                [steps addObject:^{ [self queryLotteryTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"reward"];
+                [steps addObject:^{ [self queryLeyuanTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"reward"];
                 // 领奖励与绿洲乐园跑完后补一次阶梯大奖终审，确保 12/12 解锁的 +40g / +60g / +100g 直接在首页自动领完
                 if (runMode == 0) {
                     [steps addObject:^{
@@ -15381,11 +15456,11 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         }
                     }];
                 }
+                [stepKeys addObject:@"reward"];
             }
             if (self.enableAutoPatrolNew) {
-                [steps addObject:^{
-                    [self queryMonopolyTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryMonopolyTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"patrol"];
             }
             if (runMode == 0 && self.enableCleanOcean) {
                 [steps addObject:^{
@@ -15394,21 +15469,31 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         [self queryOceanFriendList];
                     });
                 }];
+                [stepKeys addObject:@"ocean"];
             }
             if (self.enableAutoOceanTasks) {
-                [steps addObject:^{
-                    [self queryOceanTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryOceanTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"oceanTasks"];
             }
             if (self.enableAutoAIFish) {
-                [steps addObject:^{
-                    [self queryAIFishTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryAIFishTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"aifish"];
             }
             if (self.enableAutoDodoTasks) {
-                [steps addObject:^{
-                    [self queryDodoTaskListWithForce:YES];
-                }];
+                [steps addObject:^{ [self queryDodoTaskListWithForce:YES]; }];
+                [stepKeys addObject:@"dodo"];
+            }
+            // v6.5.38: 首轮全量按用户排的顺序重排模块组（补漏/侦察轮保持原补漏顺序，不被打乱）
+            static NSString *sLastTaskOrderSig6538 = nil;
+            NSString *orderSig6538 = [afTaskOrderCurrentKeys() componentsJoinedByString:@","];
+            if (runMode == 0) {
+                afTaskOrderApplySteps(steps, stepKeys);
+                if (![orderSig6538 isEqualToString:sLastTaskOrderSig6538]) {
+                    sLastTaskOrderSig6538 = [orderSig6538 copy];
+                    NSMutableArray *names6538 = [NSMutableArray array];
+                    for (NSString *k6538 in afTaskOrderCurrentKeys()) [names6538 addObject:afTaskOrderShortName6538(k6538)];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@" → "]]];
+                }
             }
             
             if (!steps.count) {
@@ -19334,5 +19419,24 @@ static NSInteger const kAFMemGuardSafeStreak = 6;
         @try { [[AntForestManager sharedInstance] recordStage:text]; } @catch (NSException *e) {}
     });
 }
+@end
+
+// v6.5.38: 任务执行顺序 —— 供设置页/顺序页 UI 调用（纯调度顺序，不改判据/风控）
+@implementation AntForestManager (TaskOrder6538)
++ (NSArray<NSString *> *)afTaskOrderDefaults6538 { return afTaskOrderDefaultKeys(); }
++ (NSArray<NSString *> *)afTaskOrderKeys6538 { return afTaskOrderCurrentKeys(); }
++ (void)afTaskOrderSave6538:(NSArray<NSString *> *)keys {
+    NSArray *def = afTaskOrderDefaultKeys();
+    NSMutableArray *valid = [NSMutableArray array];
+    for (NSString *k in keys) if ([def containsObject:k] && ![valid containsObject:k]) [valid addObject:k];
+    for (NSString *k in def) if (![valid containsObject:k]) [valid addObject:k]; // 补齐，保证不丢模块
+    [[NSUserDefaults standardUserDefaults] setObject:valid forKey:afTaskOrderStoreKey()];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
++ (void)afTaskOrderReset6538 {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afTaskOrderStoreKey()];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
++ (NSString *)afTaskOrderName6538:(NSString *)key { return afTaskOrderShortName6538(key); }
 @end
 

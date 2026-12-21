@@ -43,12 +43,13 @@ if grep -Fq 'buildBottomQuickBar' "$entry" || grep -Fq 'bottomBar' "$entry"; the
     exit 1
 fi
 
-echo "[4/8] Checking settings top tip (drag reorder removed in v6.5.19)..."
-# v6.5.19: 用户要求删除设置页拖拽排序，断言相关符号必须不存在
-if grep -Fq 'setupSettingsCardInteractions' "$entry" || grep -Fq 'handleSettingsCardPress:' "$entry" || \
-   grep -Fq 'rebuildSettingsOrderConstraintsAnimated' "$entry" || \
-   grep -Fq 'showExplanationForSettingsCard' "$entry"; then
-    echo "FAIL: settings drag reorder still present (removed in v6.5.19)" >&2
+echo "[4/8] Checking settings top tip (drag reorder removed in v6.5.19, re-added in v6.5.38 with 6538 suffix)..."
+# v6.5.19 删除旧符号；v6.5.38 重新移植带 6538 后缀的新符号。排除含 6538 的行再判旧符号必须不存在。
+_entry_no6538=$(grep -v '6538' "$entry" || true)
+if printf '%s' "$_entry_no6538" | grep -Fq 'setupSettingsCardInteractions' || printf '%s' "$_entry_no6538" | grep -Fq 'handleSettingsCardPress:' || \
+   printf '%s' "$_entry_no6538" | grep -Fq 'rebuildSettingsOrderConstraintsAnimated' || \
+   printf '%s' "$_entry_no6538" | grep -Fq 'showExplanationForSettingsCard'; then
+    echo "FAIL: settings drag reorder old symbols still present (removed in v6.5.19)" >&2
     exit 1
 fi
 grep -Fq 'handleTopTipTapped' "$entry"
