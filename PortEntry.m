@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.15"
+#define AF_VERSION_TAG  @"v6.5.16"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2790,6 +2790,7 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, weak) UIView *draggingCard;
 @property (nonatomic, assign) CGPoint dragStartPoint;
 @property (nonatomic, assign) BOOL dragMoved;
+@property (nonatomic, assign) BOOL didReorder6516; // v6.5.16: 只有真正发生换位才保存并提示
 @property (nonatomic, assign) BOOL settingsOrderInitialized;
 @end
 
@@ -4290,6 +4291,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【日常任务状态看板美化】v6.5.14 按用户要求把看板从纯文本列表改为薛宇航 3.3.2 风格：任务/能量开关/定时时刻全部改为浅绿圆角 chip 网格（完成打 ✓、开关分绿灰底），底部保留深绿“复制”按钮。任务清单由 12 项扩到 15 项，新增 无纸化阅读 / 捐蛋 / 捐步 三项（按今日日志关键词判定是否跑过）。纯 UI + 显示逻辑，只读、不发包、不碰任何功能判据与风控口径。",
                 @"【睡觉前判在家】v6.5.15 小鸡确实在家才发睡觉包：发包前读进庄园回包里现成的 animalInteractStatus（按 UID + 5 分钟时效缓存），明确外出(HIRE/STEALING 等)则本轮跳过睡觉发包、不占当日名额（召回后当晚仍可再睡），明确 HOME 照常发，无有效真值时按原逻辑兜底发包（不漏睡、不放宽）。纯读缓存、零额外发包，收能量/浇水/偷取等发包判据一律不动。",
                 @"【P0 实时进度条】v6.5.15 日志面板版本号下方新增一条三级调度实时进度文案（运行中/模式/已跑时长/等待模块，或今日已完成/上次完成距今/下次动作，或静默/非活跃/门禁状态），每 5 秒只读刷新一次。纯展示，不发包、不碰调度判据。P1（设置页卡片拖拽排序）当前版已实现，本次核对确认、不重复改。",
+                @"【进度条与拖拽修复】v6.5.16 修复两处：① 进度条一直卡在“全局自动化已关闭”——v6.5.15 误读了一个从未写入的 key（afEnableGlobalAutomation，恒为 NO），改为读真实属性 enableGlobalAutomation（启动时已从正确 key 恢复、默认开），进度条现按真实调度状态刷新。② 设置页卡片长按拖不动却弹“已保存”——长按手势 allowableMovement 原为 30pt，手指稍移即 Failed、还没走到换位判定就结束；放大到 CGFLOAT_MAX，并让卡片拖动时实时跟随手指、命中判定改用视觉中心、只有真正换位才保存并提示。两项均为纯 UI/显示层修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，覆盖更新不会丢失、无需重拖。",
             ]
         },
         @{
@@ -4815,7 +4817,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         if (!sub.accessibilityIdentifier.length) continue;
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress:)];
         lp.minimumPressDuration = 0.42;
-        lp.allowableMovement = 30;
+        // v6.5.16: 原 30 太小——长按成立后手指稍移超过 30pt 手势即转 Failed，
+        // 卡片还没走到换位判定就结束，导致"拖不动却提示已保存"。放大到整屏级别。
+        lp.allowableMovement = CGFLOAT_MAX;
         [sub addGestureRecognizer:lp];
     }
 }
@@ -5158,12 +5162,13 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     if (gesture.state == UIGestureRecognizerStateBegan) {
         self.draggingCard = card;
         self.dragMoved = NO;
+        self.didReorder6516 = NO;
         self.dragStartPoint = loc;
         [self.settingsContentView bringSubviewToFront:card];
         [UIView animateWithDuration:0.15 animations:^{
-            card.transform = CGAffineTransformMakeScale(1.025, 1.025);
-            card.layer.shadowOpacity = 0.22;
-            card.layer.shadowRadius = 18;
+            card.transform = CGAffineTransformMakeScale(1.035, 1.035);
+            card.layer.shadowOpacity = 0.28;
+            card.layer.shadowRadius = 20;
         }];
         return;
     }
@@ -5173,6 +5178,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         CGFloat dy = loc.y - self.dragStartPoint.y;
         if (fabs(dx) + fabs(dy) > 10.0) self.dragMoved = YES;
         if (!self.dragMoved) return;
+        // v6.5.16: 让被拖卡片实时跟随手指（缩放 + 平移），拖到哪跟到哪，视觉上明确"正在拖动"
+        UIView *moving = self.draggingCard;
+        moving.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(1.035, 1.035), CGAffineTransformMakeTranslation(dx, dy));
         UIScrollView *sv = self.settingsScrollView;
         CGFloat scrollY = sv.contentOffset.y;
         CGFloat viewH = sv.bounds.size.height;
@@ -5184,20 +5192,20 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             CGFloat newY = MIN(maxY, scrollY + 16);
             [sv setContentOffset:CGPointMake(0, newY) animated:NO];
         }
-        NSInteger currentIdx = (NSInteger)[self.settingsCards indexOfObject:self.draggingCard];
+        // v6.5.16: 命中判定改用卡片"视觉中心"（含已滚动位移），不再只认字面 frame 的窄区间；
+        //   并把位置接近的卡片整体挪位，一次拖动可跨多张。
+        NSInteger currentIdx = (NSInteger)[self.settingsCards indexOfObject:moving];
         NSInteger targetIdx = currentIdx;
+        CGFloat fingerCenterY = CGRectGetMidY(moving.frame) + dy;
         for (NSInteger i = 0; i < (NSInteger)self.settingsCards.count; i++) {
             UIView *cand = self.settingsCards[i];
-            if (cand == self.draggingCard) continue;
-            if (loc.y >= CGRectGetMinY(cand.frame) - 6 && loc.y <= CGRectGetMaxY(cand.frame) + 6) {
-                targetIdx = i;
-                break;
-            }
+            if (cand == moving) continue;
+            if (fingerCenterY >= CGRectGetMidY(cand.frame)) targetIdx = i;
         }
         if (targetIdx != currentIdx && targetIdx >= 0 && targetIdx < (NSInteger)self.settingsCards.count) {
-            UIView *moving = self.draggingCard;
             [self.settingsCards removeObjectAtIndex:currentIdx];
             [self.settingsCards insertObject:moving atIndex:targetIdx];
+            self.didReorder6516 = YES;
             [self rebuildSettingsOrderConstraintsAnimated:YES];
         }
         return;
@@ -5205,17 +5213,19 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
         UIView *ending = self.draggingCard;
         self.draggingCard = nil;
+        // v6.5.16: 先复位平移/缩放，让卡片落回约束指定的新位置，再决定是否保存
         [UIView animateWithDuration:0.18 animations:^{
             ending.transform = CGAffineTransformIdentity;
             ending.layer.shadowOpacity = 0.10;
             ending.layer.shadowRadius = 14;
         }];
-        if (self.dragMoved) {
+        if (self.didReorder6516) {
             [self saveSettingsCardOrder];
             afShowToast(@"卡片顺序已保存");
-        } else {
+        } else if (!self.dragMoved) {
             [self showExplanationForSettingsCard:ending];
         }
+        // 拖过但未换位：不提示、不保存，静默复位，避免"没动却说已保存"
     }
 }
 

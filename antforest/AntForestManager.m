@@ -17416,7 +17416,9 @@ static BOOL sAFLogFlushScheduled = NO;
     if (!isWithinTaskActiveHours()) {
         return [NSString stringWithFormat:@"💤 非活跃时段 · 日常链于 %@ 开启", getTaskActiveStartTimeString()];
     }
-    if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableGlobalAutomation"]) return @"⏻ 全局自动化已关闭";
+    // v6.5.16: 原读 key "afEnableGlobalAutomation"（无人写入，恒为 NO）导致进度条永远显示"全局自动化已关闭"。
+    //   全局开关真实持久化 key 是 "enableGlobalAutomation"，且此属性在启动时已从该 key 恢复、默认开（见 PortEntry.m 配置加载）。
+    if (!self.enableGlobalAutomation) return @"⏻ 全局自动化已关闭";
     if (!self.enableDailyTasks) return @"⊘ 任务总闸已关闭";
     return @"○ 等待本轮日常链启动…";
 }
