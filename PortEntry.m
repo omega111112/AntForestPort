@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.23"
+#define AF_VERSION_TAG  @"v6.5.24"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1614,89 +1614,80 @@ static void afRunExtClaim640(void) {
     [[AntForestManager sharedInstance] recordStage:@"蚂蚁保障/芝麻会员 · 已串行注入自闭环脚本（0/8秒错峰，前端发包）"];
 }
 
-// ===== v6.5.23 会员签到写入验证（临时，验证后整块删除）=====
-// 目的：真机确认 queryMemberSigninCalendar 把 autoSignIn 从 false 翻成 true 后能否真实签到成功。
-// 上游 Sesame-Lovesky 核对结论：查询与签到是同一个 RPC，靠 autoSignIn 参数区分；
-//   成功判据 = resData.resultCode==SUCCESS && resData.autoSignInSuccess==true（iOS 回包数据在 resData 层，非顶层/data）。
-// 严格只发「签到」这一个写操作：不领奖、不下单、不消耗芝麻粒、不发 alchemy/exchange 等下单类 RPC。
-// 风控：三件套门禁 + UID/日期去重（afPortStatsScopedKey + afSleepDate61）+ 全局一次性 flag，只签一次即停。
-// 12 秒后回读 localStorage（前缀 🔍会员签到验证6523），打印 autoSignInSuccess 判定。
-static NSString *AFMemberSignVerScript6523(void) {
+// ===== v6.5.24 会员签到（正式移植，对照 Sesame-Lovesky 上游判据）=====
+// 上游核对 + v6.5.23 真机验证确认：查询与签到是同一个 RPC（queryMemberSigninCalendar），靠 autoSignIn 区分；
+//   成功判据 = resData.resultCode==SUCCESS && resData.autoSignInSuccess==true（iOS 回包数据在 resData 层）。
+// 只发「签到」一个写操作：不领奖、不下单、不消耗芝麻粒、不发 alchemy/exchange 等下单类 RPC。
+// 风控：独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮）。
+static BOOL afMemberSignInOn6524(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableMemberSignIn6524"];
+}
+// UID + 北京时间日期去重；用 afPortStatsScopedKey 做 UID 隔离（切号不串），日期内联生成避开后置定义函数的顺序问题。
+static NSString *afMemberSignInDayKey6524(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    return afPortStatsScopedKey([@"afMemberSignInLastDay6524_" stringByAppendingString:day]);
+}
+static BOOL afMemberSignInRanToday6524(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:afMemberSignInDayKey6524()];
+}
+static NSString *AFMemberSignInScript6524(void) {
     return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afMemberSignVer6523',out={items:[]};"
+           @"var B=window.AlipayJSBridge,K='__afMemberSignIn6524',out={done:0};"
            @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}"
-           @"function brief(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
-           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
-           @"var top='';try{top=Object.keys(r||{}).join(',')}catch(e){}"
-           @"return {rc:String(rd.resultCode||''),su:String(rd.success||''),"
-           @"autoOk:String(rd.autoSignInSuccess||''),sumDay:String(rd.signinSumDay||''),"
-           @"point:String(rd.signinPoint||''),top:top};}catch(e){return {err:String(e&&e.message)};}}"
            @"save();"
-           @"if(!B||!B.call){out.items.push({tag:'NO_BRIDGE'});save();return;}"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
            @"var S='com.alipay.amic.biz.rpc.signin.h5.queryMemberSigninCalendar';"
            @"var reqS=[{autoSignIn:true,chInfo:'memberHomePage_ch_mytab',invitorUserId:'',sceneCode:'QUERY',sourcePassMap:{innerSource:'',source:'mytab',unid:''}}];"
-           @"try{B.call('rpc',{operationType:S,showError:false,showLoading:false,headers:{},requestData:reqS,appName:'',getResponse:true},"
-           @"function(r){out.items.push({tag:'memberSignIn',r:brief(r)});out.done=1;save();});}"
-           @"catch(e){out.items.push({tag:'memberSignIn',err:String(e&&e.message)});out.done=1;save();}"
-           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({fatal:String(e&&e.message)}));}catch(_){}}})()";
+           @"B.call('rpc',{operationType:S,showError:false,showLoading:false,headers:{},requestData:reqS,appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"out.rc=String(rd.resultCode||'');out.autoOk=String(rd.autoSignInSuccess||'');"
+           @"out.sumDay=String(rd.signinSumDay||'');out.point=String(rd.signinPoint||'');"
+           @"out.ok=(out.rc==='SUCCESS'&&out.autoOk==='true')?1:0;"
+           @"}catch(e){out.err=String(e&&e.message);}"
+           @"out.done=1;save();});"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
-
-static void afRunMemberSignVer6523(void) {
+static void afRunMemberSignIn6524(void) {
+    if (!afMemberSignInOn6524()) return; // 独立开关，默认关
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if ([ud boolForKey:@"afMemberSignVerRan6523"]) return; // 全局一次性：验证版只签一次
-    NSDateFormatter *sdf = [[NSDateFormatter alloc] init]; // 内联生成东八区日期，避免依赖后置定义的 afSleepDate61
-    sdf.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
-    sdf.dateFormat = @"yyyy-MM-dd";
-    NSString *signDay6523 = [sdf stringFromDate:[NSDate date]];
-    NSString *dayKey = afPortStatsScopedKey([@"afMemberSignVer6523_" stringByAppendingString:signDay6523]); // UID+日期去重
-    if ([ud boolForKey:dayKey]) return;
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
+    if (afMemberSignInRanToday6524()) return; // UID+日期去重（成功才写，失败留待下轮）
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [ud setBool:YES forKey:@"afMemberSignVerRan6523"]; // 找到 webView 才占用
-    [ud setBool:YES forKey:dayKey];
-    NSString *js = AFMemberSignVerScript6523();
+    NSString *js = AFMemberSignInScript6524();
     @try {
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
     } @catch (NSException *e) {}
-    [[AntForestManager sharedInstance] recordStage:@"🔍会员签到验证6523：已注入一次性签到脚本（autoSignIn:true，真实签到一次，受门禁+UID日期去重），12 秒后回读"];
     __weak id weakWV = webView;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberSignVer6523')||'NONE';}catch(e){return 'ERR';}})()";
+        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberSignIn6524')||'NONE';}catch(e){return 'ERR';}})()";
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                NSData *d = [raw dataUsingEncoding:NSUTF8StringEncoding];
-                NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
-                if (![jo isKindOfClass:NSDictionary.class]) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员签到验证6523：回读失败 raw=%@", [raw substringToIndex:MIN(raw.length, 80)]]];
-                    return;
+                NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
+                    return; // 未完成不写去重，下轮再试
                 }
-                if (jo[@"fatal"]) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员签到验证6523：脚本异常 %@", jo[@"fatal"]]];
-                    return;
+                BOOL ok = [jo[@"ok"] integerValue] == 1;
+                NSString *autoOk = jo[@"autoOk"] ?: @"", *sumDay = jo[@"sumDay"] ?: @"", *point = jo[@"point"] ?: @"";
+                if (ok) {
+                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afMemberSignInDayKey6524()]; // 成功才写当日去重
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 成功（autoSignInSuccess=true，累计签到%@天，本次+%@积分）", sumDay, point]];
+                } else {
+                    NSString *err = jo[@"err"] ?: @"";
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 未成功（rc=%@ autoSignInSuccess=%@%@），下轮再试", jo[@"rc"] ?: @"", autoOk, err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
                 }
-                NSArray *items = jo[@"items"];
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员签到验证6523：回读完成 %lu 条 done=%@", (unsigned long)items.count, jo[@"done"] ?: @"0"]];
-                for (NSDictionary *it in items) {
-                    NSString *tag = it[@"tag"] ?: @"?";
-                    if (it[@"err"]) {
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员签到验证6523 [%@] 异常:%@", tag, it[@"err"]]];
-                        continue;
-                    }
-                    NSDictionary *r = it[@"r"];
-                    NSString *rc = r[@"rc"] ?: @"", *su = r[@"su"] ?: @"", *autoOk = r[@"autoOk"] ?: @"";
-                    NSString *sumDay = r[@"sumDay"] ?: @"", *point = r[@"point"] ?: @"", *top = r[@"top"] ?: @"";
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员签到验证6523 [%@] rc=%@ success=%@ autoSignInSuccess=%@ 累计签到=%@天 单次积分=%@ top=%@", tag, rc, su, autoOk, sumDay, point, top]];
-                    BOOL ok = [rc isEqualToString:@"SUCCESS"] && [autoOk isEqualToString:@"true"];
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@会员签到验证6523 判定：%@", ok ? @"✅" : @"⚠️", ok ? @"签到写入成功(autoSignInSuccess=true)，可正式移植" : @"未确认成功(autoSignInSuccess≠true)，需复核回包"]];
-                }
-                [[AntForestManager sharedInstance] recordStage:@"✅会员签到验证6523 完成：请把以上 🔍会员签到验证6523 各行日志复制发我，据此决定是否正式移植会员签到（长期挂定时链）"];
             });
         } @catch (NSException *e) {}
     });
@@ -4382,6 +4373,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员模块RPC只读诊断·临时版】v6.5.21：为移植芝麻会员完整模块（签到/积分/芝麻分进度等）先做可行性诊断。从森林首页 webView 注入一次性只读脚本，对 queryMemberInfo / queryMemberSigninCalendar(autoSignIn:false) 两个纯查询 RPC 各试 4 个候选 appName（空/alipaymember/antmember/zmmemberop），回包摘要写 localStorage、12 秒后回读并以“🔍会员诊断6521”前缀打日志。只发查询、不领奖/不签到/不做任何写操作、不碰芝麻粒消耗，受三件套门禁，一次性 flag 保证只跑一次。此版仅用于真机确认 iOS 跨容器 RPC 路由是否通，验证后下个版本整块删除诊断代码。",
                 @"【会员诊断结构dump增强】v6.5.22：v6.5.21 回读 8 组全是 rc=SUCCESS/success=true/memo=ok 但 dataKeys 全空，且 4 个 appName 结果完全一致——原脚本只记录 r.data 字段，存在盲区，无法判断数据究竟在顶层还是 response/data 哪一层。本版对每个回包做完整结构 dump：先尝试把字符串回包 JSON.parse，再递归列出顶层 key 与各层 key+类型+短值预览（限深 3 层、单组限长），日志以“🔍会员诊断6522”前缀打印 top/shape。仍严格只读、三件套门禁、一次性 flag、森林首页注入；拿到结构后定位数据层级，再决定是否正式移植，验证后整块删除诊断代码。",
                 @"【会员签到写入验证·临时版】v6.5.23：6522 结构dump 已确认数据在 resData 层（会员 grade/pointBalance、签到 signinSumDay/signinPoint 均真实返回），且 4 个 appName 业务数据一致、空 appName 即可调通。上游 Sesame-Lovesky 核对确认：查询与签到是同一个 RPC（queryMemberSigninCalendar），靠 autoSignIn 参数区分，成功判据=resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。本版把 autoSignIn 翻成 true 真机签到一次，读 resData.autoSignInSuccess 判定；只发签到这一个写操作，不领奖/不下单/不消耗芝麻粒/不发 alchemy 等下单类 RPC。风控：三件套门禁 + UID/日期去重 + 全局一次性 flag，只签一次即停。日志前缀“🔍会员签到验证6523”。验证后整块删除本临时代码，再决定是否正式移植会员签到（长期挂定时链+独立开关）。",
+                @"【会员签到·正式移植】v6.5.24：v6.5.23 真机验证成功（rc=SUCCESS/autoSignInSuccess=true/累计签到由0变1/得3积分），删掉全部临时诊断验证代码（6521/6522/6523），正式移植会员每日签到。独立开关 afEnableMemberSignIn6524 默认关；三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮重试，每日最多一次成功）；森林首页 webView 注入 queryMemberSigninCalendar(autoSignIn:true)，判据读 resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。只发签到一个写操作，不领奖/不下单/不消耗芝麻粒。5 分钟定时检查 + 首轮延后25秒错峰，设置页新增开关行。",
             ]
         },
         @{
@@ -4804,9 +4796,12 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     // v6.5.3: 无纸化阅读独立开关（默认关，需真机验证）
     UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸化阅读（默认关·需先进一次阅读小程序）" detail:@"直连阅读网关上报阅读时长换森林能量。首次进一次「无纸化阅读」小程序抓取登录态后，首页后台每30分钟自动跑；开关+全局总开关+任务总闸三道门（默认关，需真机验证）" icon:@"book.circle.fill" action:nil];
     UISwitch *bookReadSwitch653 = [[UISwitch alloc] init]; bookReadSwitch653.on = [[AFBookRead shared] enabled]; afFixSwitchAutoLayoutSize(bookReadSwitch653); [bookReadSwitch653 addTarget:self action:@selector(toggleBookRead653:) forControlEvents:UIControlEventValueChanged]; [bookReadRow653 addSubview:bookReadSwitch653];
+    // v6.5.24: 会员每日签到独立开关（默认关，真机已验证签到通道可行）
+    UIButton *memberSignRow6524 = [self settingsButtonWithTitle:@"会员每日签到（默认关）" detail:@"每日支付宝会员签到领积分（真机已验证成功）；仅签到一个写操作，不消耗芝麻粒/不下单。开关+三件套门禁+UID日期去重，进森林首页后台自动尝试" icon:@"calendar.badge.checkmark" action:nil];
+    UISwitch *memberSignSwitch6524 = [[UISwitch alloc] init]; memberSignSwitch6524.on = afMemberSignInOn6524(); afFixSwitchAutoLayoutSize(memberSignSwitch6524); [memberSignSwitch6524 addTarget:self action:@selector(toggleMemberSignIn6524:) forControlEvents:UIControlEventValueChanged]; [memberSignRow6524 addSubview:memberSignSwitch6524];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4872,7 +4867,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [sleepSwitch61.trailingAnchor constraintEqualToAnchor:sleepRow61.trailingAnchor constant:-18], [sleepSwitch61.centerYAnchor constraintEqualToAnchor:sleepRow61.centerYAnchor],
         [bookReadRow653.topAnchor constraintEqualToAnchor:sleepRow61.bottomAnchor constant:12], [bookReadRow653.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [bookReadRow653.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [bookReadRow653.heightAnchor constraintEqualToConstant:80],
         [bookReadSwitch653.trailingAnchor constraintEqualToAnchor:bookReadRow653.trailingAnchor constant:-18], [bookReadSwitch653.centerYAnchor constraintEqualToAnchor:bookReadRow653.centerYAnchor],
-        [bookReadRow653.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [memberSignRow6524.topAnchor constraintEqualToAnchor:bookReadRow653.bottomAnchor constant:12], [memberSignRow6524.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSignRow6524.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSignRow6524.heightAnchor constraintEqualToConstant:80],
+        [memberSignSwitch6524.trailingAnchor constraintEqualToAnchor:memberSignRow6524.trailingAnchor constant:-18], [memberSignSwitch6524.centerYAnchor constraintEqualToAnchor:memberSignRow6524.centerYAnchor],
+        [memberSignRow6524.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5268,6 +5265,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleBookRead653:(UISwitch *)sender {
     [[AFBookRead shared] setEnabled:sender.on];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"无纸化阅读 · 已%@", sender.on ? @"开启（首次进一次阅读小程序抓登录态，之后首页后台自动跑）" : @"关闭"]];
+}
+// v6.5.24: 会员每日签到开关
+- (void)toggleMemberSignIn6524:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableMemberSignIn6524"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员每日签到 · 已%@", sender.on ? @"开启（每日签到1次领积分，仅签到无其它副作用，下次进森林首页后台尝试）" : @"关闭"]];
 }
 - (void)showFriendRank61 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
@@ -10329,11 +10331,11 @@ static void installHooks(void) {
             afRunExtClaim640();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunExtClaim640(); });
-        // v6.5.23: 会员签到写入验证（临时，验证后删除）——15 秒检测一次，内部 flag 保证只签一次。
-        [NSTimer scheduledTimerWithTimeInterval:15 repeats:YES block:^(__unused NSTimer *timer) {
-            afRunMemberSignVer6523();
+        // v6.5.24: 会员签到（正式移植，默认关）——5 分钟检查一次，内部开关+门禁+UID日期去重；首轮延后25秒与芝麻错峰。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) {
+            afRunMemberSignIn6524();
         }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSignVer6523(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSignIn6524(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
