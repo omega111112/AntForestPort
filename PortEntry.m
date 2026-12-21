@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.31"
+#define AF_VERSION_TAG  @"v6.5.32"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1949,16 +1949,13 @@ static void afRunMemberWelfareSign6527(void) { afRunMemberSubTask6527(@"WelfareS
 static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTask",  @"afEnableMemberSesameTask6527",  @"芝麻粒任务",   AFMemberSesameTaskScript6527(),  @"__afMemberSesameTask6527",  @"芝麻粒任务"); }
 static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
 
-// ===== v6.5.30 正式移植：①黄金票每日签到+待收 ②会员任务只读探测（严格不碰浏览/提现红线）=====
-// 来源：v6.5.29 诊断实证（黄金票首页 canSign/toBeCollectInfo 有值、needle 系列可调；会员任务 28 项全 adTask=true）
+// ===== v6.5.30 正式移植：黄金票每日签到+待收（v6.5.32 已移除会员任务只读探测）=====
+// 来源：v6.5.29 诊断实证（黄金票首页 canSign/toBeCollectInfo 有值、needle 系列可调）
 //   + 上游 antMember/AntMember.java + AntMemberRpcCall.java 逐字核对。
 // 黄金票：查 needle.v2.index 首页 → canSign 则 needle.index.collect(trigger:Y) + welfareCenter.trigger(SIGN) 签到，
 //   toBeCollectInfo.totalProfitValue>0 则 needle.index.collect 收待收，回读 canSign 变 false 确认签到成功。
 //   ★红线：绝不发 consume.submit（提取/提现）、exchangeBenefit（兑换）；只做签到+收取两类纯领奖写操作。
-// 会员任务：查 signPageTaskList / queryAllStatusTaskList，只对"已完成待领"计数并如实记日志；
-//   adTask=true / 有 browseSeconds / targetBusiness=BROWSE 的浏览/看广告任务一律跳过，★不发 applyTask/executeTask/applyAdTask/finishAdTask（浏览红线）。
-//   上游无独立"纯领奖"RPC，会员任务奖励需完成浏览才发，故本功能定位为只读探测+如实记数，绝不刷浏览。
-// 统一风控：各独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重(当日处理完即停) + 宽容判据 + 首轮错峰 + 300s timer。
+// 统一风控：独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重(当日处理完即停) + 宽容判据 + 首轮错峰 + 300s timer。
 static NSString *afNextDayKey6530(NSString *feature) {
     NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
     fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
@@ -2014,38 +2011,6 @@ static NSString *AFGoldTicketScript6530(void) {
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
 
-// ---- 会员任务：只读探测；已完成待领计数，浏览/广告类一律跳过（★不发任何浏览写操作）----
-static NSString *AFMemberTaskProbe6530(void) {
-    return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afMemberTask6530',out={done:0};"
-           @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
-           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
-           @"function rd(r){try{if(typeof r==='string'){r=JSON.parse(r);}return (r&&r.resData&&typeof r.resData==='object')?r.resData:r;}catch(e){return null;}}"
-           @"var Q1='alipay.antmember.biz.rpc.membertask.h5.signPageTaskList';"
-           @"var Q2='com.alipay.amic.memtask.h5.MemTaskListQueryFacade.queryAllStatusTaskList';"
-           @"out.adSkip=0;out.browseSkip=0;out.ready=0;"
-           @"function scan(list){if(!list||!list.length)return;"
-           @"for(var i=0;i<list.length;i++){var t=list[i]||{};var cfg=t.taskConfigInfo||t.simpleTaskConfig||{};"
-           @"var tb=String(t.targetBusiness||cfg.targetBusiness||'');"
-           @"if(t.adTask===true||cfg.isGdAd===true||cfg.browseSeconds>0||tb.indexOf('BROWSE')===0){out.adSkip++;continue;}"
-           @"var st=String(t.taskProcessStatus||t.status||'').toUpperCase();"
-           @"if(st==='TO_RECEIVE'||st==='WAIT_RECEIVE'||st==='FINISHED'||st==='COMPLETE'){out.ready++;}}"
-           @"function rpc(op,req,cb){B.call('rpc',{operationType:op,showError:false,showLoading:false,headers:{},requestData:req,appName:'',getResponse:true},cb);}"
-           @"rpc(Q1,[{sourceBusiness:'antmember',spaceCode:'ant_member_xlight_task'}],function(r){try{"
-           @"var d=rd(r);out.rc1=String(d&&(d.resultCode||(d.success===true?'SUCCESS':''))||'');"
-           @"var cats=d&&d.categoryTaskList||[];for(var c=0;c<cats.length;c++){scan(cats[c]&&cats[c].taskList);}"
-           @"scan(d&&d.adTaskList);"
-           @"}catch(e){}"
-           @"rpc(Q2,[{source:'signInAd'}],function(r2){try{"
-           @"var d2=rd(r2);out.rc2=String(d2&&(d2.resultCode||(d2.success===true?'SUCCESS':''))||'');"
-           @"scan(d2&&d2.availableTaskList);var rd2=d2&&d2.resultData||{};scan(rd2.categoryTaskVOList);"
-           @"}catch(e){}"
-           @"out.ok=(String(out.rc1)==='SUCCESS'||String(out.rc2)==='SUCCESS')?1:0;"
-           @"out.done=1;save();});});"
-           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},15000);"
-           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
-}
-
 // ---- 通用注入+回读执行器（沿用 6527 三件套门禁+软风控+UID日去重，按功能区分日志）----
 static void afRunNext6530(NSString *feature, NSString *flag, NSString *logPrefix,
                           NSString *script, NSString *key) {
@@ -2086,16 +2051,12 @@ static void afRunNext6530(NSString *feature, NSString *flag, NSString *logPrefix
                 }
                 if (ok) {
                     [NSUserDefaults.standardUserDefaults setBool:YES forKey:afNextDayKey6530(feature)];
-                    if ([feature isEqualToString:@"GoldTicket"]) {
-                        NSString *detail = ([jo[@"already"] integerValue] == 1) ? @"今日已签到且无待收"
-                            : [NSString stringWithFormat:@"签到%@/待收%@项%@", ([jo[@"canSign"] integerValue] == 1) ? (([jo[@"ok"] integerValue] == 1) ? @"完成" : @"未完成") : @"今日已签", jo[@"profit"] ?: @"0", ([jo[@"got"] integerValue] > 0) ? [NSString stringWithFormat:@"，收取%ld笔", (long)[jo[@"got"] integerValue]] : @""];
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"黄金票 · 成功（%@）", detail]];
-                    } else {
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员任务探测 · 完成（广告/浏览类跳过%ld项，已完成待领%ld项需浏览未自动领）", (long)([jo[@"adSkip"] integerValue] + [jo[@"browseSkip"] integerValue]), (long)[jo[@"ready"] integerValue]]];
-                    }
+                    NSString *detail = ([jo[@"already"] integerValue] == 1) ? @"今日已签到且无待收"
+                        : [NSString stringWithFormat:@"签到%@/待收%@项%@", ([jo[@"canSign"] integerValue] == 1) ? (([jo[@"ok"] integerValue] == 1) ? @"完成" : @"未完成") : @"今日已签", jo[@"profit"] ?: @"0", ([jo[@"got"] integerValue] > 0) ? [NSString stringWithFormat:@"，收取%ld笔", (long)[jo[@"got"] integerValue]] : @""];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"黄金票 · 成功（%@）", detail]];
                 } else {
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 未成功（%@%@），下轮再试", logPrefix,
-                        ([feature isEqualToString:@"GoldTicket"]) ? [NSString stringWithFormat:@"rc=%@", jo[@"rc"] ?: @""] : [NSString stringWithFormat:@"rc1=%@ rc2=%@", jo[@"rc1"] ?: @"", jo[@"rc2"] ?: @""],
+                        jo[@"rc"] ?: @"",
                         err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
                 }
             });
@@ -2103,7 +2064,6 @@ static void afRunNext6530(NSString *feature, NSString *flag, NSString *logPrefix
     });
 }
 static void afRunGoldTicket6530(void)     { afRunNext6530(@"GoldTicket",    @"afEnableGoldTicket6530",    @"黄金票",       AFGoldTicketScript6530(), @"__afGoldTicket6530"); }
-static void afRunMemberTask6530(void)     { afRunNext6530(@"MemberTask",    @"afEnableMemberTask6530",    @"会员任务探测", AFMemberTaskProbe6530(), @"__afMemberTask6530"); }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
@@ -4793,6 +4753,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【下一批4组功能只读诊断·临时版】v6.5.29：会员子功能5项+签到已全部真机闭环后，为移植下一批功能先做可行性诊断，一次性注入纯查询RPC探通道与数据结构，严格只读——不领奖/不下注/不兑换/不消耗。①动物竞猜(淘宝mtop通道，与支付宝rpc不同机制)：getConfigData拿accessCode、getUserMultiTaskListByScene查任务；并探AlipayJSBridge能否拿到authCode(源码getAuthSkipResult，iOS无Android反射类)。②我的快递·包裹游历：queryTaskRewards/queryPointAccount/promoprod任务listQuery。③黄金票：needle.v2.index首页/consume.query提取页信息(仅查询，不提现)。④会员任务：signPageTaskList/queryAllStatusTaskList。空appName+递归shape结构dump(复用6522套路)，一次性flag+三件套门禁+软风控冷却+超时兜底，44秒错峰注入，日志前缀“🔍下一批诊断6529”。探通哪些下版正式移植(仅纯领奖/查询子动作)，需浏览/交易/兑换/涉钱的一律不做；验证后整块删除本临时诊断代码。同时删除5项开关toggle里的“真机验证不成功下版会删除”临时文案，改为“每日自动领奖不下注不消耗”。",
                 @"【黄金票签到+会员任务探测·正式移植】v6.5.30：v6.5.29 诊断 9/9 全通（黄金票首页 canSign/toBeCollectInfo 有值、needle 系列可调；会员任务 28 项全 adTask=true）。删除 6529 只读诊断整块代码+调度入口，正式移植两项。①黄金票签到+待收：查 needle.v2.index 首页，canSign 则 needle.index.collect(trigger:Y)+welfareCenter.trigger(SIGN) 签到并回读确认，toBeCollectInfo.totalProfitValue>0 则 needle.index.collect 收待收；判据认 success/isSuccess/resultCode=SUCCESS；★绝不发 consume.submit 提现、不做积分兑换。②会员任务只读探测：查 signPageTaskList/queryAllStatusTaskList，对广告/浏览类(adTask/browseSeconds/targetBusiness=BROWSE)一律跳过并如实记日志数，★不发 applyTask/executeTask/applyAdTask/finishAdTask 等浏览写操作（上游无独立纯领奖RPC，需浏览才发奖，故只探测不刷浏览）。两项各独立开关(默认关)+三件套门禁+软风控冷却+UID北京日去重+宽容判据+首轮46/50秒错峰+300s周期timer。不碰积分兑换/秒杀/游戏P2E/黄金票提现/真实支付/自动下注等既有红线，不改任何现有成功功能判据。",
                 @"【回读跨源修复与海洋开关即时停】v6.5.31：真机日志反馈两问题。①黄金票/会员任务探测回读未完成(raw=NONE)：根因是回读脚本写 localStorage，页面被绿洲乐园等跨端浏览任务导航到第三方域后 localStorage 按 origin 隔离读不到；修法为两个脚本结果双写 localStorage+window.name(window.name 同一 webView 跨导航含跨域保留)，回读优先取 window.name、回退 localStorage。保持单轮11秒回读+发包数量不变+三件套门禁/软风控冷却/UID日去重/46-50秒错峰全部不变，风控零变化，仅修复跨源读取。②神奇海洋运行途中关开关后已入队任务继续跑：根因是开关只在拉取/入队处检查、出队执行不复查；修法在队列出队执行前按 isOceanScene && !enableAutoOceanTasks 复查，关闭则丢弃该项异步处理下一条，关开关立即停；仅作用于 OCEAN 场景不影响其它模块。不改任何现有成功功能判据，不碰任何红线。",
+                @"【移除会员任务探测】v6.5.32：用户指令「会员任务探测删了」。删除 v6.5.30 移植的会员任务只读探测全部代码——脚本 AFMemberTaskProbe6530、开关 afEnableMemberTask6530、入口 afRunMemberTask6530、UI 开关行与约束、toggle 映射分支、调度定时器(50秒错峰)、执行器会员日志分支。删除后设置页不再显示会员任务探测开关，不再发 signPageTaskList/queryAllStatusTaskList 两条只读查询。黄金票签到+待收功能完整保留(开关/脚本/46秒错峰/bottom 约束均不动)，v6.5.31 回读双源修复与海洋开关即时停也保留。不改任何现有成功功能判据，不碰任何红线。",
             ]
         },
         @{
@@ -5232,11 +5193,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     // v6.5.30: 黄金票签到+待收 / 会员任务只读探测（默认关）
     UIButton *goldTicketRow6530 = [self settingsButtonWithTitle:@"黄金票签到+待收（默认关）" detail:@"每日黄金票签到领票+收待收票；只签到+收取，绝不提现/兑换。开关+门禁+当日去重" icon:@"ticket.fill" action:nil];
     UISwitch *goldTicketSw6530 = [[UISwitch alloc] init]; goldTicketSw6530.on = afNextOn6530(@"afEnableGoldTicket6530"); afFixSwitchAutoLayoutSize(goldTicketSw6530); [goldTicketSw6530 addTarget:self action:@selector(toggleNext6530:) forControlEvents:UIControlEventValueChanged]; goldTicketSw6530.tag = 1; [goldTicketRow6530 addSubview:goldTicketSw6530];
-    UIButton *memberTaskRow6530 = [self settingsButtonWithTitle:@"会员任务探测（默认关·只读不刷浏览）" detail:@"只读探测会员任务待领情况并记日志；广告/浏览类任务一律跳过，绝不模拟浏览或看广告。开关+门禁+当日去重" icon:@"questionmark.circle" action:nil];
-    UISwitch *memberTaskSw6530 = [[UISwitch alloc] init]; memberTaskSw6530.on = afNextOn6530(@"afEnableMemberTask6530"); afFixSwitchAutoLayoutSize(memberTaskSw6530); [memberTaskSw6530 addTarget:self action:@selector(toggleNext6530:) forControlEvents:UIControlEventValueChanged]; memberTaskSw6530.tag = 2; [memberTaskRow6530 addSubview:memberTaskSw6530];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:goldTicketRow6530]; [contentView addSubview:memberTaskRow6530];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:goldTicketRow6530]; 
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -5316,9 +5275,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [memberSubWTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubWTaskRow6527.trailingAnchor constant:-18], [memberSubWTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubWTaskRow6527.centerYAnchor],
         [goldTicketRow6530.topAnchor constraintEqualToAnchor:memberSubWTaskRow6527.bottomAnchor constant:12], [goldTicketRow6530.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [goldTicketRow6530.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [goldTicketRow6530.heightAnchor constraintEqualToConstant:80],
         [goldTicketSw6530.trailingAnchor constraintEqualToAnchor:goldTicketRow6530.trailingAnchor constant:-18], [goldTicketSw6530.centerYAnchor constraintEqualToAnchor:goldTicketRow6530.centerYAnchor],
-        [memberTaskRow6530.topAnchor constraintEqualToAnchor:goldTicketRow6530.bottomAnchor constant:12], [memberTaskRow6530.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberTaskRow6530.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberTaskRow6530.heightAnchor constraintEqualToConstant:80],
-        [memberTaskSw6530.trailingAnchor constraintEqualToAnchor:memberTaskRow6530.trailingAnchor constant:-18], [memberTaskSw6530.centerYAnchor constraintEqualToAnchor:memberTaskRow6530.centerYAnchor],
-        [memberTaskRow6530.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [goldTicketRow6530.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5733,11 +5690,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 }
 // v6.5.30: 黄金票(1) / 会员任务探测(2) 开关
 - (void)toggleNext6530:(UISwitch *)sender {
-    NSDictionary *map = @{@1:@[@"afEnableGoldTicket6530",@"黄金票签到+待收"],
-                          @2:@[@"afEnableMemberTask6530",@"会员任务探测"]};
+    NSDictionary *map = @{@1:@[@"afEnableGoldTicket6530",@"黄金票签到+待收"]};
     NSArray *cfg = map[@(sender.tag)] ?: @[@"afEnableNextUnknown6530",@"新功能"];
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:cfg[0]];
-    NSString *tip = (sender.tag==1) ? @"每日签到+收待收，绝不提现兑换" : @"只读探测不刷浏览，广告任务跳过";
+    NSString *tip = @"每日签到+收待收，绝不提现兑换";
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 已%@（%@，开关+门禁+当日去重，下次进森林首页后台按错峰尝试）", cfg[1], sender.on ? @"开启" : @"关闭", sender.on ? tip : @"已关闭不再发包"]];
 }
 - (void)showFriendRank61 {
@@ -10817,12 +10773,10 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
-        // v6.5.30: 黄金票签到+待收 / 会员任务只读探测（默认关）——各 300s 周期 + 首轮错峰，内部开关+门禁+UID日去重。
-        //   首轮 46/50 秒，错开前批 8/12/18/20/25/30/32/34/36/38/40/42s；黄金票只签到+收取不提现，会员任务只读探测不刷浏览。
+        // v6.5.30: 黄金票签到+待收（默认关）——300s 周期 + 首轮错峰，内部开关+门禁+UID日去重。
+        //   首轮 46 秒，错开前批 8/12/18/20/25/30/32/34/36/38/40/42s；黄金票只签到+收取不提现。
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunGoldTicket6530(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(46 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunGoldTicket6530(); });
-        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberTask6530(); }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberTask6530(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
