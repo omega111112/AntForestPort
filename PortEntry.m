@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.25"
+#define AF_VERSION_TAG  @"v6.5.26"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1697,6 +1697,102 @@ static void afRunMemberSignIn6524(void) {
                     NSString *err = jo[@"err"] ?: @"";
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 未成功（rc=%@ autoSignInSuccess=%@%@），下轮再试", jo[@"rc"] ?: @"", autoOk, err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
                 }
+            });
+        } @catch (NSException *e) {}
+    });
+}
+
+// ===== v6.5.26 会员子功能族只读诊断（临时版，验证后删除）=====
+// 目标：一次性探通第一批低风险4项的 10 条只读 RPC 能否从森林首页 webView 调到、数据在哪一层。
+//   ①会员积分(queryPointCert/queryMemberInfo) ②攒芝麻分进度(queryHome/queryToDoList/queryScoreProgress)
+//   ③芝麻粒领取(queryCreditFeedback/queryListV3/queryTaskLists) ④网商福利金(signCalendarQuery/taskQuery)
+// 严格只读：10 条全是纯查询（signCalendarQuery 是查询日历，不是 signApply；queryTaskLists 是查状态），
+//   不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger/applyTask。空 appName（v6.5.22 已证 4 容器数据一致）。
+// 复用 v6.5.22 递归 shape 结构 dump，一次定位每条数据在 resData 哪一层，避免 dataKeys 全空盲区。
+// 风控：三件套门禁 + 软风控冷却 + 全局一次性 flag（找到 webView 才占用）+ 每条回包独立 try、11 秒超时兜底。
+static BOOL afMemberSubDiagRan6526(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afMemberSubDiagRan6526"];
+}
+static NSString *AFMemberSubDiagScript6526(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afMemberSubDiag6526';"
+           @"var out={done:0,n:0,rows:[]};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}"
+           @"save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"function shape(o,d,lim){"
+           @"if(o===null||o===undefined)return String(o);"
+           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>36)s=s.substring(0,36)+'..('+L+')';return typeof o+':'+s;}"
+           @"var ks=Object.keys(o);"
+           @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
+           @"if(d>=lim)return '{'+ks.join(',')+'}';"
+           @"var ps=[];for(var i=0;i<ks.length&&i<14;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
+           @"return '{'+ps.join('|')+'}';}"
+           @"var R=["
+           @"['积分凭证','alipay.antmember.biz.rpc.member.h5.queryPointCert',[{page:1,pageSize:8}]],"
+           @"['会员信息','com.alipay.alipaymember.biz.rpc.member.h5.queryMemberInfo',[{needGrade:true,needPoint:true,sourcePassMap:{innerSource:'',source:'',unid:''}}]],"
+           @"['芝麻首页','com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryHome',[{invokeSource:'zmHome',miniZmGrayInside:'',version:'week'}]],"
+           @"['成长待办','com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.queryToDoList',[{guideBehaviorId:'yuebao_7d',invokeVersion:'1.0.2025.10.27',switchNewPage:true}]],"
+           @"['进度球','com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryScoreProgress',[{needTotalProcess:'TRUE',queryGuideInfo:true,switchNewPage:true}]],"
+           @"['可收芝麻粒','com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.queryCreditFeedback',[{queryPotential:false,size:20,status:'UNCLAIMED'}]],"
+           @"['芝麻粒任务','com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3',[{chInfo:'ch_zhimahome__chsub_zml_doudi',deliverStatus:'',deliveryTemplateId:'',sceneCode:'DAILY_MUST_DO_CARD',searchAddToHomeTask:true,searchGuidePopFlag:true,searchShareAssistTask:true,searchSubscribeTask:true,version:'new'}]],"
+           @"['签到任务态','com.antgroup.zmxy.zmmemberop.biz.rpc.pointtask.CheckInTaskRpcManager.queryTaskLists',[{version:'2025-10-22'}]],"
+           @"['福利金签到日历','com.alipay.loanpromoweb.member.play.signinPlay',[{channel:'miniApp',needMultiple:false,operation:'signCalendarQuery',playId:'PLAY100177545',size:7}]],"
+           @"['福利金任务','com.alipay.loanpromoweb.promo.task.taskQuery',[{appletId:'AP1269301',completedBottom:true}]]"
+           @"];"
+           @"var total=R.length;"
+           @"function done(){out.n++;if(out.n>=total)out.done=1;save();}"
+           @"for(var i=0;i<R.length;i++){(function(it){"
+           @"try{B.call('rpc',{operationType:it[1],showError:false,showLoading:false,headers:{},requestData:it[2],appName:'',getResponse:true},function(r){"
+           @"try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"var top=(r&&typeof r==='object')?Object.keys(r).join(','):'';"
+           @"out.rows.push({name:it[0],rc:String((rd&&rd.resultCode)||''),top:top,shape:shape(rd,0,3)});"
+           @"}catch(e){out.rows.push({name:it[0],err:String(e&&e.message)});}"
+           @"done();});}"
+           @"catch(e){out.rows.push({name:it[0],err:String(e&&e.message)});done();}"
+           @"})(R[i]);}"
+           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},11000);"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+static void afRunMemberSubDiag6526(void) {
+    if (afMemberSubDiagRan6526()) return; // 全局一次性（诊断只跑一次拿结构）
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afMemberSubDiagRan6526"]; // 找到 webView 才占用标记
+    NSString *js = AFMemberSubDiagScript6526();
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+    } @catch (NSException *e) {}
+    __weak id weakWV = webView;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberSubDiag6526')||'NONE';}catch(e){return 'ERR';}})()";
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员子功能诊断6526 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
+                    return;
+                }
+                NSArray *rows = jo[@"rows"];
+                if ([rows isKindOfClass:NSArray.class]) {
+                    for (NSDictionary *row in rows) {
+                        if (![row isKindOfClass:NSDictionary.class]) continue;
+                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *top = row[@"top"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"";
+                        if (shape.length > 460) shape = [shape substringToIndex:460];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员子功能诊断6526 [%@] rc=%@ top=%@ shape=%@%@", name, rc, top, shape, err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
+                    }
+                }
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅会员子功能诊断6526 完成（n=%@/%@ timeout=%@ err=%@）", jo[@"n"] ?: @"0", @"10", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
             });
         } @catch (NSException *e) {}
     });
@@ -4384,6 +4480,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员签到写入验证·临时版】v6.5.23：6522 结构dump 已确认数据在 resData 层（会员 grade/pointBalance、签到 signinSumDay/signinPoint 均真实返回），且 4 个 appName 业务数据一致、空 appName 即可调通。上游 Sesame-Lovesky 核对确认：查询与签到是同一个 RPC（queryMemberSigninCalendar），靠 autoSignIn 参数区分，成功判据=resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。本版把 autoSignIn 翻成 true 真机签到一次，读 resData.autoSignInSuccess 判定；只发签到这一个写操作，不领奖/不下单/不消耗芝麻粒/不发 alchemy 等下单类 RPC。风控：三件套门禁 + UID/日期去重 + 全局一次性 flag，只签一次即停。日志前缀“🔍会员签到验证6523”。验证后整块删除本临时代码，再决定是否正式移植会员签到（长期挂定时链+独立开关）。",
                 @"【会员签到·正式移植】v6.5.24：v6.5.23 真机验证成功（rc=SUCCESS/autoSignInSuccess=true/累计签到由0变1/得3积分），删掉全部临时诊断验证代码（6521/6522/6523），正式移植会员每日签到。独立开关 afEnableMemberSignIn6524 默认关；三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮重试，每日最多一次成功）；森林首页 webView 注入 queryMemberSigninCalendar(autoSignIn:true)，判据读 resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。只发签到一个写操作，不领奖/不下单/不消耗芝麻粒。5 分钟定时检查 + 首轮延后25秒错峰，设置页新增开关行。",
                 @"【会员签到·判据修正】v6.5.25：修复正式版首日「已签到却显示未成功」——当天已签过时服务端返回 rc=SUCCESS 但 autoSignInSuccess 字段为空（幂等），旧判据必须 autoSignInSuccess==true 才成功，导致误判失败、每 5 分钟反复发包（刷日志+增风控）。新判据 rc==SUCCESS 且无脚本错误即视为今日签到已处理并写当日去重、停止当天重试；脚本新增 fresh 字段（autoSignInSuccess==true=本次新签，空=今日已签幂等）分别打日志；仅 rc≠SUCCESS 或有 err 才算真失败留待下轮。开关/去重/localStorage key 全部沿用 6524，已打开开关与当日状态不丢。仍只发签到一个写操作，不领奖/不下单/不消耗芝麻粒，不动门禁与风控。",
+                @"【会员子功能族只读诊断·临时版】v6.5.26：为批量移植第一批低风险会员子功能（会员积分/攒芝麻分进度/芝麻粒领取/网商福利金）先做可行性诊断。从森林首页 webView 一次性注入 10 条纯查询 RPC（queryPointCert/queryMemberInfo/queryHome/queryToDoList/queryScoreProgress/queryCreditFeedback/queryListV3/queryTaskLists/signCalendarQuery/taskQuery），空 appName，复用 6522 递归 shape 结构 dump，一次定位每条回包数据层级。严格只读——不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger，signCalendarQuery 是查日历非 signApply；三件套门禁+软风控冷却+全局一次性 flag，每条回包独立容错、11 秒超时兜底。日志前缀“🔍会员子功能诊断6526”。拿到结构后按可行性分批正式移植，验证后整块删除本临时诊断代码。",
             ]
         },
         @{
@@ -10346,6 +10443,9 @@ static void installHooks(void) {
             afRunMemberSignIn6524();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSignIn6524(); });
+        // v6.5.26: 会员子功能族只读诊断（临时版）——三件套门禁+软风控冷却+全局一次性，18秒错峰注入森林首页，
+        //   一次发10条纯查询RPC做结构dump，拿到数据层级即定夺移植方案，验证后整块删除诊断代码。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSubDiag6526(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
