@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.34"
+#define AF_VERSION_TAG  @"v6.5.35"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1954,22 +1954,22 @@ static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareT
 //   为后续是否移植"每日签到"提供实证。严格只读——只发 signStatusQuery(查签到日历/今日签到状态/sceneCode)
 //   与 benefitInfosQuery(查累计金额 signTotalAmount)，绝发 doSign(签到写) / receiveCash(领5元现金，涉钱红线)。
 //   空appName(6522已证4容器数据一致)+递归shape结构dump+三件套门禁+软风控冷却+全局一次性flag+双写回读+12s超时兜底。
-static BOOL afDailyCashDiagRan6534(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afDailyCashDiagRan6534"];
+static BOOL afDailyCashDiagRan6535(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afDailyCashDiagRan6535"];
 }
-static NSString *AFDailyCashDiagScript6534(void) {
+static NSString *AFDailyCashDiagScript6535(void) {
     return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afDailyCashDiag6534';"
+           @"var B=window.AlipayJSBridge,K='__afDailyCashDiag6535';"
            @"var out={done:0,n:0,rows:[]};"
            @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
            @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
            @"function shape(o,d,lim){"
            @"if(o===null||o===undefined)return String(o);"
-           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>36)s=s.substring(0,36)+'..('+L+')';return typeof o+':'+s;}"
+           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>80)s=s.substring(0,80)+'..('+L+')';return typeof o+':'+s;}"
            @"var ks=Object.keys(o);"
            @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
            @"if(d>=lim)return '{'+ks.join(',')+'}';"
-           @"var ps=[];for(var i=0;i<ks.length&&i<14;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
+           @"var ps=[];for(var i=0;i<ks.length&&i<30;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
            @"return '{'+ps.join('|')+'}';}"
            @"var total=0;"
            @"function done(){out.n++;if(out.n>=total)out.done=1;save();}"
@@ -1981,9 +1981,17 @@ static NSString *AFDailyCashDiagScript6534(void) {
            @"cb(rd,top,r);"
            @"}catch(e){cb(null,'',{err:String(e&&e.message)});}"
            @"});}catch(e){cb(null,'',{err:String(e&&e.message)});}}"
+           @"function focusSign(rd){try{"
+           @"var si=(rd&&rd.signInfo)||{},a=si.signDayInfos;"
+           @"if(!(a&&a.length))return 'signDayInfos=NA';"
+           @"var ps=[];for(var i=0;i<a.length;i++){var o=a[i];if(!o||typeof o!=='object')continue;"
+           @"ps.push('d'+i+':date='+o.signDate+',today='+o.todaySignFlag+',scene='+o.sceneCode);}"
+           @"return 'signDayInfos['+a.length+']:'+ps.join(';');"
+           @"}catch(e){return 'focusErr:'+String(e&&e.message);}}"
            @"function push(name,rd,top,r){"
            @"var rc=(rd&&rd.resultCode)||(r&&r.resultCode)||'';"
-           @"out.rows.push({name:name,rc:String(rc||''),top:top,shape:shape(rd,0,3)});done();}"
+           @"var fc=(name.indexOf('签到状态')>=0)?focusSign(rd):'';"
+           @"out.rows.push({name:name,rc:String(rc||''),top:top,shape:shape(rd,0,6),focus:fc});done();}"
            @"var ARG=[{activityId:'SIGN_TASK_CENTER',source:'sousuo'}];"
            @"var R=["
            @"['天天赚现金-签到状态','alipay.membertangram.biz.rpc.newtaskcenter.signStatusQuery',ARG],"
@@ -1996,8 +2004,8 @@ static NSString *AFDailyCashDiagScript6534(void) {
            @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},12000);"
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
-static void afRunDailyCashDiag6534(void) {
-    if (afDailyCashDiagRan6534()) return; // 全局一次性
+static void afRunDailyCashDiag6535(void) {
+    if (afDailyCashDiagRan6535()) return; // 全局一次性
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
     id controller = findAnyForestController();
@@ -2005,8 +2013,8 @@ static void afRunDailyCashDiag6534(void) {
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afDailyCashDiagRan6534"]; // 找到 webView 才占用
-    NSString *js = AFDailyCashDiagScript6534();
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afDailyCashDiagRan6535"]; // 找到 webView 才占用
+    NSString *js = AFDailyCashDiagScript6535();
     @try {
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
     } @catch (NSException *e) {}
@@ -2014,26 +2022,27 @@ static void afRunDailyCashDiag6534(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['__afDailyCashDiag6534']?JSON.stringify(m['__afDailyCashDiag6534']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('__afDailyCashDiag6534')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()";
+        NSString *readJs = @"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['__afDailyCashDiag6535']?JSON.stringify(m['__afDailyCashDiag6535']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('__afDailyCashDiag6535')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()";
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6534 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6535 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
                     return;
                 }
                 NSArray *rows = jo[@"rows"];
                 if ([rows isKindOfClass:NSArray.class]) {
                     for (NSDictionary *row in rows) {
                         if (![row isKindOfClass:NSDictionary.class]) continue;
-                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"";
-                        if (shape.length > 460) shape = [shape substringToIndex:460];
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6534 [%@] rc=%@ shape=%@%@", name, rc, shape, err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
+                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"", *focus = row[@"focus"] ?: @"";
+                        if (shape.length > 1600) shape = [shape substringToIndex:1600];
+                        if (focus.length > 800) focus = [focus substringToIndex:800];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6535 [%@] rc=%@ shape=%@%@%@", name, rc, shape, focus.length ? [NSString stringWithFormat:@" focus=%@", focus] : @"", err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
                     }
                 }
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅天天赚现金诊断6534 完成（n=%@/2 timeout=%@ err=%@）", jo[@"n"] ?: @"0", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅天天赚现金诊断6535 完成（n=%@/2 timeout=%@ err=%@）", jo[@"n"] ?: @"0", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
             });
         } @catch (NSException *e) {}
     });
@@ -2358,9 +2367,9 @@ static void afSleepSkip61(NSString *why) {
     NSString *k522 = [NSString stringWithFormat:@"afSleepSkip61_%@_%@", afSleepDate61(), why];
     [d522 setBool:YES forKey:k522];
     afSleepDecision61(@"小鸡睡觉", @"跳过", why);
-    // v5.1.30: 跳过原因改走 recordStage(普通日志可见) —— 之前只写 detail 行,
-    //   用户导出的日志不含 detail, 于是"模块未启用"等跳过完全看不到, 才一直误以为在尝试。
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🐣 小鸡睡觉：跳过（%@）", why]];
+    // v6.5.35: 跳过原因不再走 recordStage——进森林首页2秒一次的门禁跳过(尤其"全局自动化总开关关闭")
+    //   每次都刷普通日志, 用户误以为小鸡睡觉在反复运行。跳过事实仍写入 afSleepDecision61 决策记账
+    //   (导出detail/决策看板可见)与 afSleepSkip61_  daily key, 仅不在普通日志刷屏; 发包判据/门禁/时段一律不变。
 }
 
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge {
@@ -4730,6 +4739,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【移除会员任务探测】v6.5.32：用户指令「会员任务探测删了」。删除 v6.5.30 移植的会员任务只读探测全部代码——脚本 AFMemberTaskProbe6530、开关 afEnableMemberTask6530、入口 afRunMemberTask6530、UI 开关行与约束、toggle 映射分支、调度定时器(50秒错峰)、执行器会员日志分支。删除后设置页不再显示会员任务探测开关，不再发 signPageTaskList/queryAllStatusTaskList 两条只读查询。黄金票签到+待收功能完整保留(开关/脚本/46秒错峰/bottom 约束均不动)，v6.5.31 回读双源修复与海洋开关即时停也保留。不改任何现有成功功能判据，不碰任何红线。",
                 @"【移除黄金票与会员任务探测】v6.5.33：用户指令「黄金票也一起删了」。继 v6.5.32 删除会员任务探测后，本版删除黄金票签到+待收全部代码——脚本 AFGoldTicketScript6530、通用执行器 afRunNext6530、辅助函数 afNextDayKey6530/afNextOn6530/afNextRanToday6530、开关 afEnableGoldTicket6530、入口 afRunGoldTicket6530、UI 开关行与约束、toggle 方法、调度(46秒错峰+300s周期timer)、回读双源逻辑(window.name/localStorage)。删除后设置页不再显示黄金票开关，不再发 needle.v2.index/needle.index.collect/welfareCenter.trigger 等 RPC，也不再有 raw=NONE 回读未完成日志。至此 v6.5.30 移植的两项功能全部移除；v6.5.31 海洋开关运行途中关即时停修复保留。UI 约束链已恢复到 memberSubWTaskRow6527.bottomAnchor。不改任何现有成功功能判据，不碰任何红线。",
                 @"【天天赚现金只读诊断·临时版】v6.5.34：为评估「天天赚现金」能否移植，先做可行性只读诊断。从森林首页 webView 一次性注入 2 条纯查询 RPC（signStatusQuery 查签到日历/今日签到状态/sceneCode、benefitInfosQuery 查累计金额 signTotalAmount），参数沿用上游原样 activityId=SIGN_TASK_CENTER+source=sousuo；空 appName+递归 shape 结构 dump（复用 6529 套路），一次定位数据层级。严格只读——绝不发 doSign(签到写) 与 receiveCash(领 5 元现金，涉钱红线)，不签到/不领现/不下单。三件套门禁+软风控冷却+全局一次性 flag，结果双写 localStorage+window.name 跨源保留，回读优先 window.name 回退 localStorage，保持单轮 15 秒/不重试（防风控），48 秒错峰注入（避开现有 8~42 秒全部时点），12 秒超时兜底。日志前缀「🔍天天赚现金诊断6534」。拿到结构后判断可否移植，验证后整块删除本临时诊断代码。不改任何现有功能判据，不碰任何红线。",
+                @"【静默小鸡睡觉跳过日志 + 天天赚现金诊断加宽重跑】v6.5.35：①真机反馈每次进森林首页都刷「🐣 小鸡睡觉：跳过（全局自动化总开关关闭）」，误以为反复运行——实际只是进首页2秒一次的门检查询被第一道门禁拦下、根本没发包。本版将 afSleepSkip61 的 recordStage 跳过日志去掉，跳过事实仍写 afSleepDecision61 决策记账与 afSleepSkip61_ 日key(导出detail可见)，仅不在普通日志刷屏；发包判据/三道门禁/时段一律不变。②v6.5.34 诊断回读：signStatusQuery rc=SUCCESS 但关键判据字段(signDayInfos/todaySignFlag/sceneCode)被日志截断看不到，benefitInfosQuery rc=SYSTEM_FAILURE。本版放宽 shape dump(深度3→6/每层14→30键/字符串36→80字/ObjC截断460→1600)并新增 focusSign 专项提取 signDayInfos 每日 date/today/scene，换一次性 flag(6534→6535)重跑一次拿全判据；仍严格只读，绝不发 doSign/receiveCash，不改任何现有功能判据，不碰任何红线。",
             ]
         },
         @{
@@ -10736,9 +10746,9 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
-        // v6.5.34: 天天赚现金只读诊断（临时版）——三件套门禁+软风控冷却+全局一次性，48秒错峰注入(避开现有8~42秒全部时点)，
-        //   一次发2条纯查询RPC(signStatusQuery/benefitInfosQuery)，严格只读不签到不领现，探通后下版决定是否移植，验证后整块删除。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(48 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDailyCashDiag6534(); });
+        // v6.5.35: 天天赚现金只读诊断（放宽重跑，临时版）——三件套门禁+软风控冷却+全局一次性，48秒错峰注入(避开现有8~42秒全部时点)，
+        //   一次发2条纯查询RPC(signStatusQuery/benefitInfosQuery)，严格只读不签到不领现，加宽shape+focusSign拿全判据，验证后整块删除。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(48 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDailyCashDiag6535(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
