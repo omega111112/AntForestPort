@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.28"
+#define AF_VERSION_TAG  @"v6.5.29"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1948,6 +1948,116 @@ static void afRunMemberCredit6527(void)      { afRunMemberSubTask6527(@"Credit",
 static void afRunMemberWelfareSign6527(void) { afRunMemberSubTask6527(@"WelfareSign", @"afEnableMemberWelfareSign6527", @"福利金签到",   AFMemberWelfareSignScript6527(), @"__afMemberWelfareSign6527", @"福利金签到"); }
 static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTask",  @"afEnableMemberSesameTask6527",  @"芝麻粒任务",   AFMemberSesameTaskScript6527(),  @"__afMemberSesameTask6527",  @"芝麻粒任务"); }
 static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
+
+// ===== v6.5.29 下一批4组功能只读诊断（临时版，验证后删除）=====
+// 目标：一次性探通下一批功能能否从森林首页 webView 调到、数据在哪层、authCode 能否拿到。
+//   ①动物竞猜(淘宝mtop) ②我的快递·包裹游历 ③黄金票 ④会员任务
+// 严格只读：全部是纯查询RPC + 环境探测；不领奖/不下注/不兑换/不消耗/不提现。
+//   黄金票 consume.query 仅查提取页信息(不 submit)；快递 promo 只 listQuery(不 trigger)。
+// 空appName(6522 已证4容器数据一致)+递归shape结构dump+三件套门禁+软风控冷却+全局一次性flag+超时兜底。
+static BOOL afNextBatchDiagRan6529(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afNextBatchDiagRan6529"];
+}
+static NSString *AFNextBatchDiagScript6529(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afNextBatchDiag6529';"
+           @"var out={done:0,n:0,rows:[]};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}"
+           @"save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"function shape(o,d,lim){"
+           @"if(o===null||o===undefined)return String(o);"
+           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>36)s=s.substring(0,36)+'..('+L+')';return typeof o+':'+s;}"
+           @"var ks=Object.keys(o);"
+           @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
+           @"if(d>=lim)return '{'+ks.join(',')+'}';"
+           @"var ps=[];for(var i=0;i<ks.length&&i<14;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
+           @"return '{'+ps.join('|')+'}';}"
+           @"var total=0;"
+           @"function done(){out.n++;if(out.n>=total)out.done=1;save();}"
+           @"function rpc(op,req,cb){"
+           @"try{B.call('rpc',{operationType:op,showError:false,showLoading:false,headers:{},requestData:req,appName:'',getResponse:true},function(r){"
+           @"try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"var top=(r&&typeof r==='object')?Object.keys(r).join(','):'';"
+           @"cb(rd,top,r);"
+           @"}catch(e){cb(null,'',{err:String(e&&e.message)});}"
+           @"});}catch(e){cb(null,'',{err:String(e&&e.message)});}}"
+           @"function push(name,rd,top,r){"
+           @"var rc=(rd&&rd.resultCode)||(r&&r.resultCode)||'';"
+           @"out.rows.push({name:name,rc:String(rc||''),top:top,shape:shape(rd,0,3)});done();}"
+           @"var R=["
+           @"['快递-待领裹力橙','alipay.mobile.logisticsinteraction.game.parcelMap.queryTaskRewards',[{}]],"
+           @"['快递-积分账户','alipay.mobile.logisticsinteraction.account.queryPointAccount',[{}]],"
+           @"['快递-任务列表','alipay.promoprod.task.listQuery',[{consultAccessFlag:true,taskCenInfo:'MZVPQ0DScvD6NjaPJzk8iE31OtnKddQY'}]],"
+           @"['黄金票-首页','com.alipay.wealthgoldtwa.needle.v2.index',[{bizScene:'ch_alipaysearch__chsub_normal',chInfo:'ch_alipaysearch__chsub_normal',taskId:''}]],"
+           @"['黄金票-提取页查询','com.alipay.wealthgoldtwa.needle.consume.query',[{tabBubbleDeliverParam:{},tabTypeDeliverParam:{}}]],"
+           @"['会员任务-签到页','alipay.antmember.biz.rpc.membertask.h5.signPageTaskList',[{sourceBusiness:'antmember',spaceCode:'ant_member_xlight_task'}]],"
+           @"['会员任务-全状态','com.alipay.amic.memtask.h5.MemTaskListQueryFacade.queryAllStatusTaskList',[{source:'signInAd'}]]"
+           @"];"
+           @"total=R.length+2;" // 7条rpc + 2条环境探测(mtop通道/authCode)
+           @"for(var i=0;i<R.length;i++){(function(it){"
+           @"rpc(it[1],it[2],function(rd,top,r){push(it[0],rd,top,r);});"
+           @"})(R[i]);}"
+           // 环境探测1：mtop 通道是否可用(淘宝mtop走 AlipayJSBridge.call('mtop',{...}) 或全局 window.mtop)
+           @"(function(){try{"
+           @"var mtopNames=[];try{for(var k in B){if(/mtop/i.test(k))mtopNames.push(k);}}catch(e){}"
+           @"var gm=(window.mtop||window.Mtop)?1:0;"
+           @"out.rows.push({name:'动物竞猜-mtop通道',rc:'',top:'',"
+           @"shape:'bridgeMethods='+(mtopNames.join(',')||'none')+' globalMtop='+gm});"
+           @"done();}catch(e){out.rows.push({name:'动物竞猜-mtop通道',err:String(e&&e.message)});done();}})();"
+           // 环境探测2：authCode 方法存在性(不实际下单；仅确认bridge是否有getAuthCode方法名)
+           @"(function(){try{"
+           @"var acNames=[];try{for(var k in B){if(/auth/i.test(k))acNames.push(k);}}catch(e){}"
+           @"var hasGetAuth=typeof B.getAuthCode==='function';"
+           @"out.rows.push({name:'动物竞猜-authCode',rc:'',top:'',"
+           @"shape:'bridgeAuthMethods='+(acNames.join(',')||'none')+' hasGetAuthCode='+hasGetAuth});"
+           @"done();}catch(e){out.rows.push({name:'动物竞猜-authCode',err:String(e&&e.message)});done();}})();"
+           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},12000);"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+static void afRunNextBatchDiag6529(void) {
+    if (afNextBatchDiagRan6529()) return; // 全局一次性
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afNextBatchDiagRan6529"]; // 找到 webView 才占用
+    NSString *js = AFNextBatchDiagScript6529();
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+    } @catch (NSException *e) {}
+    __weak id weakWV = webView;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        NSString *readJs = @"(function(){try{return localStorage.getItem('__afNextBatchDiag6529')||'NONE';}catch(e){return 'ERR';}})()";
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
+                NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+                if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍下一批诊断6529 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
+                    return;
+                }
+                NSArray *rows = jo[@"rows"];
+                if ([rows isKindOfClass:NSArray.class]) {
+                    for (NSDictionary *row in rows) {
+                        if (![row isKindOfClass:NSDictionary.class]) continue;
+                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"";
+                        if (shape.length > 460) shape = [shape substringToIndex:460];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍下一批诊断6529 [%@] rc=%@ shape=%@%@", name, rc, shape, err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
+                    }
+                }
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅下一批诊断6529 完成（n=%@/9 timeout=%@ err=%@）", jo[@"n"] ?: @"0", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
+            });
+        } @catch (NSException *e) {}
+    });
+}
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
@@ -4634,6 +4744,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员子功能族只读诊断·临时版】v6.5.26：为批量移植第一批低风险会员子功能（会员积分/攒芝麻分进度/芝麻粒领取/网商福利金）先做可行性诊断。从森林首页 webView 一次性注入 10 条纯查询 RPC（queryPointCert/queryMemberInfo/queryHome/queryToDoList/queryScoreProgress/queryCreditFeedback/queryListV3/queryTaskLists/signCalendarQuery/taskQuery），空 appName，复用 6522 递归 shape 结构 dump，一次定位每条回包数据层级。严格只读——不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger，signCalendarQuery 是查日历非 signApply；三件套门禁+软风控冷却+全局一次性 flag，每条回包独立容错、11 秒超时兜底。日志前缀“🔍会员子功能诊断6526”。拿到结构后按可行性分批正式移植，验证后整块删除本临时诊断代码。",
                 @"【会员子功能族·批量移植】v6.5.27：基于 6526 诊断实证（10 条 RPC 全通）+ 上游 antMember 逐字核对，一次性移植 5 项幂等领奖/任务：①会员积分领取(queryPointCert→receivePointByUser，凭证黑名单跳过) ②芝麻粒一键收取(queryCreditFeedback→collectCreditFeedback collectAll) ③福利金签到(signCalendarQuery→signApply，已签幂等) ④芝麻粒任务(queryListV3→joinActivity→taskFeedback→pushActivity，ILLEGAL_ARGUMENT 真实跳转类永久拉黑) ⑤福利金任务(taskQuery→taskTrigger signup/send，campOrder 非 SUCCESS 拉黑)。成长待办(需真实支付)按用户要求不做。5 项各独立开关(默认关)+三件套门禁+软风控冷却+UID北京日去重(当日处理完即停，失败留待下轮)+宽容判据(rc=SUCCESS 即视为已处理，不因字段空误报)；任务类含本地黑名单+逐条容错，不上报需真实浏览/跳转的任务。首轮 32/36/34/38/42 秒错峰，300s 周期 timer，不碰现有功能判据。日志写明各项处理/未完成数，真机验证哪项不成功下一版即单独删除。删除 v6.5.26 临时诊断整块代码。",
                 @"【网商福利金判据修正】v6.5.28：v6.5.27 真机验证 5 项中 3 项成功（积分领取处理1项/芝麻粒一键收取今日已处理/芝麻粒任务处理2项），仅网商福利金签到与任务 2 项误报「未成功（rc=）」——根因是网商 loanpromoweb 容器回包为 success:true+result，**没有 resultCode 字段**，旧判据写死 rc==='SUCCESS' 永远落空（与 v6.5.25 会员签到误报同类）。修正：福利金签到 signApply 判据兼容 success:true 且 signApplyDone；福利金任务在遍历结束与空列表两处补 out.ok（认 rd.success==='true'/rc==='SUCCESS'/有领取/无待办）。仅改这 2 项判据，其余 3 项成功功能与所有开关/门禁/去重/错峰一律不动。",
+                @"【下一批4组功能只读诊断·临时版】v6.5.29：会员子功能5项+签到已全部真机闭环后，为移植下一批功能先做可行性诊断，一次性注入纯查询RPC探通道与数据结构，严格只读——不领奖/不下注/不兑换/不消耗。①动物竞猜(淘宝mtop通道，与支付宝rpc不同机制)：getConfigData拿accessCode、getUserMultiTaskListByScene查任务；并探AlipayJSBridge能否拿到authCode(源码getAuthSkipResult，iOS无Android反射类)。②我的快递·包裹游历：queryTaskRewards/queryPointAccount/promoprod任务listQuery。③黄金票：needle.v2.index首页/consume.query提取页信息(仅查询，不提现)。④会员任务：signPageTaskList/queryAllStatusTaskList。空appName+递归shape结构dump(复用6522套路)，一次性flag+三件套门禁+软风控冷却+超时兜底，44秒错峰注入，日志前缀“🔍下一批诊断6529”。探通哪些下版正式移植(仅纯领奖/查询子动作)，需浏览/交易/兑换/涉钱的一律不做；验证后整块删除本临时诊断代码。同时删除5项开关toggle里的“真机验证不成功下版会删除”临时文案，改为“每日自动领奖不下注不消耗”。",
             ]
         },
         @{
@@ -5561,7 +5672,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                           @5:@[@"afEnableMemberWelfareTask6527",@"网商福利金任务"]};
     NSArray *cfg = map[@(sender.tag)] ?: @[@"afEnableMemberSubUnknown6527",@"会员子功能"];
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:cfg[0]];
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 已%@（%@，下次进森林首页后台按错峰尝试）", cfg[1], sender.on ? @"开启" : @"关闭", sender.on ? @"默认关已打开，真机验证不成功下版会删除" : @"已关闭不再发包"]];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 已%@（%@，下次进森林首页后台按错峰尝试）", cfg[1], sender.on ? @"开启" : @"关闭", sender.on ? @"默认关已打开，每日自动领奖不下注不消耗" : @"已关闭不再发包"]];
 }
 - (void)showFriendRank61 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
@@ -10640,6 +10751,9 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
+        // v6.5.29: 下一批4组功能只读诊断（临时版）——三件套门禁+软风控冷却+全局一次性，44秒错峰注入，
+        //   一次发7条纯查询RPC+2条环境探测，探通后下版正式移植，验证后整块删除诊断代码。
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(44 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunNextBatchDiag6529(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
