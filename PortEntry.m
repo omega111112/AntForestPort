@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.24"
+#define AF_VERSION_TAG  @"v6.5.25"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1617,8 +1617,11 @@ static void afRunExtClaim640(void) {
 // ===== v6.5.24 会员签到（正式移植，对照 Sesame-Lovesky 上游判据）=====
 // 上游核对 + v6.5.23 真机验证确认：查询与签到是同一个 RPC（queryMemberSigninCalendar），靠 autoSignIn 区分；
 //   成功判据 = resData.resultCode==SUCCESS && resData.autoSignInSuccess==true（iOS 回包数据在 resData 层）。
+// v6.5.25 判据修正：当天已签到时服务端返回 rc=SUCCESS 但 autoSignInSuccess 字段为空（幂等），
+//   旧判据误判为「失败」导致每 5 分钟反复发包。新判据：rc=SUCCESS 即视为今日签到已处理并写当日去重停止当天重试；
+//   fresh=1（autoSignInSuccess=true）为本次新签，fresh=0 为今日已签（服务端幂等）；只有 rc≠SUCCESS 或有 err 才算真失败留待下轮。
 // 只发「签到」一个写操作：不领奖、不下单、不消耗芝麻粒、不发 alchemy/exchange 等下单类 RPC。
-// 风控：独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮）。
+// 风控：独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重（今日已处理即写标记，真失败留待下轮）。
 static BOOL afMemberSignInOn6524(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableMemberSignIn6524"];
 }
@@ -1646,7 +1649,8 @@ static NSString *AFMemberSignInScript6524(void) {
            @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
            @"out.rc=String(rd.resultCode||'');out.autoOk=String(rd.autoSignInSuccess||'');"
            @"out.sumDay=String(rd.signinSumDay||'');out.point=String(rd.signinPoint||'');"
-           @"out.ok=(out.rc==='SUCCESS'&&out.autoOk==='true')?1:0;"
+           @"out.fresh=(out.autoOk==='true')?1:0;"  // 1=本次新签；0=今日已签（服务端幂等，autoSignInSuccess 空）
+           @"out.ok=(out.rc==='SUCCESS'&&!out.err)?1:0;"  // rc 成功且无脚本异常即视为今日签到已处理
            @"}catch(e){out.err=String(e&&e.message);}"
            @"out.done=1;save();});"
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
@@ -1680,10 +1684,15 @@ static void afRunMemberSignIn6524(void) {
                     return; // 未完成不写去重，下轮再试
                 }
                 BOOL ok = [jo[@"ok"] integerValue] == 1;
+                BOOL fresh = [jo[@"fresh"] integerValue] == 1;
                 NSString *autoOk = jo[@"autoOk"] ?: @"", *sumDay = jo[@"sumDay"] ?: @"", *point = jo[@"point"] ?: @"";
                 if (ok) {
-                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afMemberSignInDayKey6524()]; // 成功才写当日去重
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 成功（autoSignInSuccess=true，累计签到%@天，本次+%@积分）", sumDay, point]];
+                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afMemberSignInDayKey6524()]; // 今日已处理（新签或已签幂等）都写去重，停止当天重试
+                    if (fresh) {
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 成功（本次新签，累计签到%@天，本次+%@积分）", sumDay, point]];
+                    } else {
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 今日已签到（服务端幂等，autoSignInSuccess空，累计签到%@天），已写去重不再重试", sumDay]];
+                    }
                 } else {
                     NSString *err = jo[@"err"] ?: @"";
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 未成功（rc=%@ autoSignInSuccess=%@%@），下轮再试", jo[@"rc"] ?: @"", autoOk, err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
@@ -4374,6 +4383,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员诊断结构dump增强】v6.5.22：v6.5.21 回读 8 组全是 rc=SUCCESS/success=true/memo=ok 但 dataKeys 全空，且 4 个 appName 结果完全一致——原脚本只记录 r.data 字段，存在盲区，无法判断数据究竟在顶层还是 response/data 哪一层。本版对每个回包做完整结构 dump：先尝试把字符串回包 JSON.parse，再递归列出顶层 key 与各层 key+类型+短值预览（限深 3 层、单组限长），日志以“🔍会员诊断6522”前缀打印 top/shape。仍严格只读、三件套门禁、一次性 flag、森林首页注入；拿到结构后定位数据层级，再决定是否正式移植，验证后整块删除诊断代码。",
                 @"【会员签到写入验证·临时版】v6.5.23：6522 结构dump 已确认数据在 resData 层（会员 grade/pointBalance、签到 signinSumDay/signinPoint 均真实返回），且 4 个 appName 业务数据一致、空 appName 即可调通。上游 Sesame-Lovesky 核对确认：查询与签到是同一个 RPC（queryMemberSigninCalendar），靠 autoSignIn 参数区分，成功判据=resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。本版把 autoSignIn 翻成 true 真机签到一次，读 resData.autoSignInSuccess 判定；只发签到这一个写操作，不领奖/不下单/不消耗芝麻粒/不发 alchemy 等下单类 RPC。风控：三件套门禁 + UID/日期去重 + 全局一次性 flag，只签一次即停。日志前缀“🔍会员签到验证6523”。验证后整块删除本临时代码，再决定是否正式移植会员签到（长期挂定时链+独立开关）。",
                 @"【会员签到·正式移植】v6.5.24：v6.5.23 真机验证成功（rc=SUCCESS/autoSignInSuccess=true/累计签到由0变1/得3积分），删掉全部临时诊断验证代码（6521/6522/6523），正式移植会员每日签到。独立开关 afEnableMemberSignIn6524 默认关；三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮重试，每日最多一次成功）；森林首页 webView 注入 queryMemberSigninCalendar(autoSignIn:true)，判据读 resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。只发签到一个写操作，不领奖/不下单/不消耗芝麻粒。5 分钟定时检查 + 首轮延后25秒错峰，设置页新增开关行。",
+                @"【会员签到·判据修正】v6.5.25：修复正式版首日「已签到却显示未成功」——当天已签过时服务端返回 rc=SUCCESS 但 autoSignInSuccess 字段为空（幂等），旧判据必须 autoSignInSuccess==true 才成功，导致误判失败、每 5 分钟反复发包（刷日志+增风控）。新判据 rc==SUCCESS 且无脚本错误即视为今日签到已处理并写当日去重、停止当天重试；脚本新增 fresh 字段（autoSignInSuccess==true=本次新签，空=今日已签幂等）分别打日志；仅 rc≠SUCCESS 或有 err 才算真失败留待下轮。开关/去重/localStorage key 全部沿用 6524，已打开开关与当日状态不丢。仍只发签到一个写操作，不领奖/不下单/不消耗芝麻粒，不动门禁与风控。",
             ]
         },
         @{
