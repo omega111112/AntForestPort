@@ -15494,7 +15494,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sLastTaskOrderSig6538 = [orderSig6538 copy];
                     NSMutableArray *names6538 = [NSMutableArray array];
                     for (NSString *k6538 in afTaskOrderCurrentKeys()) [names6538 addObject:afTaskOrderShortName6538(k6538)];
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@" → "]]];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@"、"]]];
                 }
             }
             

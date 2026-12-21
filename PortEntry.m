@@ -4290,9 +4290,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 }
 
 - (void)resetOrder {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"恢复默认顺序"
-                                                                   message:@"按插件原本的顺序重排：能量雨 → 打地鼠 → 光盘打卡 → 蚂蚁庄园 → 金豆夺宝 → 芭芭农场 → 蚂蚁新村 → 领奖励 → 保护地 → 海洋清理 → 海洋任务 → 海洋摸鱼 → 神奇物种。下一轮生效。",
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+    NSString *resetMsg6538 = @"按插件原本的顺序重排：能量雨、打地鼠、光盘打卡、蚂蚁庄园、金豆夺宝、芭芭农场、蚂蚁新村、领奖励、保护地、海洋清理、海洋任务、海洋摸鱼、神奇物种。下一轮生效。";
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"恢复默认顺序" message:resetMsg6538 preferredStyle:UIAlertControllerStyleAlert];
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
         [AntForestManager afTaskOrderReset6538];
