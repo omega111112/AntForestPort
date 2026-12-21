@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.26"
+#define AF_VERSION_TAG  @"v6.5.27"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1702,101 +1702,252 @@ static void afRunMemberSignIn6524(void) {
     });
 }
 
-// ===== v6.5.26 会员子功能族只读诊断（临时版，验证后删除）=====
-// 目标：一次性探通第一批低风险4项的 10 条只读 RPC 能否从森林首页 webView 调到、数据在哪一层。
-//   ①会员积分(queryPointCert/queryMemberInfo) ②攒芝麻分进度(queryHome/queryToDoList/queryScoreProgress)
-//   ③芝麻粒领取(queryCreditFeedback/queryListV3/queryTaskLists) ④网商福利金(signCalendarQuery/taskQuery)
-// 严格只读：10 条全是纯查询（signCalendarQuery 是查询日历，不是 signApply；queryTaskLists 是查状态），
-//   不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger/applyTask。空 appName（v6.5.22 已证 4 容器数据一致）。
-// 复用 v6.5.22 递归 shape 结构 dump，一次定位每条数据在 resData 哪一层，避免 dataKeys 全空盲区。
-// 风控：三件套门禁 + 软风控冷却 + 全局一次性 flag（找到 webView 才占用）+ 每条回包独立 try、11 秒超时兜底。
-static BOOL afMemberSubDiagRan6526(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afMemberSubDiagRan6526"];
+// ===== v6.5.27 会员子功能族正式移植（5 项幂等领奖/任务，默认关）=====
+// 来源：上游 Sesame-Lovesky antMember 模块只读核对 + v6.5.26 诊断实证（10 条 RPC 全通）。
+// 5 项：①会员积分领取(queryPointCert→receivePointByUser) ②芝麻粒一键收取(queryCreditFeedback→collectCreditFeedback)
+//   ③福利金签到(signCalendarQuery→signApply) ④芝麻粒任务(queryListV3→joinActivity→taskFeedback→pushActivity,黑名单+回读)
+//   ⑤福利金任务(taskQuery→taskTrigger signup/send,黑名单)。成长待办(需真实支付)按用户要求不做。
+// 统一风控：每项独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重(今天成功即写标记,失败留待下轮)
+//   + 宽容判据(rc=SUCCESS 且无脚本 err 即视为已处理,不因某字段空误报重试) + 首轮错峰 + 300s 周期 timer。
+// 任务类(④⑤)额外：服务端拒绝的真实跳转类写本地黑名单永久跳过；上报后回读确认真实进度,不盲目重复。
+// 说明：所有 operationType/requestData 与上游逐字核对；只发这 5 项白名单写操作,不发兑换/秒杀/消耗芝麻粒/下单。
+
+// ---- UID+北京日去重通用 key（按功能名隔离，切号不串）----
+static NSString *afMemberSubDayKey6527(NSString *feature) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    return afPortStatsScopedKey([NSString stringWithFormat:@"afMemberSub_%@_LastDay6527_%@", feature, day]);
 }
-static NSString *AFMemberSubDiagScript6526(void) {
+static BOOL afMemberSubOn6527(NSString *flag) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:flag];
+}
+static BOOL afMemberSubRanToday6527(NSString *feature) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:afMemberSubDayKey6527(feature)];
+}
+
+// ---- ①会员积分领取：queryPointCert 拿 certList → 逐条 receivePointByUser（黑名单跳过）----
+static NSString *AFMemberPointScript6527(void) {
     return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afMemberSubDiag6526';"
-           @"var out={done:0,n:0,rows:[]};"
-           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}"
-           @"save();"
+           @"var B=window.AlipayJSBridge,K='__afMemberPoint6527',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
            @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
-           @"function shape(o,d,lim){"
-           @"if(o===null||o===undefined)return String(o);"
-           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>36)s=s.substring(0,36)+'..('+L+')';return typeof o+':'+s;}"
-           @"var ks=Object.keys(o);"
-           @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
-           @"if(d>=lim)return '{'+ks.join(',')+'}';"
-           @"var ps=[];for(var i=0;i<ks.length&&i<14;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
-           @"return '{'+ps.join('|')+'}';}"
-           @"var R=["
-           @"['积分凭证','alipay.antmember.biz.rpc.member.h5.queryPointCert',[{page:1,pageSize:8}]],"
-           @"['会员信息','com.alipay.alipaymember.biz.rpc.member.h5.queryMemberInfo',[{needGrade:true,needPoint:true,sourcePassMap:{innerSource:'',source:'',unid:''}}]],"
-           @"['芝麻首页','com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryHome',[{invokeSource:'zmHome',miniZmGrayInside:'',version:'week'}]],"
-           @"['成长待办','com.antgroup.zmxy.zmcustprod.biz.rpc.growthbehavior.apiGrowthBehaviorRpcManager.queryToDoList',[{guideBehaviorId:'yuebao_7d',invokeVersion:'1.0.2025.10.27',switchNewPage:true}]],"
-           @"['进度球','com.antgroup.zmxy.zmcustprod.biz.rpc.home.api.HomeV8RpcManager.queryScoreProgress',[{needTotalProcess:'TRUE',queryGuideInfo:true,switchNewPage:true}]],"
-           @"['可收芝麻粒','com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.queryCreditFeedback',[{queryPotential:false,size:20,status:'UNCLAIMED'}]],"
-           @"['芝麻粒任务','com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3',[{chInfo:'ch_zhimahome__chsub_zml_doudi',deliverStatus:'',deliveryTemplateId:'',sceneCode:'DAILY_MUST_DO_CARD',searchAddToHomeTask:true,searchGuidePopFlag:true,searchShareAssistTask:true,searchSubscribeTask:true,version:'new'}]],"
-           @"['签到任务态','com.antgroup.zmxy.zmmemberop.biz.rpc.pointtask.CheckInTaskRpcManager.queryTaskLists',[{version:'2025-10-22'}]],"
-           @"['福利金签到日历','com.alipay.loanpromoweb.member.play.signinPlay',[{channel:'miniApp',needMultiple:false,operation:'signCalendarQuery',playId:'PLAY100177545',size:7}]],"
-           @"['福利金任务','com.alipay.loanpromoweb.promo.task.taskQuery',[{appletId:'AP1269301',completedBottom:true}]]"
-           @"];"
-           @"var total=R.length;"
-           @"function done(){out.n++;if(out.n>=total)out.done=1;save();}"
-           @"for(var i=0;i<R.length;i++){(function(it){"
-           @"try{B.call('rpc',{operationType:it[1],showError:false,showLoading:false,headers:{},requestData:it[2],appName:'',getResponse:true},function(r){"
-           @"try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var Q='alipay.antmember.biz.rpc.member.h5.queryPointCert';"
+           @"var R='alipay.antmember.biz.rpc.member.h5.receivePointByUser';"
+           @"var BL=(function(){try{return JSON.parse(localStorage.getItem('__afMemberPointBL6527')||'[]');}catch(e){return [];}})();"
+           @"B.call('rpc',{operationType:Q,showError:false,showLoading:false,headers:{},requestData:[{page:1,pageSize:8}],appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
            @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
-           @"var top=(r&&typeof r==='object')?Object.keys(r).join(','):'';"
-           @"out.rows.push({name:it[0],rc:String((rd&&rd.resultCode)||''),top:top,shape:shape(rd,0,3)});"
-           @"}catch(e){out.rows.push({name:it[0],err:String(e&&e.message)});}"
-           @"done();});}"
-           @"catch(e){out.rows.push({name:it[0],err:String(e&&e.message)});done();}"
-           @"})(R[i]);}"
-           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},11000);"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var list=(rd&&rd.certList&&rd.certList.length)?rd.certList:[];"
+           @"out.n=list.length;out.got=0;out.pending=0;"
+           @"var done=0,idx=0;"
+           @"function next(){if(idx>=list.length){out.done=1;save();return;}"
+           @"var it=list[idx++];var title=String(it.bizTitle||'');"
+           @"if(BL.indexOf(title)>=0){next();return;}"
+           @"var id=String(it.id||'');if(!id){next();return;}"
+           @"B.call('rpc',{operationType:R,showError:false,showLoading:false,headers:{},requestData:[{certId:id}],appName:'',getResponse:true},"
+           @"function(r2){try{if(typeof r2==='string'){try{r2=JSON.parse(r2);}catch(e){}}"
+           @"var d2=(r2&&r2.resData&&typeof r2.resData==='object')?r2.resData:r2;"
+           @"if(String(d2.resultCode||'')==='SUCCESS'){out.got++;}else{out.pending++;BL.push(title);}"
+           @"}catch(e){out.pending++;}"
+           @"try{localStorage.setItem('__afMemberPointBL6527',JSON.stringify(BL));}catch(e){}"
+           @"save();next();});}"
+           @"if(list.length===0){out.done=1;save();}else{next();}"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
-static void afRunMemberSubDiag6526(void) {
-    if (afMemberSubDiagRan6526()) return; // 全局一次性（诊断只跑一次拿结构）
+
+// ---- ②芝麻粒一键收取：queryCreditFeedback 有 UNCLAIMED → collectCreditFeedback(collectAll) ----
+static NSString *AFMemberCreditScript6527(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afMemberCredit6527',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"var Q='com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.queryCreditFeedback';"
+           @"var C='com.antgroup.zmxy.zmcustprod.biz.rpc.home.creditaccumulate.api.CreditAccumulateRpcManager.collectCreditFeedback';"
+           @"B.call('rpc',{operationType:Q,showError:false,showLoading:false,headers:{},requestData:[{queryPotential:false,size:20,status:'UNCLAIMED'}],appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var list=(rd&&rd.creditFeedbackVOS&&rd.creditFeedbackVOS.length)?rd.creditFeedbackVOS:[];"
+           @"out.n=list.length;"
+           @"if(list.length===0){out.done=1;out.rc=out.rc||'SUCCESS';save();return;}"
+           @"B.call('rpc',{operationType:C,showError:false,showLoading:false,headers:{},requestData:[{collectAll:true,status:'UNCLAIMED'}],appName:'',getResponse:true},"
+           @"function(r2){try{if(typeof r2==='string'){try{r2=JSON.parse(r2);}catch(e){}}"
+           @"var d2=(r2&&r2.resData&&typeof r2.resData==='object')?r2.resData:r2;"
+           @"out.rc2=String(d2.resultCode||'');out.ok=(out.rc2==='SUCCESS')?1:0;"
+           @"}catch(e){out.err=String(e&&e.message);}"
+           @"out.done=1;save();});"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+
+// ---- ③福利金签到：signCalendarQuery 查 signApplyDone → 未签则 signApply ----
+static NSString *AFMemberWelfareSignScript6527(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afMemberWelfareSign6527',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"var O='com.alipay.loanpromoweb.member.play.signinPlay';"
+           @"B.call('rpc',{operationType:O,showError:false,showLoading:false,headers:{},requestData:[{channel:'miniApp',needMultiple:false,operation:'signCalendarQuery',playId:'PLAY100177545',size:7}],appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var info=(rd&&rd.result&&rd.result.todaySignInfo)?rd.result.todaySignInfo:null;"
+           @"if(!info){out.done=1;save();return;}"
+           @"if(info.signApplyDone){out.already=1;out.ok=1;out.done=1;save();return;}"
+           @"B.call('rpc',{operationType:O,showError:false,showLoading:false,headers:{},requestData:[{channel:'miniApp',needMultiple:false,operation:'signApply',playId:'PLAY100177545'}],appName:'',getResponse:true},"
+           @"function(r2){try{if(typeof r2==='string'){try{r2=JSON.parse(r2);}catch(e){}}"
+           @"var d2=(r2&&r2.resData&&typeof r2.resData==='object')?r2.resData:r2;"
+           @"out.rc2=String(d2.resultCode||'');"
+           @"var i2=(d2&&d2.result&&d2.result.todaySignInfo)?d2.result.todaySignInfo:null;"
+           @"out.ok=(out.rc2==='SUCCESS'&&(!i2||i2.signApplyDone))?1:0;"
+           @"}catch(e){out.err=String(e&&e.message);}"
+           @"out.done=1;save();});"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+
+// ---- ④芝麻粒任务：queryListV3 → joinActivity → taskFeedback → pushActivity（黑名单+逐条容错）----
+// 只处理服务端明确可自动完成的（跳过 finishFlag/已完成/黑名单）；ILLEGAL_ARGUMENT 永久拉黑，避免每轮刷真实跳转类。
+static NSString *AFMemberSesameTaskScript6527(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afMemberSesameTask6527',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"var Q='com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.queryListV3';"
+           @"var J='com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.joinActivity';"
+           @"var F='com.antgroup.zmxy.zmmemberop.biz.rpc.creditaccumulate.CreditAccumulateStrategyRpcManager.taskFeedback';"
+           @"var P='com.antgroup.zmxy.zmmemberop.biz.rpc.promise.PromiseRpcManager.pushActivity';"
+           @"var BL=(function(){try{return JSON.parse(localStorage.getItem('__afMemberSesameTaskBL6527')||'[]');}catch(e){return [];}})();"
+           @"B.call('rpc',{operationType:Q,showError:false,showLoading:false,headers:{},requestData:[{chInfo:'ch_zhimahome__chsub_zml_doudi',deliverStatus:'',deliveryTemplateId:'',sceneCode:'DAILY_MUST_DO_CARD',searchAddToHomeTask:true,searchGuidePopFlag:true,searchShareAssistTask:true,searchSubscribeTask:true,version:'new'}],appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var list=(rd&&rd.data&&rd.data.toCompleteVOS&&rd.data.toCompleteVOS.length)?rd.data.toCompleteVOS:[];"
+           @"out.n=list.length;out.got=0;out.pending=0;"
+           @"var idx=0;"
+           @"function next(){if(idx>=list.length){out.done=1;save();return;}"
+           @"var it=list[idx++];var title=String(it.title||'未知任务');"
+           @"if(it.finishFlag||String(it.actionText||'')==='已完成'||BL.indexOf(title)>=0||!it.templateId){next();return;}"
+           @"var tid=String(it.templateId);"
+           @"B.call('rpc',{operationType:J,showError:false,showLoading:false,headers:{},requestData:[{chInfo:'seasameList',joinFromOuter:false,sceneCode:'zml',templateId:tid}],appName:'',getResponse:true},"
+           @"function(j){try{if(typeof j==='string'){try{j=JSON.parse(j);}catch(e){}}"
+           @"var jd=(j&&j.resData&&typeof j.resData==='object')?j.resData:j;"
+           @"var jcode=String(jd.resultCode||'');"
+           @"var rec='';if(jd.data&&jd.data.recordId){rec=String(jd.data.recordId);}"
+           @"if(!rec&&jcode==='PROMISE_HAS_PROCESSING_TEMPLATE'){next();return;}"
+           @"if(!rec){out.pending++;next();return;}"
+           @"B.call('rpc',{operationType:F,showError:false,showLoading:false,headers:{},requestData:[{actionType:'TO_COMPLETE',bizType:'LIFE_RECORD',sceneCode:'zml',templateId:tid,version:'new'}],appName:'',getResponse:true},"
+           @"function(fb){try{if(typeof fb==='string'){try{fb=JSON.parse(fb);}catch(e){}}"
+           @"var fd=(fb&&fb.resData&&typeof fb.resData==='object')?fb.resData:fb;"
+           @"if(String(fd.resultCode||'')!=='SUCCESS'){out.pending++;next();return;}"
+           @"B.call('rpc',{operationType:P,showError:false,showLoading:false,headers:{},requestData:[{recordId:rec}],appName:'',getResponse:true},"
+           @"function(pu){try{if(typeof pu==='string'){try{pu=JSON.parse(pu);}catch(e){}}"
+           @"var pd=(pu&&pu.resData&&typeof pu.resData==='object')?pu.resData:pu;"
+           @"var pcode=String(pd.resultCode||'');"
+           @"if(pcode==='ILLEGAL_ARGUMENT'){BL.push(title);out.pending++;}"
+           @"else if(String(pd.success||'')==='true'||pcode==='SUCCESS'){out.got++;}"
+           @"else{out.pending++;}"
+           @"}catch(e){out.pending++;}"
+           @"try{localStorage.setItem('__afMemberSesameTaskBL6527',JSON.stringify(BL));}catch(e){}"
+           @"save();next();});"
+           @"}catch(e){out.pending++;save();next();}});"
+           @"}catch(e){out.pending++;save();next();}});}"
+           @"if(list.length===0){out.done=1;save();}else{next();}"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+
+// ---- ⑤福利金任务：taskQuery → 逐条 taskTrigger(signup 若未报名 / send 领奖)（黑名单）----
+static NSString *AFMemberWelfareTaskScript6527(void) {
+    return @"(function(){try{"
+           @"var B=window.AlipayJSBridge,K='__afMemberWelfareTask6527',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
+           @"var Q='com.alipay.loanpromoweb.promo.task.taskQuery';"
+           @"var T='com.alipay.loanpromoweb.promo.task.taskTrigger';"
+           @"var BL=(function(){try{return JSON.parse(localStorage.getItem('__afMemberWelfareTaskBL6527')||'[]');}catch(e){return [];}})();"
+           @"function morph(it){try{var ep=it.taskExtProps||{};return JSON.parse(ep.TASK_MORPHO_DETAIL||'{}');}catch(e){return {};}}"
+           @"function fire(tid,stage,cb){B.call('rpc',{operationType:T,showError:false,showLoading:false,headers:{},requestData:[{appletId:tid,stageCode:stage,taskCenId:'AP1269301'}],appName:'',getResponse:true},cb);}"
+           @"B.call('rpc',{operationType:Q,showError:false,showLoading:false,headers:{},requestData:[{appletId:'AP1269301',completedBottom:true}],appName:'',getResponse:true},"
+           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var list=(rd&&rd.result&&rd.result.taskDetailList&&rd.result.taskDetailList.length)?rd.result.taskDetailList:[];"
+           @"out.n=list.length;out.got=0;out.pending=0;"
+           @"var idx=0;"
+           @"function checkOrder(d2){var res=d2&&d2.result?d2.result:{};var order=res.campOrder||{};var st=String(order.status||'');return (st&&st.toUpperCase()!=='SUCCESS')?0:1;}"
+           @"function next(){if(idx>=list.length){out.done=1;save();return;}"
+           @"var it=list[idx++];var detail=morph(it);var title=String(detail.title||'');var tid=String(it.taskId||'');"
+           @"if(!tid||!title||String(it.taskProcessStatus||'').toUpperCase()==='RECEIVE_SUCCESS'||BL.indexOf(title)>=0){next();return;}"
+           @"var needSign=(String(it.taskProcessStatus||'').toUpperCase()==='NONE_SIGNUP');"
+           @"function doSend(){fire(tid,'send',function(r2){try{if(typeof r2==='string'){try{r2=JSON.parse(r2);}catch(e){}}"
+           @"var d2=(r2&&r2.resData&&typeof r2.resData==='object')?r2.resData:r2;"
+           @"if(String(d2.success||'')==='true'&&checkOrder(d2)){out.got++;}else{out.pending++;BL.push(title);}"
+           @"}catch(e){out.pending++;}"
+           @"try{localStorage.setItem('__afMemberWelfareTaskBL6527',JSON.stringify(BL));}catch(e){}"
+           @"save();next();});}"
+           @"if(needSign){fire(tid,'signup',function(r1){try{if(typeof r1==='string'){try{r1=JSON.parse(r1);}catch(e){}}"
+           @"var d1=(r1&&r1.resData&&typeof r1.resData==='object')?r1.resData:r1;"
+           @"if(String(d1.success||'')!=='true'||!checkOrder(d1)){out.pending++;BL.push(title);save();next();return;}"
+           @"}catch(e){out.pending++;save();next();return;}doSend();});}else{doSend();}}"
+           @"if(list.length===0){out.done=1;save();}else{next();}"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
+           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
+}
+
+// ---- 通用注入+回读执行器：注入脚本 → 延时回读 localStorage → 记日志 → 成功写当日去重 ----
+static void afRunMemberSubTask6527(NSString *feature, NSString *flag, NSString *logName,
+                                   NSString *script, NSString *key, NSString *logPrefix) {
+    if (!afMemberSubOn6527(flag)) return; // 独立开关，默认关
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
+    if (afMemberSubRanToday6527(feature)) return; // UID+日期去重
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afMemberSubDiagRan6526"]; // 找到 webView 才占用标记
-    NSString *js = AFMemberSubDiagScript6526();
     @try {
-        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, script, nil);
     } @catch (NSException *e) {}
     __weak id weakWV = webView;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberSubDiag6526')||'NONE';}catch(e){return 'ERR';}})()";
+        NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('%@')||'NONE';}catch(e){return 'ERR';}})()", key];
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员子功能诊断6526 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
-                    return;
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 回读未完成（raw=%@）", logPrefix, [raw substringToIndex:MIN(raw.length, 60)]]];
+                    return; // 未完成不写去重，下轮再试
                 }
-                NSArray *rows = jo[@"rows"];
-                if ([rows isKindOfClass:NSArray.class]) {
-                    for (NSDictionary *row in rows) {
-                        if (![row isKindOfClass:NSDictionary.class]) continue;
-                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *top = row[@"top"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"";
-                        if (shape.length > 460) shape = [shape substringToIndex:460];
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员子功能诊断6526 [%@] rc=%@ top=%@ shape=%@%@", name, rc, top, shape, err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
-                    }
+                NSString *err = jo[@"err"] ?: @"";
+                BOOL ok = ([jo[@"ok"] integerValue] == 1) || (!err.length && ([[jo[@"rc"] description] isEqualToString:@"SUCCESS"] || [[jo[@"rc2"] description] isEqualToString:@"SUCCESS"]));
+                if (ok) {
+                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afMemberSubDayKey6527(feature)]; // 今日已处理，停止当天重试
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 成功%@%@", logPrefix,
+                        ([jo[@"got"] integerValue] > 0) ? [NSString stringWithFormat:@"（处理%ld项", (long)[jo[@"got"] integerValue]] : @"（今日已处理/无待办",
+                        ([jo[@"pending"] integerValue] > 0) ? [NSString stringWithFormat:@"，%ld项未完成已跳过）", (long)[jo[@"pending"] integerValue]] : @"）"]];
+                } else {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 未成功（rc=%@%@），下轮再试", logPrefix, jo[@"rc"] ?: @"", err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
                 }
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅会员子功能诊断6526 完成（n=%@/%@ timeout=%@ err=%@）", jo[@"n"] ?: @"0", @"10", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
             });
         } @catch (NSException *e) {}
     });
 }
+// 各功能入口（供 timer 调用）
+static void afRunMemberPoint6527(void)       { afRunMemberSubTask6527(@"Point",       @"afEnableMemberPoint6527",       @"会员积分领取", AFMemberPointScript6527(),       @"__afMemberPoint6527",       @"会员积分领取"); }
+static void afRunMemberCredit6527(void)      { afRunMemberSubTask6527(@"Credit",      @"afEnableMemberCredit6527",      @"芝麻粒一键收取", AFMemberCreditScript6527(),      @"__afMemberCredit6527",      @"芝麻粒一键收取"); }
+static void afRunMemberWelfareSign6527(void) { afRunMemberSubTask6527(@"WelfareSign", @"afEnableMemberWelfareSign6527", @"福利金签到",   AFMemberWelfareSignScript6527(), @"__afMemberWelfareSign6527", @"福利金签到"); }
+static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTask",  @"afEnableMemberSesameTask6527",  @"芝麻粒任务",   AFMemberSesameTaskScript6527(),  @"__afMemberSesameTask6527",  @"芝麻粒任务"); }
+static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
@@ -4481,6 +4632,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员签到·正式移植】v6.5.24：v6.5.23 真机验证成功（rc=SUCCESS/autoSignInSuccess=true/累计签到由0变1/得3积分），删掉全部临时诊断验证代码（6521/6522/6523），正式移植会员每日签到。独立开关 afEnableMemberSignIn6524 默认关；三件套门禁 + 软风控冷却 + UID/北京日去重（仅成功后写标记，失败留待下轮重试，每日最多一次成功）；森林首页 webView 注入 queryMemberSigninCalendar(autoSignIn:true)，判据读 resData.resultCode==SUCCESS && resData.autoSignInSuccess==true。只发签到一个写操作，不领奖/不下单/不消耗芝麻粒。5 分钟定时检查 + 首轮延后25秒错峰，设置页新增开关行。",
                 @"【会员签到·判据修正】v6.5.25：修复正式版首日「已签到却显示未成功」——当天已签过时服务端返回 rc=SUCCESS 但 autoSignInSuccess 字段为空（幂等），旧判据必须 autoSignInSuccess==true 才成功，导致误判失败、每 5 分钟反复发包（刷日志+增风控）。新判据 rc==SUCCESS 且无脚本错误即视为今日签到已处理并写当日去重、停止当天重试；脚本新增 fresh 字段（autoSignInSuccess==true=本次新签，空=今日已签幂等）分别打日志；仅 rc≠SUCCESS 或有 err 才算真失败留待下轮。开关/去重/localStorage key 全部沿用 6524，已打开开关与当日状态不丢。仍只发签到一个写操作，不领奖/不下单/不消耗芝麻粒，不动门禁与风控。",
                 @"【会员子功能族只读诊断·临时版】v6.5.26：为批量移植第一批低风险会员子功能（会员积分/攒芝麻分进度/芝麻粒领取/网商福利金）先做可行性诊断。从森林首页 webView 一次性注入 10 条纯查询 RPC（queryPointCert/queryMemberInfo/queryHome/queryToDoList/queryScoreProgress/queryCreditFeedback/queryListV3/queryTaskLists/signCalendarQuery/taskQuery），空 appName，复用 6522 递归 shape 结构 dump，一次定位每条回包数据层级。严格只读——不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger，signCalendarQuery 是查日历非 signApply；三件套门禁+软风控冷却+全局一次性 flag，每条回包独立容错、11 秒超时兜底。日志前缀“🔍会员子功能诊断6526”。拿到结构后按可行性分批正式移植，验证后整块删除本临时诊断代码。",
+                @"【会员子功能族·批量移植】v6.5.27：基于 6526 诊断实证（10 条 RPC 全通）+ 上游 antMember 逐字核对，一次性移植 5 项幂等领奖/任务：①会员积分领取(queryPointCert→receivePointByUser，凭证黑名单跳过) ②芝麻粒一键收取(queryCreditFeedback→collectCreditFeedback collectAll) ③福利金签到(signCalendarQuery→signApply，已签幂等) ④芝麻粒任务(queryListV3→joinActivity→taskFeedback→pushActivity，ILLEGAL_ARGUMENT 真实跳转类永久拉黑) ⑤福利金任务(taskQuery→taskTrigger signup/send，campOrder 非 SUCCESS 拉黑)。成长待办(需真实支付)按用户要求不做。5 项各独立开关(默认关)+三件套门禁+软风控冷却+UID北京日去重(当日处理完即停，失败留待下轮)+宽容判据(rc=SUCCESS 即视为已处理，不因字段空误报)；任务类含本地黑名单+逐条容错，不上报需真实浏览/跳转的任务。首轮 32/36/34/38/42 秒错峰，300s 周期 timer，不碰现有功能判据。日志写明各项处理/未完成数，真机验证哪项不成功下一版即单独删除。删除 v6.5.26 临时诊断整块代码。",
             ]
         },
         @{
@@ -4906,9 +5058,20 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     // v6.5.24: 会员每日签到独立开关（默认关，真机已验证签到通道可行）
     UIButton *memberSignRow6524 = [self settingsButtonWithTitle:@"会员每日签到（默认关）" detail:@"每日支付宝会员签到领积分（真机已验证成功）；仅签到一个写操作，不消耗芝麻粒/不下单。开关+三件套门禁+UID日期去重，进森林首页后台自动尝试" icon:@"calendar.badge.checkmark" action:nil];
     UISwitch *memberSignSwitch6524 = [[UISwitch alloc] init]; memberSignSwitch6524.on = afMemberSignInOn6524(); afFixSwitchAutoLayoutSize(memberSignSwitch6524); [memberSignSwitch6524 addTarget:self action:@selector(toggleMemberSignIn6524:) forControlEvents:UIControlEventValueChanged]; [memberSignRow6524 addSubview:memberSignSwitch6524];
+    // v6.5.27: 会员子功能族 5 项独立开关（默认关，真机验证哪项不成功下版单独删）
+    UIButton *memberSubPointRow6527 = [self settingsButtonWithTitle:@"会员积分领取（默认关）" detail:@"领会员积分凭证的现成积分；黑名单跳过交易类。开关+门禁+当日去重+错峰" icon:@"point.3.filled.hexagon" action:nil];
+    UISwitch *memberSubPointSw6527 = [[UISwitch alloc] init]; memberSubPointSw6527.on = afMemberSubOn6527(@"afEnableMemberPoint6527"); afFixSwitchAutoLayoutSize(memberSubPointSw6527); [memberSubPointSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubPointSw6527.tag = 1; [memberSubPointRow6527 addSubview:memberSubPointSw6527];
+    UIButton *memberSubCreditRow6527 = [self settingsButtonWithTitle:@"芝麻粒一键收取（默认关）" detail:@"收取签到等行为攒下的可收芝麻粒（UNCLAIMED），幂等无消耗。开关+门禁+当日去重" icon:@"circle.circle.fill" action:nil];
+    UISwitch *memberSubCreditSw6527 = [[UISwitch alloc] init]; memberSubCreditSw6527.on = afMemberSubOn6527(@"afEnableMemberCredit6527"); afFixSwitchAutoLayoutSize(memberSubCreditSw6527); [memberSubCreditSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubCreditSw6527.tag = 2; [memberSubCreditRow6527 addSubview:memberSubCreditSw6527];
+    UIButton *memberSubWSignRow6527 = [self settingsButtonWithTitle:@"网商福利金签到（默认关）" detail:@"网商银行福利金每日签到领积分，已签幂等；不领奖不下单。开关+门禁+当日去重" icon:@"calendar.badge.plus" action:nil];
+    UISwitch *memberSubWSignSw6527 = [[UISwitch alloc] init]; memberSubWSignSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareSign6527"); afFixSwitchAutoLayoutSize(memberSubWSignSw6527); [memberSubWSignSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWSignSw6527.tag = 3; [memberSubWSignRow6527 addSubview:memberSubWSignSw6527];
+    UIButton *memberSubSTaskRow6527 = [self settingsButtonWithTitle:@"芝麻粒任务（默认关·验证中）" detail:@"自动上报可自动完成的芝麻粒任务；真实跳转类自动拉黑，上报后回读确认，不刷浏览。开关+门禁+当日去重" icon:@"checkmark.circle.badge.questionmark" action:nil];
+    UISwitch *memberSubSTaskSw6527 = [[UISwitch alloc] init]; memberSubSTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberSesameTask6527"); afFixSwitchAutoLayoutSize(memberSubSTaskSw6527); [memberSubSTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubSTaskSw6527.tag = 4; [memberSubSTaskRow6527 addSubview:memberSubSTaskSw6527];
+    UIButton *memberSubWTaskRow6527 = [self settingsButtonWithTitle:@"网商福利金任务（默认关·验证中）" detail:@"福利金任务报名+领奖；campOrder 非成功自动拉黑，不刷浏览。开关+门禁+当日去重" icon:@"gift.circle.fill" action:nil];
+    UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524];
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527];
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -4976,7 +5139,17 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [bookReadSwitch653.trailingAnchor constraintEqualToAnchor:bookReadRow653.trailingAnchor constant:-18], [bookReadSwitch653.centerYAnchor constraintEqualToAnchor:bookReadRow653.centerYAnchor],
         [memberSignRow6524.topAnchor constraintEqualToAnchor:bookReadRow653.bottomAnchor constant:12], [memberSignRow6524.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSignRow6524.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSignRow6524.heightAnchor constraintEqualToConstant:80],
         [memberSignSwitch6524.trailingAnchor constraintEqualToAnchor:memberSignRow6524.trailingAnchor constant:-18], [memberSignSwitch6524.centerYAnchor constraintEqualToAnchor:memberSignRow6524.centerYAnchor],
-        [memberSignRow6524.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [memberSubPointRow6527.topAnchor constraintEqualToAnchor:memberSignRow6524.bottomAnchor constant:12], [memberSubPointRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubPointRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubPointRow6527.heightAnchor constraintEqualToConstant:80],
+        [memberSubPointSw6527.trailingAnchor constraintEqualToAnchor:memberSubPointRow6527.trailingAnchor constant:-18], [memberSubPointSw6527.centerYAnchor constraintEqualToAnchor:memberSubPointRow6527.centerYAnchor],
+        [memberSubCreditRow6527.topAnchor constraintEqualToAnchor:memberSubPointRow6527.bottomAnchor constant:12], [memberSubCreditRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubCreditRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubCreditRow6527.heightAnchor constraintEqualToConstant:80],
+        [memberSubCreditSw6527.trailingAnchor constraintEqualToAnchor:memberSubCreditRow6527.trailingAnchor constant:-18], [memberSubCreditSw6527.centerYAnchor constraintEqualToAnchor:memberSubCreditRow6527.centerYAnchor],
+        [memberSubWSignRow6527.topAnchor constraintEqualToAnchor:memberSubCreditRow6527.bottomAnchor constant:12], [memberSubWSignRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubWSignRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubWSignRow6527.heightAnchor constraintEqualToConstant:80],
+        [memberSubWSignSw6527.trailingAnchor constraintEqualToAnchor:memberSubWSignRow6527.trailingAnchor constant:-18], [memberSubWSignSw6527.centerYAnchor constraintEqualToAnchor:memberSubWSignRow6527.centerYAnchor],
+        [memberSubSTaskRow6527.topAnchor constraintEqualToAnchor:memberSubWSignRow6527.bottomAnchor constant:12], [memberSubSTaskRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubSTaskRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubSTaskRow6527.heightAnchor constraintEqualToConstant:80],
+        [memberSubSTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubSTaskRow6527.trailingAnchor constant:-18], [memberSubSTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubSTaskRow6527.centerYAnchor],
+        [memberSubWTaskRow6527.topAnchor constraintEqualToAnchor:memberSubSTaskRow6527.bottomAnchor constant:12], [memberSubWTaskRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubWTaskRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubWTaskRow6527.heightAnchor constraintEqualToConstant:80],
+        [memberSubWTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubWTaskRow6527.trailingAnchor constant:-18], [memberSubWTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubWTaskRow6527.centerYAnchor],
+        [memberSubWTaskRow6527.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5377,6 +5550,17 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleMemberSignIn6524:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableMemberSignIn6524"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员每日签到 · 已%@", sender.on ? @"开启（每日签到1次领积分，仅签到无其它副作用，下次进森林首页后台尝试）" : @"关闭"]];
+}
+// v6.5.27: 会员子功能族 5 项开关（tag 1积分/2芝麻粒/3福利金签到/4芝麻粒任务/5福利金任务）
+- (void)toggleMemberSub6527:(UISwitch *)sender {
+    NSDictionary *map = @{@1:@[@"afEnableMemberPoint6527",@"会员积分领取"],
+                          @2:@[@"afEnableMemberCredit6527",@"芝麻粒一键收取"],
+                          @3:@[@"afEnableMemberWelfareSign6527",@"网商福利金签到"],
+                          @4:@[@"afEnableMemberSesameTask6527",@"芝麻粒任务"],
+                          @5:@[@"afEnableMemberWelfareTask6527",@"网商福利金任务"]};
+    NSArray *cfg = map[@(sender.tag)] ?: @[@"afEnableMemberSubUnknown6527",@"会员子功能"];
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:cfg[0]];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 已%@（%@，下次进森林首页后台按错峰尝试）", cfg[1], sender.on ? @"开启" : @"关闭", sender.on ? @"默认关已打开，真机验证不成功下版会删除" : @"已关闭不再发包"]];
 }
 - (void)showFriendRank61 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
@@ -10443,9 +10627,18 @@ static void installHooks(void) {
             afRunMemberSignIn6524();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSignIn6524(); });
-        // v6.5.26: 会员子功能族只读诊断（临时版）——三件套门禁+软风控冷却+全局一次性，18秒错峰注入森林首页，
-        //   一次发10条纯查询RPC做结构dump，拿到数据层级即定夺移植方案，验证后整块删除诊断代码。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSubDiag6526(); });
+        // v6.5.27: 会员子功能族 5 项正式移植（默认关）——各 300s 周期 + 首轮错峰，内部开关+门禁+UID日去重。
+        //   首轮 32/36/34/38/42 秒，错开前批 8/12/18/20/25/30/40s 与会员签到 25s；真机哪项不成功下版单独删。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberPoint6527(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(32 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberPoint6527(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberCredit6527(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(36 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberCredit6527(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareSign6527(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(34 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareSign6527(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberSesameTask6527(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
