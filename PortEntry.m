@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.19"
+#define AF_VERSION_TAG  @"v6.5.20"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4290,6 +4290,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【三模块发包只读诊断】v6.5.17 应要求临时加入只读诊断（标记“🔍诊断6517”，验证后删除）：在串行链调度决策、农场/海洋任务/海洋清理/庄园日常各入口记录 runMode、今日是否已完成、门禁、各开关与 bridge 绑定、是否进入链，用于确认森林首页后台这三个独立模块是否真的被调度与发包。仅记录状态、不发包、不改任何判据与门禁。",
                 @"【四项最优修复】v6.5.18：① 删除全部 🔍诊断6517 只读诊断（新号日志已验证农场/海洋/庄园独立日常在森林首页后台能跑、诊断任务完成）。② 进度条切号后一直卡“等待本轮日常链启动”——切号会清空内存 static，而这些只在链调度时才从新号 scoped key 重载；进度条定时器先读到空值且不自愈。改为读 static 前惰性重载当前 UID 的 scoped key，切号后立刻显示新号真实状态。③ 设置页卡片长按能提起但换不了位——旧判定取“手指下方最后一张卡片”且不以被拖卡片为锚点，往下拖却往上换、重建约束后又换回，反复拉锯。改为“手指落在哪张卡片就换到哪”，用 exchange 交换，交换后手指落在被拖卡片自身被跳过，拉锯消除。④ 日常任务状态看板切号串号——原来扫全局日志判定完成，日志不带 UID，旧号日志算到新号；改为 addLog 写日志时旁路按 UID+日期打标记（日志正文零改动），看板读标记并加 5 秒定时刷新，清日志时一并清标记；首次进入做一次性历史兼容扫日志补标，避免旧任务变灰。四项均为纯展示/记账/UI 层，不发包、不改任何功能判据与风控。",
                 @"【小鸡领粮回补投喂 + 移除设置拖拽】v6.5.19：① 修“进庄园没自动喂、领到粮也不补喂”——背包 0g 时空盆分支只记日志并 return，随后签到/任务领粮的回包只更新背包存量、不再触发投喂检查，导致小鸡一直空盆直到手动喂。改为领粮入账后延时 5 秒触发一次进包，让既有 Step3 权威判据（在家/非进食/盆空/≥180g/睡觉暂停/30 秒节流）自然接管投喂；带 30 秒专用节流防多笔任务连领反复进包，切号清零节流。纯调度层，不新增、不放宽任何发包判据与风控。② 按用户要求删除设置页卡片长按拖动排序功能（手势、换位、顺序保存、相关帮助文案一并移除）；主面板分类长按复制日志、快捷开关长按说明、绿叶长按等其它功能不受影响。",
+                @"【看板定时器冗余清理】v6.5.20 整体体检优化点①：日常任务状态看板的 5 秒刷新 timer 用 scheduledTimerWithTimeInterval: 创建时已自动加入当前 runloop 并启动，原代码紧接着再手动 addTimer:forMode:NSRunLoopCommonModes 属重复加入（冗余）。删除多余的手动 addTimer，触发频率与功能完全不变。纯 UI 清理，不发包、不碰任何功能判据与风控。",
             ]
         },
         @{
@@ -8480,8 +8481,9 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     // 为底部固定的“复制”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
     scrollView.contentInset = UIEdgeInsetsMake(0, 0, 80, 0);
     // v6.5.18: 任务状态 5 秒定时刷新（纯展示、读 scoped 标记，零发包）。
+    // v6.5.20: scheduledTimerWithTimeInterval: 已自动把 timer 加入当前 runloop 的 default mode 并启动，
+    //   原先紧接着再手动 addTimer:forMode:NSRunLoopCommonModes 属重复加入（冗余），删除之；触发与功能不变。
     self.dailyRefreshTimer6518 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(rebuildTaskGrid6518) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:self.dailyRefreshTimer6518 forMode:NSRunLoopCommonModes];
 }
 
 // v6.5.18: 重建 15 项任务 chip 网格（只在状态签名变化时重绘，避免每秒影响布局）。
