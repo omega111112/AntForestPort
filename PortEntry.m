@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.21"
+#define AF_VERSION_TAG  @"v6.5.22"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1614,20 +1614,33 @@ static void afRunExtClaim640(void) {
     [[AntForestManager sharedInstance] recordStage:@"蚂蚁保障/芝麻会员 · 已串行注入自闭环脚本（0/8秒错峰，前端发包）"];
 }
 
-// ===== v6.5.21 会员模块 RPC 只读诊断（临时，验证后整块删除）=====
-// 目的：确认 iOS 森林首页 webView 能否通过 appName 跨容器调到会员/签到 RPC。
+// ===== v6.5.22 会员模块 RPC 只读诊断（临时，验证后整块删除）=====
+// 目的：确认 iOS 森林首页 webView 能否通过 appName 跨容器调到会员/签到 RPC，且业务数据在哪一层。
 // 严格只读：只调 queryMemberInfo / queryMemberSigninCalendar(autoSignIn:false) 两个查询接口，
 //   不领奖、不签到、不做任何写操作；不发 alchemy/exchange 等会消耗芝麻粒/下单的 RPC。
-// 试多个候选 appName，回包摘要写 localStorage，12 秒后回读打日志（前缀 🔍会员诊断6521）。
-static NSString *AFMemberDiagScript6521(void) {
+// v6.5.22 增强：v6.5.21 的回包摘要只取 r.data 字段，8 组 dataKeys 全空却 rc=SUCCESS/memo=ok，
+//   无法判断数据究竟在顶层/response/data 哪一层。本版对回包做完整结构 dump（shape），
+//   列出顶层 key 与各层 key+类型+短值预览，12 秒后回读打日志（前缀 🔍会员诊断6522）。
+static NSString *AFMemberDiagScript6522(void) {
     return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afMemberDiag6521',out={items:[]};"
+           @"var B=window.AlipayJSBridge,K='__afMemberDiag6522',out={items:[]};"
            @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}"
-           @"function brief(r){try{var rc='',su='',mm='';function w(o,d){if(!o||typeof o!=='object'||d>7)return;"
+           @"function shape(o,d,lim){if(o===null)return 'null';var t=typeof o;"
+           @"if(d>3)return (Array.isArray(o)?'[]':'{}');"
+           @"if(t==='string')return 'S'+o.length+':'+JSON.stringify(o.slice(0,36));"
+           @"if(t==='number'||t==='boolean')return t.charAt(0)+':'+o;"
+           @"if(Array.isArray(o)){if(!o.length)return '[]';return '['+o.length+']('+shape(o[0],d+1,lim)+')';}"
+           @"if(t==='object'){var ks=Object.keys(o);if(!ks.length)return '{}';var a=[];"
+           @"for(var i=0;i<ks.length;i++){if(a.join(',').length>lim){a.push('...');break;}"
+           @"a.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}return '{'+a.join(',')+'}';}"
+           @"return t;}"
+           @"function brief(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
+           @"var rc='',su='',mm='';function w(o,d){if(!o||typeof o!=='object'||d>8)return;"
            @"for(var k in o){if(k==='resultCode'&&rc==='')rc=String(o[k]);if(k==='success'&&su==='')su=String(o[k]);"
            @"if((k==='memo'||k==='resultMsg'||k==='subMsg')&&mm==='')mm=String(o[k]).slice(0,80);w(o[k],d+1);}}"
-           @"w(r,0);var keys='';if(r&&r.data&&typeof r.data==='object')keys=Object.keys(r.data).slice(0,12).join(',');"
-           @"return {rc:rc,su:su,memo:mm,keys:keys};}catch(e){return {err:String(e&&e.message)};}}"
+           @"w(r,0);var top='';try{top=Object.keys(r).join(',')}catch(e){}"
+           @"var sh='';try{sh=shape(r,0,480)}catch(e){sh='shapeErr:'+String(e&&e.message)}"
+           @"return {rc:rc,su:su,memo:mm,top:top,sh:sh};}catch(e){return {err:String(e&&e.message)};}}"
            @"save();"
            @"if(!B||!B.call){out.items.push({tag:'NO_BRIDGE'});save();return;}"
            @"var P='com.alipay.alipaymember.biz.rpc.member.h5.queryMemberInfo';"
@@ -1653,52 +1666,54 @@ static NSString *AFMemberDiagScript6521(void) {
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({fatal:String(e&&e.message)}));}catch(_){}}})()";
 }
 
-static void afRunMemberDiag6521(void) {
+static void afRunMemberDiag6522(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if ([ud boolForKey:@"afMemberDiagRan6521"]) return; // 一次性
+    if ([ud boolForKey:@"afMemberDiagRan6522"]) return; // 一次性
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [ud setBool:YES forKey:@"afMemberDiagRan6521"]; // 找到 webView 才占用这次机会
-    NSString *js = AFMemberDiagScript6521();
+    [ud setBool:YES forKey:@"afMemberDiagRan6522"]; // 找到 webView 才占用这次机会
+    NSString *js = AFMemberDiagScript6522();
     @try {
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
     } @catch (NSException *e) {}
-    [[AntForestManager sharedInstance] recordStage:@"🔍会员诊断6521：已注入只读查询脚本（8 组 appName × 2 个纯查询 RPC），12 秒后回读"];
+    [[AntForestManager sharedInstance] recordStage:@"🔍会员诊断6522：已注入只读结构dump脚本（8 组 appName × 2 个纯查询 RPC），12 秒后回读"];
     __weak id weakWV = webView;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberDiag6521')||'NONE';}catch(e){return 'ERR';}})()";
+        NSString *readJs = @"(function(){try{return localStorage.getItem('__afMemberDiag6522')||'NONE';}catch(e){return 'ERR';}})()";
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSData *d = [raw dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
                 if (![jo isKindOfClass:NSDictionary.class]) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6521：回读失败 raw=%@", [raw substringToIndex:MIN(raw.length, 80)]]];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6522：回读失败 raw=%@", [raw substringToIndex:MIN(raw.length, 80)]]];
                     return;
                 }
                 if (jo[@"fatal"]) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6521：脚本异常 %@", jo[@"fatal"]]];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6522：脚本异常 %@", jo[@"fatal"]]];
                     return;
                 }
                 NSArray *items = jo[@"items"];
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6521：回读完成 %lu 条 done=%@", (unsigned long)items.count, jo[@"done"] ?: @"0"]];
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6522：回读完成 %lu 条 done=%@", (unsigned long)items.count, jo[@"done"] ?: @"0"]];
                 for (NSDictionary *it in items) {
                     NSString *tag = it[@"tag"] ?: @"?";
                     if (it[@"err"]) {
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6521 [%@] 异常:%@", tag, it[@"err"]]];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6522 [%@] 异常:%@", tag, it[@"err"]]];
                         continue;
                     }
                     NSDictionary *r = it[@"r"];
-                    NSString *rc = r[@"rc"] ?: @"", *su = r[@"su"] ?: @"", *memo = r[@"memo"] ?: @"", *keys = r[@"keys"] ?: @"";
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6521 [%@] rc=%@ success=%@ memo=%@ dataKeys=%@", tag, rc, su, memo, keys]];
+                    NSString *rc = r[@"rc"] ?: @"", *su = r[@"su"] ?: @"", *memo = r[@"memo"] ?: @"";
+                    NSString *top = r[@"top"] ?: @"", *sh = r[@"sh"] ?: @"";
+                    NSString *shClipped = sh.length > 900 ? [sh substringToIndex:900] : sh; // 单条日志限长
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍会员诊断6522 [%@] rc=%@ success=%@ memo=%@ top=%@ shape=%@", tag, rc, su, memo, top, shClipped]];
                 }
-                [[AntForestManager sharedInstance] recordStage:@"✅会员诊断6521 完成：请把以上 🔍会员诊断6521 各行日志复制发我，据此判断是否可移植会员模块"];
+                [[AntForestManager sharedInstance] recordStage:@"✅会员诊断6522 完成：请把以上 🔍会员诊断6522 各行日志复制发我，据此判断数据在哪一层、是否可移植会员模块"];
             });
         } @catch (NSException *e) {}
     });
@@ -4382,6 +4397,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【小鸡领粮回补投喂 + 移除设置拖拽】v6.5.19：① 修“进庄园没自动喂、领到粮也不补喂”——背包 0g 时空盆分支只记日志并 return，随后签到/任务领粮的回包只更新背包存量、不再触发投喂检查，导致小鸡一直空盆直到手动喂。改为领粮入账后延时 5 秒触发一次进包，让既有 Step3 权威判据（在家/非进食/盆空/≥180g/睡觉暂停/30 秒节流）自然接管投喂；带 30 秒专用节流防多笔任务连领反复进包，切号清零节流。纯调度层，不新增、不放宽任何发包判据与风控。② 按用户要求删除设置页卡片长按拖动排序功能（手势、换位、顺序保存、相关帮助文案一并移除）；主面板分类长按复制日志、快捷开关长按说明、绿叶长按等其它功能不受影响。",
                 @"【看板定时器冗余清理】v6.5.20 整体体检优化点①：日常任务状态看板的 5 秒刷新 timer 用 scheduledTimerWithTimeInterval: 创建时已自动加入当前 runloop 并启动，原代码紧接着再手动 addTimer:forMode:NSRunLoopCommonModes 属重复加入（冗余）。删除多余的手动 addTimer，触发频率与功能完全不变。纯 UI 清理，不发包、不碰任何功能判据与风控。",
                 @"【会员模块RPC只读诊断·临时版】v6.5.21：为移植芝麻会员完整模块（签到/积分/芝麻分进度等）先做可行性诊断。从森林首页 webView 注入一次性只读脚本，对 queryMemberInfo / queryMemberSigninCalendar(autoSignIn:false) 两个纯查询 RPC 各试 4 个候选 appName（空/alipaymember/antmember/zmmemberop），回包摘要写 localStorage、12 秒后回读并以“🔍会员诊断6521”前缀打日志。只发查询、不领奖/不签到/不做任何写操作、不碰芝麻粒消耗，受三件套门禁，一次性 flag 保证只跑一次。此版仅用于真机确认 iOS 跨容器 RPC 路由是否通，验证后下个版本整块删除诊断代码。",
+                @"【会员诊断结构dump增强】v6.5.22：v6.5.21 回读 8 组全是 rc=SUCCESS/success=true/memo=ok 但 dataKeys 全空，且 4 个 appName 结果完全一致——原脚本只记录 r.data 字段，存在盲区，无法判断数据究竟在顶层还是 response/data 哪一层。本版对每个回包做完整结构 dump：先尝试把字符串回包 JSON.parse，再递归列出顶层 key 与各层 key+类型+短值预览（限深 3 层、单组限长），日志以“🔍会员诊断6522”前缀打印 top/shape。仍严格只读、三件套门禁、一次性 flag、森林首页注入；拿到结构后定位数据层级，再决定是否正式移植，验证后整块删除诊断代码。",
             ]
         },
         @{
@@ -10329,11 +10345,11 @@ static void installHooks(void) {
             afRunExtClaim640();
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunExtClaim640(); });
-        // v6.5.21: 会员模块 RPC 只读诊断（临时，验证后删除）——15 秒检测一次，内部 flag 保证只跑一次。
+        // v6.5.22: 会员模块 RPC 只读诊断·结构dump（临时，验证后删除）——15 秒检测一次，内部 flag 保证只跑一次。
         [NSTimer scheduledTimerWithTimeInterval:15 repeats:YES block:^(__unused NSTimer *timer) {
-            afRunMemberDiag6521();
+            afRunMemberDiag6522();
         }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberDiag6521(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberDiag6522(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
