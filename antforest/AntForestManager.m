@@ -6857,6 +6857,16 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
             BOOL isOceanScene = !isAIFishScene && ([itemPrefix isEqualToString:@"神奇海洋"] || [sceneCode containsString:@"RESCUE"] || [sceneCode containsString:@"OCEAN"]);
             BOOL isDodoScene = [itemPrefix isEqualToString:@"神奇物种"] || [sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"];
             BOOL isLeyuanScene = [itemPrefix isEqualToString:@"绿洲乐园"] || [sceneCode containsString:@"LEYUAN"];
+            // v6.5.31: 神奇海洋任务开关在运行途中关闭后，队列里已入队的海洋项仍需立即停。
+            //   原逻辑只在拉取/入队处检查开关，出队执行时不复查，导致关开关后已排队的浏览/领奖继续跑完。
+            //   这里在出队执行前按场景再查一次，关闭则丢弃该项并异步处理下一条（沿用 isDone 分支写法，避免队列卡死）。
+            //   仅针对 OCEAN 场景，不影响领奖励/摸鱼/农场/寻宝等其它模块，也不改任何成功判据。
+            if (isOceanScene && !self.enableAutoOceanTasks) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [self executeNextVitalityTask];
+                });
+                return;
+            }
             if (isAIFishScene) {
                 bridge = self.aiFishBridge ?: self.oceanBridge ?: self.rewardTaskBridge ?: self.jsBridge;
             } else if (isOceanScene) {

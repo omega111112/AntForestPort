@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.30"
+#define AF_VERSION_TAG  @"v6.5.31"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1977,7 +1977,7 @@ static BOOL afNextRanToday6530(NSString *feature) {
 static NSString *AFGoldTicketScript6530(void) {
     return @"(function(){try{"
            @"var B=window.AlipayJSBridge,K='__afGoldTicket6530',out={done:0};"
-           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
            @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
            @"function rpc(op,req,cb){B.call('rpc',{operationType:op,showError:false,showLoading:false,headers:{},requestData:req,appName:'',getResponse:true},cb);}"
            @"function rd(r){try{if(typeof r==='string'){r=JSON.parse(r);}return (r&&r.resData&&typeof r.resData==='object')?r.resData:r;}catch(e){return null;}}"
@@ -2018,7 +2018,7 @@ static NSString *AFGoldTicketScript6530(void) {
 static NSString *AFMemberTaskProbe6530(void) {
     return @"(function(){try{"
            @"var B=window.AlipayJSBridge,K='__afMemberTask6530',out={done:0};"
-           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}}save();"
+           @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
            @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
            @"function rd(r){try{if(typeof r==='string'){r=JSON.parse(r);}return (r&&r.resData&&typeof r.resData==='object')?r.resData:r;}catch(e){return null;}}"
            @"var Q1='alipay.antmember.biz.rpc.membertask.h5.signPageTaskList';"
@@ -2062,17 +2062,20 @@ static void afRunNext6530(NSString *feature, NSString *flag, NSString *logPrefix
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, script, nil);
     } @catch (NSException *e) {}
     __weak id weakWV = webView;
+    // v6.5.31 修回读未完成：localStorage 按 origin 隔离，页面跳第三方域后读不到；
+    //   window.name 在同一 webView 跨导航(含跨域)保留，故脚本双写两处，回读先取 window.name 再回退 localStorage。
+    //   保持与原来一致的 1 次回读(11秒)+三件套门禁+去重判据：不新增发包、不新增本地求值次数，风控零变化。
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(11.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('%@')||'NONE';}catch(e){return 'ERR';}})()", key];
+        NSString *readJs = [NSString stringWithFormat:@"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['%@']?JSON.stringify(m['%@']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('%@')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()", key, key, key];
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 回读未完成（raw=%@）", logPrefix, [raw substringToIndex:MIN(raw.length, 60)]]];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 回读未完成（raw=%@），下轮再试", logPrefix, [raw substringToIndex:MIN(raw.length, 60)]]];
                     return;
                 }
                 NSString *err = jo[@"err"] ?: @"";
@@ -4789,6 +4792,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【网商福利金判据修正】v6.5.28：v6.5.27 真机验证 5 项中 3 项成功（积分领取处理1项/芝麻粒一键收取今日已处理/芝麻粒任务处理2项），仅网商福利金签到与任务 2 项误报「未成功（rc=）」——根因是网商 loanpromoweb 容器回包为 success:true+result，**没有 resultCode 字段**，旧判据写死 rc==='SUCCESS' 永远落空（与 v6.5.25 会员签到误报同类）。修正：福利金签到 signApply 判据兼容 success:true 且 signApplyDone；福利金任务在遍历结束与空列表两处补 out.ok（认 rd.success==='true'/rc==='SUCCESS'/有领取/无待办）。仅改这 2 项判据，其余 3 项成功功能与所有开关/门禁/去重/错峰一律不动。",
                 @"【下一批4组功能只读诊断·临时版】v6.5.29：会员子功能5项+签到已全部真机闭环后，为移植下一批功能先做可行性诊断，一次性注入纯查询RPC探通道与数据结构，严格只读——不领奖/不下注/不兑换/不消耗。①动物竞猜(淘宝mtop通道，与支付宝rpc不同机制)：getConfigData拿accessCode、getUserMultiTaskListByScene查任务；并探AlipayJSBridge能否拿到authCode(源码getAuthSkipResult，iOS无Android反射类)。②我的快递·包裹游历：queryTaskRewards/queryPointAccount/promoprod任务listQuery。③黄金票：needle.v2.index首页/consume.query提取页信息(仅查询，不提现)。④会员任务：signPageTaskList/queryAllStatusTaskList。空appName+递归shape结构dump(复用6522套路)，一次性flag+三件套门禁+软风控冷却+超时兜底，44秒错峰注入，日志前缀“🔍下一批诊断6529”。探通哪些下版正式移植(仅纯领奖/查询子动作)，需浏览/交易/兑换/涉钱的一律不做；验证后整块删除本临时诊断代码。同时删除5项开关toggle里的“真机验证不成功下版会删除”临时文案，改为“每日自动领奖不下注不消耗”。",
                 @"【黄金票签到+会员任务探测·正式移植】v6.5.30：v6.5.29 诊断 9/9 全通（黄金票首页 canSign/toBeCollectInfo 有值、needle 系列可调；会员任务 28 项全 adTask=true）。删除 6529 只读诊断整块代码+调度入口，正式移植两项。①黄金票签到+待收：查 needle.v2.index 首页，canSign 则 needle.index.collect(trigger:Y)+welfareCenter.trigger(SIGN) 签到并回读确认，toBeCollectInfo.totalProfitValue>0 则 needle.index.collect 收待收；判据认 success/isSuccess/resultCode=SUCCESS；★绝不发 consume.submit 提现、不做积分兑换。②会员任务只读探测：查 signPageTaskList/queryAllStatusTaskList，对广告/浏览类(adTask/browseSeconds/targetBusiness=BROWSE)一律跳过并如实记日志数，★不发 applyTask/executeTask/applyAdTask/finishAdTask 等浏览写操作（上游无独立纯领奖RPC，需浏览才发奖，故只探测不刷浏览）。两项各独立开关(默认关)+三件套门禁+软风控冷却+UID北京日去重+宽容判据+首轮46/50秒错峰+300s周期timer。不碰积分兑换/秒杀/游戏P2E/黄金票提现/真实支付/自动下注等既有红线，不改任何现有成功功能判据。",
+                @"【回读跨源修复与海洋开关即时停】v6.5.31：真机日志反馈两问题。①黄金票/会员任务探测回读未完成(raw=NONE)：根因是回读脚本写 localStorage，页面被绿洲乐园等跨端浏览任务导航到第三方域后 localStorage 按 origin 隔离读不到；修法为两个脚本结果双写 localStorage+window.name(window.name 同一 webView 跨导航含跨域保留)，回读优先取 window.name、回退 localStorage。保持单轮11秒回读+发包数量不变+三件套门禁/软风控冷却/UID日去重/46-50秒错峰全部不变，风控零变化，仅修复跨源读取。②神奇海洋运行途中关开关后已入队任务继续跑：根因是开关只在拉取/入队处检查、出队执行不复查；修法在队列出队执行前按 isOceanScene && !enableAutoOceanTasks 复查，关闭则丢弃该项异步处理下一条，关开关立即停；仅作用于 OCEAN 场景不影响其它模块。不改任何现有成功功能判据，不碰任何红线。",
             ]
         },
         @{
