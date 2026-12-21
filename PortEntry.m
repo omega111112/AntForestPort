@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.35"
+#define AF_VERSION_TAG  @"v6.5.36"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1949,100 +1949,98 @@ static void afRunMemberWelfareSign6527(void) { afRunMemberSubTask6527(@"WelfareS
 static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTask",  @"afEnableMemberSesameTask6527",  @"芝麻粒任务",   AFMemberSesameTaskScript6527(),  @"__afMemberSesameTask6527",  @"芝麻粒任务"); }
 static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
 
-// v6.5.34: 天天赚现金只读诊断（临时版，验证后整块删除）。
-//   目标：探通 newtaskcenter 两条纯查询 RPC 能否从森林首页 webView 调到、resData 数据在哪些字段，
-//   为后续是否移植"每日签到"提供实证。严格只读——只发 signStatusQuery(查签到日历/今日签到状态/sceneCode)
-//   与 benefitInfosQuery(查累计金额 signTotalAmount)，绝发 doSign(签到写) / receiveCash(领5元现金，涉钱红线)。
-//   空appName(6522已证4容器数据一致)+递归shape结构dump+三件套门禁+软风控冷却+全局一次性flag+双写回读+12s超时兜底。
-static BOOL afDailyCashDiagRan6535(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afDailyCashDiagRan6535"];
+// ===== v6.5.36 天天赚现金·每日签到（正式移植，适配版，默认关）=====
+// 上游 DailyCash.java 判据：signStatusQuery 拿 signDayInfos，找 signDate==北京时间今日零点的项；
+//   todaySignFlag==false 且开关开 -> 发 doSign(activityId=SIGN_TASK_CENTER,source=sousuo,signSceneCode)。
+// v6.5.34/6535 真机诊断确认：通道稳定、signDayInfos[0].signDate=今日零点、todaySignFlag=false(今日未签)、
+//   buttonActionEnum=DO_SIGN；但服务端未下发 sceneCode(undefined)，故本版适配 signSceneCode 传空串，真机验证签到能否成功。
+// 幂等：todaySignFlag==true(今日已签)视为已处理写去重不发包；doSign 回包 rc=SUCCESS/空且无脚本错误视为成功。
+// 只发「签到」一个写操作：绝不发 receiveCash(领5元现金，涉钱红线)，不领现不下单。
+// 风控：独立开关(默认关)+三件套门禁+软风控冷却+UID/北京日去重(成功或已签写去重，真失败留待下轮)；单轮不重试。
+// 回读双写 localStorage+window.name(跨源导航保留)，回读优先 window.name 回退 localStorage。
+static BOOL afDailyCashSignInOn6536(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDailyCashSignIn6536"];
 }
-static NSString *AFDailyCashDiagScript6535(void) {
+static NSString *afDailyCashSignInDayKey6536(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    NSString *day = [fmt stringFromDate:[NSDate date]];
+    return afPortStatsScopedKey([@"afDailyCashSignInLastDay6536_" stringByAppendingString:day]);
+}
+static BOOL afDailyCashSignInRanToday6536(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:afDailyCashSignInDayKey6536()];
+}
+static NSString *AFDailyCashSignInScript6536(void) {
     return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afDailyCashDiag6535';"
-           @"var out={done:0,n:0,rows:[]};"
-           @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
+           @"var B=window.AlipayJSBridge,K='__afDailyCashSignIn6536',out={done:0};"
+           @"function save(){try{localStorage.setItem(K,JSON.stringify(out));}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
            @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
-           @"function shape(o,d,lim){"
-           @"if(o===null||o===undefined)return String(o);"
-           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>80)s=s.substring(0,80)+'..('+L+')';return typeof o+':'+s;}"
-           @"var ks=Object.keys(o);"
-           @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
-           @"if(d>=lim)return '{'+ks.join(',')+'}';"
-           @"var ps=[];for(var i=0;i<ks.length&&i<30;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
-           @"return '{'+ps.join('|')+'}';}"
-           @"var total=0;"
-           @"function done(){out.n++;if(out.n>=total)out.done=1;save();}"
-           @"function rpc(op,req,cb){"
-           @"try{B.call('rpc',{operationType:op,showError:false,showLoading:false,headers:{},requestData:req,appName:'',getResponse:true},function(r){"
-           @"try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
-           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
-           @"var top=(r&&typeof r==='object')?Object.keys(r).join(','):'';"
-           @"cb(rd,top,r);"
-           @"}catch(e){cb(null,'',{err:String(e&&e.message)});}"
-           @"});}catch(e){cb(null,'',{err:String(e&&e.message)});}}"
-           @"function focusSign(rd){try{"
-           @"var si=(rd&&rd.signInfo)||{},a=si.signDayInfos;"
-           @"if(!(a&&a.length))return 'signDayInfos=NA';"
-           @"var ps=[];for(var i=0;i<a.length;i++){var o=a[i];if(!o||typeof o!=='object')continue;"
-           @"ps.push('d'+i+':date='+o.signDate+',today='+o.todaySignFlag+',scene='+o.sceneCode);}"
-           @"return 'signDayInfos['+a.length+']:'+ps.join(';');"
-           @"}catch(e){return 'focusErr:'+String(e&&e.message);}}"
-           @"function push(name,rd,top,r){"
-           @"var rc=(rd&&rd.resultCode)||(r&&r.resultCode)||'';"
-           @"var fc=(name.indexOf('签到状态')>=0)?focusSign(rd):'';"
-           @"out.rows.push({name:name,rc:String(rc||''),top:top,shape:shape(rd,0,6),focus:fc});done();}"
            @"var ARG=[{activityId:'SIGN_TASK_CENTER',source:'sousuo'}];"
-           @"var R=["
-           @"['天天赚现金-签到状态','alipay.membertangram.biz.rpc.newtaskcenter.signStatusQuery',ARG],"
-           @"['天天赚现金-福利金额','alipay.membertangram.biz.rpc.newtaskcenter.benefitInfosQuery',ARG]"
-           @"];"
-           @"total=R.length;"
-           @"for(var i=0;i<R.length;i++){(function(it){"
-           @"rpc(it[1],it[2],function(rd,top,r){push(it[0],rd,top,r);});"
-           @"})(R[i]);}"
-           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},12000);"
+           @"var Q='alipay.membertangram.biz.rpc.newtaskcenter.signStatusQuery',D='alipay.membertangram.biz.rpc.newtaskcenter.doSign';"
+           @"function rpc(op,req,cb){try{B.call('rpc',{operationType:op,showError:false,showLoading:false,headers:{},requestData:req,appName:'',getResponse:true},function(r){"
+           @"try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}cb((r&&r.resData&&typeof r.resData==='object')?r.resData:r);}"
+           @"catch(e){cb({__err:String(e&&e.message)});}});}catch(e){cb({__err:String(e&&e.message)});}}"
+           @"var now=new Date(),bj=now.getTime()+8*3600000,dayStart=Math.floor(bj/86400000)*86400000-8*3600000;"
+           @"rpc(Q,ARG,function(rd){try{"
+           @"if(rd.__err){out.err=rd.__err;out.done=1;save();return;}"
+           @"out.rc=String(rd.resultCode||'');"
+           @"var a=(rd.signInfo&&rd.signInfo.signDayInfos)||[],today=null;"
+           @"for(var i=0;i<a.length;i++){if(a[i]&&a[i].signDate==dayStart){today=a[i];break;}}"
+           @"if(!today){out.err='NO_TODAY_ITEM';out.done=1;save();return;}"
+           @"out.fresh=(today.todaySignFlag===false)?1:0;"  // 1=今日未签将发doSign；0=今日已签/状态缺失不发包
+           @"if(!out.fresh){out.ok=1;out.done=1;save();return;}"  // 今日已签，幂等不发包
+           @"var doReq=[{activityId:'SIGN_TASK_CENTER',source:'sousuo',signSceneCode:''}];"  // 适配：服务端未下发sceneCode，传空串
+           @"rpc(D,doReq,function(rd2){try{"
+           @"if(rd2.__err){out.err=rd2.__err;out.done=1;save();return;}"
+           @"var rc2=String(rd2.resultCode||'');out.drc=rc2;"
+           @"out.ok=((rc2==='SUCCESS'||rc2==='')&&!out.err)?1:0;"
+           @"}catch(e){out.err=String(e&&e.message);}"
+           @"out.done=1;save();});"
+           @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
-static void afRunDailyCashDiag6535(void) {
-    if (afDailyCashDiagRan6535()) return; // 全局一次性
+static void afRunDailyCashSignIn6536(void) {
+    if (!afDailyCashSignInOn6536()) return; // 独立开关，默认关
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
+    if (afDailyCashSignInRanToday6536()) return; // UID+北京日去重
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afDailyCashDiagRan6535"]; // 找到 webView 才占用
-    NSString *js = AFDailyCashDiagScript6535();
+    NSString *js = AFDailyCashSignInScript6536();
     @try {
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
     } @catch (NSException *e) {}
     __weak id weakWV = webView;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['__afDailyCashDiag6535']?JSON.stringify(m['__afDailyCashDiag6535']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('__afDailyCashDiag6535')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()";
+        NSString *readJs = @"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['__afDailyCashSignIn6536']?JSON.stringify(m['__afDailyCashSignIn6536']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('__afDailyCashSignIn6536')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()";
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
                 NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
                 if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6535 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
-                    return;
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"天天赚现金签到 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
+                    return; // 未完成不写去重，下轮再试
                 }
-                NSArray *rows = jo[@"rows"];
-                if ([rows isKindOfClass:NSArray.class]) {
-                    for (NSDictionary *row in rows) {
-                        if (![row isKindOfClass:NSDictionary.class]) continue;
-                        NSString *name = row[@"name"] ?: @"?", *rc = row[@"rc"] ?: @"", *shape = row[@"shape"] ?: @"", *err = row[@"err"] ?: @"", *focus = row[@"focus"] ?: @"";
-                        if (shape.length > 1600) shape = [shape substringToIndex:1600];
-                        if (focus.length > 800) focus = [focus substringToIndex:800];
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍天天赚现金诊断6535 [%@] rc=%@ shape=%@%@%@", name, rc, shape, focus.length ? [NSString stringWithFormat:@" focus=%@", focus] : @"", err.length ? [NSString stringWithFormat:@" err=%@", err] : @""]];
+                BOOL ok = [jo[@"ok"] integerValue] == 1;
+                BOOL fresh = [jo[@"fresh"] integerValue] == 1;
+                NSString *err = jo[@"err"] ?: @"";
+                if (ok) {
+                    [NSUserDefaults.standardUserDefaults setBool:YES forKey:afDailyCashSignInDayKey6536()]; // 今日已处理写去重，停止当天重试
+                    if (fresh) {
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"天天赚现金签到 · 成功（本次新签到，doSign rc=%@）", jo[@"drc"] ?: @""]];
+                    } else {
+                        [[AntForestManager sharedInstance] recordStage:@"天天赚现金签到 · 今日已签到或服务已处理（幂等未发包），已写去重不再重试"];
                     }
+                } else {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"天天赚现金签到 · 未成功（query rc=%@ doSign rc=%@%@），下轮再试", jo[@"rc"] ?: @"", jo[@"drc"] ?: @"", err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
                 }
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅天天赚现金诊断6535 完成（n=%@/2 timeout=%@ err=%@）", jo[@"n"] ?: @"0", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
             });
         } @catch (NSException *e) {}
     });
@@ -4740,6 +4738,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【移除黄金票与会员任务探测】v6.5.33：用户指令「黄金票也一起删了」。继 v6.5.32 删除会员任务探测后，本版删除黄金票签到+待收全部代码——脚本 AFGoldTicketScript6530、通用执行器 afRunNext6530、辅助函数 afNextDayKey6530/afNextOn6530/afNextRanToday6530、开关 afEnableGoldTicket6530、入口 afRunGoldTicket6530、UI 开关行与约束、toggle 方法、调度(46秒错峰+300s周期timer)、回读双源逻辑(window.name/localStorage)。删除后设置页不再显示黄金票开关，不再发 needle.v2.index/needle.index.collect/welfareCenter.trigger 等 RPC，也不再有 raw=NONE 回读未完成日志。至此 v6.5.30 移植的两项功能全部移除；v6.5.31 海洋开关运行途中关即时停修复保留。UI 约束链已恢复到 memberSubWTaskRow6527.bottomAnchor。不改任何现有成功功能判据，不碰任何红线。",
                 @"【天天赚现金只读诊断·临时版】v6.5.34：为评估「天天赚现金」能否移植，先做可行性只读诊断。从森林首页 webView 一次性注入 2 条纯查询 RPC（signStatusQuery 查签到日历/今日签到状态/sceneCode、benefitInfosQuery 查累计金额 signTotalAmount），参数沿用上游原样 activityId=SIGN_TASK_CENTER+source=sousuo；空 appName+递归 shape 结构 dump（复用 6529 套路），一次定位数据层级。严格只读——绝不发 doSign(签到写) 与 receiveCash(领 5 元现金，涉钱红线)，不签到/不领现/不下单。三件套门禁+软风控冷却+全局一次性 flag，结果双写 localStorage+window.name 跨源保留，回读优先 window.name 回退 localStorage，保持单轮 15 秒/不重试（防风控），48 秒错峰注入（避开现有 8~42 秒全部时点），12 秒超时兜底。日志前缀「🔍天天赚现金诊断6534」。拿到结构后判断可否移植，验证后整块删除本临时诊断代码。不改任何现有功能判据，不碰任何红线。",
                 @"【静默小鸡睡觉跳过日志 + 天天赚现金诊断加宽重跑】v6.5.35：①真机反馈每次进森林首页都刷「🐣 小鸡睡觉：跳过（全局自动化总开关关闭）」，误以为反复运行——实际只是进首页2秒一次的门检查询被第一道门禁拦下、根本没发包。本版将 afSleepSkip61 的 recordStage 跳过日志去掉，跳过事实仍写 afSleepDecision61 决策记账与 afSleepSkip61_ 日key(导出detail可见)，仅不在普通日志刷屏；发包判据/三道门禁/时段一律不变。②v6.5.34 诊断回读：signStatusQuery rc=SUCCESS 但关键判据字段(signDayInfos/todaySignFlag/sceneCode)被日志截断看不到，benefitInfosQuery rc=SYSTEM_FAILURE。本版放宽 shape dump(深度3→6/每层14→30键/字符串36→80字/ObjC截断460→1600)并新增 focusSign 专项提取 signDayInfos 每日 date/today/scene，换一次性 flag(6534→6535)重跑一次拿全判据；仍严格只读，绝不发 doSign/receiveCash，不改任何现有功能判据，不碰任何红线。",
+                @"【天天赚现金签到·正式移植】v6.5.36：v6.5.34/6535 两版只读诊断确认通道稳定(signStatusQuery SUCCESS)、signDayInfos[0].signDate=今日零点、todaySignFlag=false(今日未签)、buttonActionEnum=DO_SIGN，但服务端未下发 sceneCode(undefined)；照搬上游判据会卡在「缺少签到场景」。本版删除 6535 全部临时诊断代码，正式移植每日签到并做适配：signSceneCode 传空串，判据 todaySignFlag==false 才发 doSign、今日已签幂等不发包；doSign 回包 rc=SUCCESS/空且无脚本错误即视为成功。独立开关 afEnableDailyCashSignIn6536 默认关 + 三件套门禁 + 软风控冷却 + UID/北京日去重(成功或已签写去重、真失败留待下轮) + 5分钟周期/48秒首轮错峰 + 回读双写 localStorage/window.name。只发「签到」一个写操作，绝不发 receiveCash(领5元现金，涉钱红线)、不领现不下单。真机验证签到能否成功，不成功下版删除或再迭代。不改任何现有成功功能判据，不碰任何红线。",
             ]
         },
         @{
@@ -5165,6 +5164,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     // v6.5.24: 会员每日签到独立开关（默认关，真机已验证签到通道可行）
     UIButton *memberSignRow6524 = [self settingsButtonWithTitle:@"会员每日签到（默认关）" detail:@"每日支付宝会员签到领积分（真机已验证成功）；仅签到一个写操作，不消耗芝麻粒/不下单。开关+三件套门禁+UID日期去重，进森林首页后台自动尝试" icon:@"calendar.badge.checkmark" action:nil];
     UISwitch *memberSignSwitch6524 = [[UISwitch alloc] init]; memberSignSwitch6524.on = afMemberSignInOn6524(); afFixSwitchAutoLayoutSize(memberSignSwitch6524); [memberSignSwitch6524 addTarget:self action:@selector(toggleMemberSignIn6524:) forControlEvents:UIControlEventValueChanged]; [memberSignRow6524 addSubview:memberSignSwitch6524];
+    // v6.5.36: 天天赚现金每日签到独立开关（默认关，适配版需真机验证）
+    UIButton *dailyCashSignRow6536 = [self settingsButtonWithTitle:@"天天赚现金签到（默认关·验证中）" detail:@"每日「天天签到领现金」活动签到1次攒天数（不涉及提现）；sceneCode服务端未下发，本版适配传空串待真机验证。仅签到一个写操作，绝不领现。开关+三件套门禁+UID日期去重+48秒错峰" icon:@"dollarsign.circle.fill" action:nil];
+    UISwitch *dailyCashSignSwitch6536 = [[UISwitch alloc] init]; dailyCashSignSwitch6536.on = afDailyCashSignInOn6536(); afFixSwitchAutoLayoutSize(dailyCashSignSwitch6536); [dailyCashSignSwitch6536 addTarget:self action:@selector(toggleDailyCashSignIn6536:) forControlEvents:UIControlEventValueChanged]; [dailyCashSignRow6536 addSubview:dailyCashSignSwitch6536];
     // v6.5.27: 会员子功能族 5 项独立开关（默认关，真机验证哪项不成功下版单独删）
     UIButton *memberSubPointRow6527 = [self settingsButtonWithTitle:@"会员积分领取（默认关）" detail:@"领会员积分凭证的现成积分；黑名单跳过交易类。开关+门禁+当日去重+错峰" icon:@"point.3.filled.hexagon" action:nil];
     UISwitch *memberSubPointSw6527 = [[UISwitch alloc] init]; memberSubPointSw6527.on = afMemberSubOn6527(@"afEnableMemberPoint6527"); afFixSwitchAutoLayoutSize(memberSubPointSw6527); [memberSubPointSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubPointSw6527.tag = 1; [memberSubPointRow6527 addSubview:memberSubPointSw6527];
@@ -5178,7 +5180,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:dailyCashSignRow6536]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -5246,7 +5248,9 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [bookReadSwitch653.trailingAnchor constraintEqualToAnchor:bookReadRow653.trailingAnchor constant:-18], [bookReadSwitch653.centerYAnchor constraintEqualToAnchor:bookReadRow653.centerYAnchor],
         [memberSignRow6524.topAnchor constraintEqualToAnchor:bookReadRow653.bottomAnchor constant:12], [memberSignRow6524.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSignRow6524.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSignRow6524.heightAnchor constraintEqualToConstant:80],
         [memberSignSwitch6524.trailingAnchor constraintEqualToAnchor:memberSignRow6524.trailingAnchor constant:-18], [memberSignSwitch6524.centerYAnchor constraintEqualToAnchor:memberSignRow6524.centerYAnchor],
-        [memberSubPointRow6527.topAnchor constraintEqualToAnchor:memberSignRow6524.bottomAnchor constant:12], [memberSubPointRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubPointRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubPointRow6527.heightAnchor constraintEqualToConstant:80],
+        [dailyCashSignRow6536.topAnchor constraintEqualToAnchor:memberSignRow6524.bottomAnchor constant:12], [dailyCashSignRow6536.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [dailyCashSignRow6536.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [dailyCashSignRow6536.heightAnchor constraintEqualToConstant:80],
+        [dailyCashSignSwitch6536.trailingAnchor constraintEqualToAnchor:dailyCashSignRow6536.trailingAnchor constant:-18], [dailyCashSignSwitch6536.centerYAnchor constraintEqualToAnchor:dailyCashSignRow6536.centerYAnchor],
+        [memberSubPointRow6527.topAnchor constraintEqualToAnchor:dailyCashSignRow6536.bottomAnchor constant:12], [memberSubPointRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubPointRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubPointRow6527.heightAnchor constraintEqualToConstant:80],
         [memberSubPointSw6527.trailingAnchor constraintEqualToAnchor:memberSubPointRow6527.trailingAnchor constant:-18], [memberSubPointSw6527.centerYAnchor constraintEqualToAnchor:memberSubPointRow6527.centerYAnchor],
         [memberSubCreditRow6527.topAnchor constraintEqualToAnchor:memberSubPointRow6527.bottomAnchor constant:12], [memberSubCreditRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubCreditRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubCreditRow6527.heightAnchor constraintEqualToConstant:80],
         [memberSubCreditSw6527.trailingAnchor constraintEqualToAnchor:memberSubCreditRow6527.trailingAnchor constant:-18], [memberSubCreditSw6527.centerYAnchor constraintEqualToAnchor:memberSubCreditRow6527.centerYAnchor],
@@ -5657,6 +5661,11 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)toggleMemberSignIn6524:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableMemberSignIn6524"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员每日签到 · 已%@", sender.on ? @"开启（每日签到1次领积分，仅签到无其它副作用，下次进森林首页后台尝试）" : @"关闭"]];
+}
+// v6.5.36: 天天赚现金每日签到开关
+- (void)toggleDailyCashSignIn6536:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableDailyCashSignIn6536"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"天天赚现金签到 · 已%@", sender.on ? @"开启（每日签到1次攒天数，sceneCode传空串适配版待验证；绝不领现，下次进森林首页后台48秒错峰尝试）" : @"关闭"]];
 }
 // v6.5.27: 会员子功能族 5 项开关（tag 1积分/2芝麻粒/3福利金签到/4芝麻粒任务/5福利金任务）
 - (void)toggleMemberSub6527:(UISwitch *)sender {
@@ -10746,9 +10755,10 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
-        // v6.5.35: 天天赚现金只读诊断（放宽重跑，临时版）——三件套门禁+软风控冷却+全局一次性，48秒错峰注入(避开现有8~42秒全部时点)，
-        //   一次发2条纯查询RPC(signStatusQuery/benefitInfosQuery)，严格只读不签到不领现，加宽shape+focusSign拿全判据，验证后整块删除。
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(48 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDailyCashDiag6535(); });
+        // v6.5.36: 天天赚现金每日签到（正式移植·适配版，默认关）——5分钟检查，内部开关+门禁+软风控冷却+UID北京日去重；
+        //   首轮48秒错峰(避开现有8~42秒全部时点)，只发 doSign 签到，绝不发 receiveCash 领现。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunDailyCashSignIn6536(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(48 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunDailyCashSignIn6536(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
