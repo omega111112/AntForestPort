@@ -247,6 +247,8 @@ static NSTimeInterval sManorRiskCooldownUntil = 0;
 static NSInteger sManorTransientStrikeCount = 0;
 static NSTimeInterval sManorTransientFirstStrikeAt = 0;
 static NSTimeInterval sLastManorRoutineAt = 0;
+// v6.5.19: 领粮后回补投喂的专用节流（30 秒内多笔任务连领只回补一次）。
+static NSTimeInterval sLastFeedRefillAt6519 = 0;
 static NSTimeInterval sLastManorEnterSentAt = 0;
 static NSTimeInterval sLastManorTaskQueryAt = 0;
 static NSTimeInterval sManorChickenEatUntil = 0;
@@ -10337,6 +10339,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         self.lastManorFarmId = nil;           // 庄园状态缓存（setter 写入新号 scoped key）
         self.lastManorFoodStock = 0;
         self.lastManorFoodStockLimit = 0;
+        sLastFeedRefillAt6519 = 0;            // v6.5.19: 清领粮回补节流，避免新号继承旧号节流窗口
         // 好友能量榜同样有 static 延迟变量，切号后丢弃旧号的待扫描队列。
         rankScanPending = NO;
         [deferredFriendRankIds removeAllObjects];
@@ -10499,6 +10502,31 @@ static BOOL afManorSleepPauseFeed61(void) {
     cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
     NSInteger h = [cal component:NSCalendarUnitHour fromDate:[NSDate date]];
     return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
+}
+
+// v6.5.19: 领粮成功后回补投喂（不改任何发包判据，仅把“下一次体检进包”提前到领粮这一确切时刻）。
+//   根因：背包 0g 时 Step3 走“空盆但无粮”分支只记日志并 return；随后签到 / 任务领粮回包
+//   只更新 lastManorFoodStock 与日志，没有再触发投喂检查 → 小鸡一直空盆直到用户手动喂 / 手动进庄园。
+//   修复：领粮入账后延时触发一次 enterManorFarmWithForce，让既有 Step3 权威判据
+//   （在家/非进食/盆空/≥180g/睡觉暂停/30 秒空盆节流/庄园节流）自然接管投喂。
+//   纯调度层：不新增、不放宽任何发包判据；30 秒专用节流防多笔任务连领反复进包。
+- (void)afRefillFeedAfterStockUp6519 {
+    if (!self.enableAutoManor || isManorRiskRestricted()) return;
+    if (isEnergyPriorityQuietWindow() || !isWithinTaskActiveHours()) return;
+    if (afManorSleepPauseFeed61()) return;
+    if (self.lastManorFoodStock < 180) return; // 未达投喂门槛，交给原有等待逻辑
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - sLastFeedRefillAt6519 < 30.0) return;
+    sLastFeedRefillAt6519 = now;
+    // 延时 5 秒错开领粮动画与可能的后续回包，再进一次包让 Step3 判据接管投喂。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!self.enableAutoManor || isManorRiskRestricted()) return;
+        if (isEnergyPriorityQuietWindow() || !isWithinTaskActiveHours()) return;
+        if (afManorSleepPauseFeed61()) return;
+        if (self.lastManorFoodStock < 180) return;
+        [self recordStage:@"蚂蚁庄园：饲料已入账，回补检查一次小鸡饭盆状态..."];
+        [self enterManorFarmWithForce:YES];
+    });
 }
 
 - (void)feedManorChicken {
@@ -11848,9 +11876,12 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             if (addFood > 0) {
                 if (curFood > 0) self.lastManorFoodStock = curFood;
                 [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：成功领取饲料 +%ldg（背包存量 %ldg）", (long)addFood, (long)(curFood > 0 ? curFood : self.lastManorFoodStock)]];
+                // v6.5.19: 领粮入账后回补一次投喂检查（复用 Step3 判据，不放宽风控）。
+                [self afRefillFeedAfterStockUp6519];
             } else if ([resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"]) {
                 if (curFood > 0) self.lastManorFoodStock = curFood;
                 [self recordStage:@"蚂蚁庄园：成功领取饲料奖励"];
+                [self afRefillFeedAfterStockUp6519];
             }
         }
         
@@ -17429,55 +17460,6 @@ static BOOL sAFLogFlushScheduled = NO;
         return @([sManorOwnInteractStatus6515 isEqualToString:@"HOME"]);
     }
     return nil;
-}
-
-// v6.5.15: 三级调度实时进度文案（纯展示，只读内存静态状态，不发包、不碰判据）。
-- (NSString *)afRoutineProgressText6515 {
-    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
-    NSString *today = getCurrentDateString();
-    // v6.5.18 切号后进度条卡"等待启动"根治：
-    //   切号时会把 sLastRoutineCompletedDay 等内存 static 清成 nil（10310 附近），但这些 static
-    //   只在链真正调度时（scheduleSerialRoutineModules 内）才从当前 uid 的 scoped key 重载。
-    //   进度条 5 秒定时器先于链调度读到 nil → 一路走到兜底"○ 等待本轮日常链启动…"且永不自愈。
-    //   这里在读 static 前做一次惰性重载（与链调度同口径），切号后进度条立刻反映新号真实状态。
-    //   纯显示层读取，不发包、不改任何判据。
-    NSUserDefaults *progressDefaults = NSUserDefaults.standardUserDefaults;
-    if (!sLastRoutineActiveDay.length) {
-        sLastRoutineActiveDay = [progressDefaults stringForKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
-    }
-    if (!sLastRoutineCompletedDay.length) {
-        sLastRoutineCompletedDay = [progressDefaults stringForKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
-    }
-    if (sLastSerialRoutineCompletedAt <= 0) {
-        sLastSerialRoutineCompletedAt = [progressDefaults doubleForKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
-    }
-    if (isEnergyPriorityQuietWindow()) {
-        return @"⚡️ 能量黄金时段 · 日常链静默优先收能量";
-    }
-    if (sSerialRoutineRunning) {
-        NSTimeInterval elapsed = MAX(0, nowT - sSerialRoutineStartedAt);
-        NSInteger mins = (NSInteger)(elapsed / 60.0);
-        NSString *mode = sSerialRoutineSilentScout ? @"静默补漏/侦察" : @"首轮全量";
-        NSString *wait = (vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning) ? @" · 等待前序模块收尾" : @"";
-        return [NSString stringWithFormat:@"▶ 日常链运行中（%@）· 已跑 %ld 分%@", mode, (long)mins, wait];
-    }
-    NSString *doneDay = sLastRoutineCompletedDay ?: @"";
-    BOOL todayDone = [doneDay isEqualToString:today];
-    if (todayDone) {
-        NSTimeInterval since = sLastSerialRoutineCompletedAt > 0 ? MAX(0, nowT - sLastSerialRoutineCompletedAt) : -1;
-        NSString *ago = since < 0 ? @"" : (since < 3600 ? [NSString stringWithFormat:@" · 上次完成 %ld 分钟前", (long)(since / 60)] : [NSString stringWithFormat:@" · 上次完成 %.1f 小时前", since / 3600.0]);
-        NSString *next = @"后续仅收能量/照看小鸡，并低频侦察新任务";
-        if (sSerialGapFillPending) next = @"待静默补漏残留任务";
-        return [NSString stringWithFormat:@"✓ 今日全量已完成%@ · %@", ago, next];
-    }
-    if (!isWithinTaskActiveHours()) {
-        return [NSString stringWithFormat:@"💤 非活跃时段 · 日常链于 %@ 开启", getTaskActiveStartTimeString()];
-    }
-    // v6.5.16: 原读 key "afEnableGlobalAutomation"（无人写入，恒为 NO）导致进度条永远显示"全局自动化已关闭"。
-    //   全局开关真实持久化 key 是 "enableGlobalAutomation"，且此属性在启动时已从该 key 恢复、默认开（见 PortEntry.m 配置加载）。
-    if (!self.enableGlobalAutomation) return @"⏻ 全局自动化已关闭";
-    if (!self.enableDailyTasks) return @"⊘ 任务总闸已关闭";
-    return @"○ 等待本轮日常链启动…";
 }
 
 // v6.5.18: 供 PortEntry 看板读取"当前 UID + 指定日期"的任务已跑标记（纯展示，按 UID 隔离）。

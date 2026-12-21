@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.18"
+#define AF_VERSION_TAG  @"v6.5.19"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2694,8 +2694,6 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UILabel *todayLabel;
 @property (nonatomic, strong) UILabel *totalLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
-@property (nonatomic, strong) UILabel *routineProgressLabel6515; // v6.5.15: 三级调度实时进度条（纯展示）
-@property (nonatomic, strong) NSTimer *routineProgressTimer6515;
 @property (nonatomic, strong) UIButton *intervalButton;
 @property (nonatomic, strong) UIView *switchCard;
 @property (nonatomic, strong) UILabel *switchToggleLabel;
@@ -2789,13 +2787,6 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UIView *tipCardView;
 @property (nonatomic, strong) UIScrollView *settingsScrollView;
 @property (nonatomic, strong) UIView *settingsContentView;
-@property (nonatomic, strong) NSMutableArray<UIView *> *settingsCards;
-@property (nonatomic, weak) UIView *draggingCard;
-@property (nonatomic, assign) CGPoint dragStartPoint; // 手指在 contentView 的坐标（命中判定用，随滚动变化）
-@property (nonatomic, assign) CGPoint dragStartScreenPoint; // v6.5.17: 手指在 self.view 的坐标（跟手用，不受滚动影响）
-@property (nonatomic, assign) BOOL dragMoved;
-@property (nonatomic, assign) BOOL didReorder6516; // v6.5.16: 只有真正发生换位才保存并提示
-@property (nonatomic, assign) BOOL settingsOrderInitialized;
 @end
 
 @interface AntForestQuietWindowPanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -4226,7 +4217,6 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【夜间降频开关】00:35–06:50 降低庄园巡检（45 分钟一轮）与森林扫描（30 分钟一轮）频率，可单独关闭按白天档位运行；定时与蹲点抢收、收自己能量不受影响。",
                 @"【真后台保活增强】改为内嵌 3 段静音 WAV 循环轮播，支持音频中断续播、播放器重建、每次播完检查与 2 秒心跳；新增真后台定时关闭（可设时刻）与状态自检页，检查 UIBackgroundModes、音频会话、播放器状态、后台心跳和持久化保活标志。",
                 @"【四列快捷开关】主面板新增四列开关：偷取能量、任务总闸、定时关闭、后台循环；长按任意一列弹出气泡说明，定时关闭列点击可改时刻。版本号与统计区上方新增电源键。",
-                @"【卡片拖动排序】主面板分类卡片与设置页卡片均支持长按拖动排序并记住顺序；设置页拖动靠近上下边缘会自动滚动，松手保存顺序，长按不动弹出该卡说明。",
                 @"【悬浮绿叶独立窗口】绿叶改为独立悬浮窗口，可拖动、松手自动吸附最近一侧并记忆位置；双击绿叶可隐藏，点击边缘小圆点恢复；长按仍切换常驻后台。",
                 @"【日志面板重做】分类长按复制该类日志、右上角复制当前可见日志与设置；清空菜单支持分项清理、按分类清理、设置日志保留条数（默认 200 条）并在清空后刷新当前 H5 页面；上翻历史日志时出现「返回最新」与新日志高亮和未读数；底部新增四列快捷开关。",
                 @"【蚂蚁庄园独立设置页】可设雇佣数量（1–2 只）、雇佣模式（名单优先/仅指定名单/好友榜优先）、最低饲料存量门槛（0 为不限制）；指定名单保持选择顺序，失败自动试探下一位并按模式决定是否回退好友榜。",
@@ -4299,6 +4289,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【拖拽换位根因修复】v6.5.17 修复“开关长按能提起但滑动换不了位、松手回原位”：真正根因是长按手势被 UIScrollView 的 pan 抢占而转 Cancelled，卡片还没走到换位判定就被复位。改为长按成立即暂时禁用 scrollView pan（松手/取消恢复，短按滑动仍可正常滚动列表）；命中判定改用手指在 contentView 的坐标、去掉被重复计入的 dy；换位改为即时重建约束并重置位移基准，避免控制器动画中间态与跳动。纯 UI 手势修复，不发包、不碰任何功能判据与风控。卡片顺序仍存 AFSettingsOrderKeys，不会因覆盖更新丢失。",
                 @"【三模块发包只读诊断】v6.5.17 应要求临时加入只读诊断（标记“🔍诊断6517”，验证后删除）：在串行链调度决策、农场/海洋任务/海洋清理/庄园日常各入口记录 runMode、今日是否已完成、门禁、各开关与 bridge 绑定、是否进入链，用于确认森林首页后台这三个独立模块是否真的被调度与发包。仅记录状态、不发包、不改任何判据与门禁。",
                 @"【四项最优修复】v6.5.18：① 删除全部 🔍诊断6517 只读诊断（新号日志已验证农场/海洋/庄园独立日常在森林首页后台能跑、诊断任务完成）。② 进度条切号后一直卡“等待本轮日常链启动”——切号会清空内存 static，而这些只在链调度时才从新号 scoped key 重载；进度条定时器先读到空值且不自愈。改为读 static 前惰性重载当前 UID 的 scoped key，切号后立刻显示新号真实状态。③ 设置页卡片长按能提起但换不了位——旧判定取“手指下方最后一张卡片”且不以被拖卡片为锚点，往下拖却往上换、重建约束后又换回，反复拉锯。改为“手指落在哪张卡片就换到哪”，用 exchange 交换，交换后手指落在被拖卡片自身被跳过，拉锯消除。④ 日常任务状态看板切号串号——原来扫全局日志判定完成，日志不带 UID，旧号日志算到新号；改为 addLog 写日志时旁路按 UID+日期打标记（日志正文零改动），看板读标记并加 5 秒定时刷新，清日志时一并清标记；首次进入做一次性历史兼容扫日志补标，避免旧任务变灰。四项均为纯展示/记账/UI 层，不发包、不改任何功能判据与风控。",
+                @"【小鸡领粮回补投喂 + 移除设置拖拽】v6.5.19：① 修“进庄园没自动喂、领到粮也不补喂”——背包 0g 时空盆分支只记日志并 return，随后签到/任务领粮的回包只更新背包存量、不再触发投喂检查，导致小鸡一直空盆直到手动喂。改为领粮入账后延时 5 秒触发一次进包，让既有 Step3 权威判据（在家/非进食/盆空/≥180g/睡觉暂停/30 秒节流）自然接管投喂；带 30 秒专用节流防多笔任务连领反复进包，切号清零节流。纯调度层，不新增、不放宽任何发包判据与风控。② 按用户要求删除设置页卡片长按拖动排序功能（手势、换位、顺序保存、相关帮助文案一并移除）；主面板分类长按复制日志、快捷开关长按说明、绿叶长按等其它功能不受影响。",
             ]
         },
         @{
@@ -4522,7 +4513,6 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     contentView.translatesAutoresizingMaskIntoConstraints = NO;
     [scrollView addSubview:contentView];
     self.settingsContentView = contentView;
-    self.settingsCards = [NSMutableArray array];
     
     UIView *quietTipCard = [[UIView alloc] init];
     afGlassCard(quietTipCard, 20);
@@ -4691,7 +4681,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     UISwitch *shutdownSwitch = [[UISwitch alloc] init]; shutdownSwitch.on = mgrS.enableScheduledGlobalShutdown; afFixSwitchAutoLayoutSize(shutdownSwitch); [shutdownSwitch addTarget:self action:@selector(toggleScheduledGlobalShutdown:) forControlEvents:UIControlEventValueChanged]; [shutdownRow addSubview:shutdownSwitch]; self.shutdownSwitch = shutdownSwitch;
     UIButton *keepAliveRow = [self settingsButtonWithTitle:@"常驻后台与真后台状态" detail:@"UIBackgroundModes / 音频会话 / 播放器 / 后台心跳自检，设置定时关闭真后台" icon:@"waveform.path.ecg" action:@selector(showKeepAliveCenter)];
     // v6.4.1: “日常任务状态”入口已从设置页移到主面板右上角工具栏，此处不再重复放入口。
-    UIButton *helpRow = [self settingsButtonWithTitle:@"使用说明" detail:@"全部功能与隐藏操作：全局开关、四列开关、拖动排序、绿叶手势、日志操作" icon:@"book.fill" action:@selector(showHelp)];
+    UIButton *helpRow = [self settingsButtonWithTitle:@"使用说明" detail:@"全部功能与隐藏操作：全局开关、四列开关、绿叶手势、日志操作" icon:@"book.fill" action:@selector(showHelp)];
     UIButton *manualRow = [self settingsButtonWithTitle:@"手动操作面板" detail:@"一键立即收好友能量、收自己、浇水、庄园体检、新村、领奖励、1V1、海洋监控" icon:@"hand.tap.fill" action:@selector(showManualPanel)];
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
@@ -4814,21 +4804,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [ecoLifeSwitch.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor constant:-18], [ecoLifeSwitch.centerYAnchor constraintEqualToAnchor:ecoLife.centerYAnchor],
     ]];
     afTintSwitches(contentView);
-    [self setupSettingsCardInteractions];
     [self updateSettingsTopTip];
-}
-
-- (void)setupSettingsCardInteractions {
-    for (UIView *sub in self.settingsContentView.subviews) {
-        if (![sub isKindOfClass:UIView.class]) continue;
-        if (!sub.accessibilityIdentifier.length) continue;
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress:)];
-        lp.minimumPressDuration = 0.42;
-        // v6.5.16: 原 30 太小——长按成立后手指稍移超过 30pt 手势即转 Failed，
-        // 卡片还没走到换位判定就结束，导致"拖不动却提示已保存"。放大到整屏级别。
-        lp.allowableMovement = CGFLOAT_MAX;
-        [sub addGestureRecognizer:lp];
-    }
 }
 
 - (UIButton *)settingsButtonWithTitle:(NSString *)title detail:(NSString *)detail icon:(NSString *)icon action:(SEL)action showChevron:(BOOL)showChevron {
@@ -5090,185 +5066,6 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [mgr recordStage:[NSString stringWithFormat:@"日志 · 保留上限已设为 %ld 条", (long)limit]];
         afShowToast([NSString stringWithFormat:@"日志上限已设为 %ld 条", (long)limit]);
     });
-}
-
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    if (!self.settingsContentView || self.settingsOrderInitialized) return;
-    if (self.settingsContentView.bounds.size.height <= 1) return;
-    NSMutableArray<UIView *> *cards = [NSMutableArray array];
-    for (UIView *sub in self.settingsContentView.subviews) {
-        if (sub.accessibilityIdentifier.length > 0) [cards addObject:sub];
-    }
-    if (!cards.count) return;
-    [cards sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-        if (a.frame.origin.y < b.frame.origin.y) return NSOrderedAscending;
-        if (a.frame.origin.y > b.frame.origin.y) return NSOrderedDescending;
-        return NSOrderedSame;
-    }];
-    self.settingsCards = cards;
-    self.settingsOrderInitialized = YES;
-    NSArray<NSString *> *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:@"AFSettingsOrderKeys"];
-    if (saved.count) {
-        NSMutableArray<UIView *> *ordered = [cards mutableCopy];
-        [ordered sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-            NSUInteger ia = [saved indexOfObject:a.accessibilityIdentifier];
-            NSUInteger ib = [saved indexOfObject:b.accessibilityIdentifier];
-            if (ia == NSNotFound) ia = 100000;
-            if (ib == NSNotFound) ib = 100000;
-            if (ia < ib) return NSOrderedAscending;
-            if (ia > ib) return NSOrderedDescending;
-            return NSOrderedSame;
-        }];
-        self.settingsCards = ordered;
-        [self rebuildSettingsOrderConstraintsAnimated:NO];
-    }
-}
-
-- (void)rebuildSettingsOrderConstraintsAnimated:(BOOL)animated {
-    if (!self.settingsContentView || !self.settingsCards.count) return;
-    NSMutableArray<NSLayoutConstraint *> *toRemove = [NSMutableArray array];
-    for (NSLayoutConstraint *c in self.settingsContentView.constraints) {
-        UIView *first = [c.firstItem isKindOfClass:UIView.class] ? (UIView *)c.firstItem : nil;
-        if (!first || ![self.settingsCards containsObject:first]) continue;
-        if (c.firstAttribute == NSLayoutAttributeTop) [toRemove addObject:c];
-        else if (c.firstAttribute == NSLayoutAttributeBottom && c.secondItem == self.settingsContentView) [toRemove addObject:c];
-    }
-    [NSLayoutConstraint deactivateConstraints:toRemove];
-    [self.settingsContentView removeConstraints:toRemove];
-    NSMutableArray<NSLayoutConstraint *> *newCons = [NSMutableArray array];
-    UIView *prev = nil;
-    for (UIView *card in self.settingsCards) {
-        CGFloat topConst = prev ? 12 : 14;
-        NSLayoutConstraint *top = [card.topAnchor constraintEqualToAnchor:(prev ? prev.bottomAnchor : self.settingsContentView.topAnchor) constant:topConst];
-        [newCons addObject:top];
-        prev = card;
-    }
-    if (prev) [newCons addObject:[prev.bottomAnchor constraintEqualToAnchor:self.settingsContentView.bottomAnchor constant:-24]];
-    [NSLayoutConstraint activateConstraints:newCons];
-    if (animated) {
-        [UIView animateWithDuration:0.2 animations:^{ [self.settingsContentView layoutIfNeeded]; }];
-    } else {
-        [self.settingsContentView layoutIfNeeded];
-    }
-}
-
-- (void)saveSettingsCardOrder {
-    NSMutableArray<NSString *> *keys = [NSMutableArray array];
-    for (UIView *card in self.settingsCards) {
-        if (card.accessibilityIdentifier.length) [keys addObject:card.accessibilityIdentifier];
-    }
-    [[NSUserDefaults standardUserDefaults] setObject:keys forKey:@"AFSettingsOrderKeys"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-}
-
-- (void)handleSettingsCardPress:(UILongPressGestureRecognizer *)gesture {
-    UIView *card = gesture.view;
-    if (!card) return;
-    CGPoint loc = [gesture locationInView:self.settingsContentView];
-    CGPoint screenLoc = [gesture locationInView:self.view];
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        // v6.5.17 根因修复：长按成立即暂时禁用 scrollView 的 pan 手势。
-        //   原实现里手指一滑，UIScrollView 的 pan 抢占手势 → 长按转 Cancelled → 卡片复位回原位，
-        //   表现就是"能提起但拖不动、松手回原位置"。禁用后长按可独占后续 Changed 完成换位；
-        //   只在长按成立时禁用，短按滑动仍可正常滚动列表，松手/取消后恢复。
-        self.settingsScrollView.panGestureRecognizer.enabled = NO;
-        self.draggingCard = card;
-        self.dragMoved = NO;
-        self.didReorder6516 = NO;
-        self.dragStartPoint = loc;
-        self.dragStartScreenPoint = screenLoc;
-        [self.settingsContentView bringSubviewToFront:card];
-        [UIView animateWithDuration:0.15 animations:^{
-            card.transform = CGAffineTransformMakeScale(1.035, 1.035);
-            card.layer.shadowOpacity = 0.28;
-            card.layer.shadowRadius = 20;
-        }];
-        return;
-    }
-    if (!self.draggingCard) return;
-    if (gesture.state == UIGestureRecognizerStateChanged) {
-        UIView *moving = self.draggingCard;
-        // v6.5.17: 跟手位移改用 self.view 屏幕坐标，不受边缘自动滚动的 contentOffset 影响；
-        //   命中判定仍用 contentView 坐标 loc（见下方），两坐标系各司其职。
-        CGFloat dx = screenLoc.x - self.dragStartScreenPoint.x;
-        CGFloat dy = screenLoc.y - self.dragStartScreenPoint.y;
-        if (fabs(dx) + fabs(dy) > 8.0) self.dragMoved = YES;
-        if (!self.dragMoved) return;
-        moving.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(1.035, 1.035), CGAffineTransformMakeTranslation(dx, dy));
-        UIScrollView *sv = self.settingsScrollView;
-        CGFloat scrollY = sv.contentOffset.y;
-        CGFloat viewH = sv.bounds.size.height;
-        if (loc.y < scrollY + 80) {
-            CGFloat newY = MAX(0, scrollY - 16);
-            [sv setContentOffset:CGPointMake(0, newY) animated:NO];
-        } else if (loc.y > scrollY + viewH - 100) {
-            CGFloat maxY = MAX(0, sv.contentSize.height - viewH);
-            CGFloat newY = MIN(maxY, scrollY + 14);
-            [sv setContentOffset:CGPointMake(0, newY) animated:NO];
-        }
-        // v6.5.18 换位根因修复（前三版都没修到点上）：
-        //   旧判定 `if (loc.y >= CGRectGetMidY(cand.frame)) targetIdx = i` 取"手指下方最后一张卡片"，
-        //   却跳过 moving 自身、又不以 moving 为锚点 → 往下拖 10pt 会命中 moving 上方所有卡片，
-        //   targetIdx 落到 moving 上面那张：往下拖却往上换，方向天然反了。重建约束后 frame 变化，
-        //   下一帧再把刚换的位置换回来，反复拉锯，松手看起来就是"回原位"。
-        //   新判定改为"手指当前落在哪张（非 moving）卡片的 frame 范围内"就换到哪：
-        //   交换后 moving 占据手指所在位置，下一帧手指落在 moving 自身被跳过 → 不再触发，拉锯消除。
-        //   用 exchange 而非 remove+insert，避免下标偏移错乱。
-        NSInteger currentIdx = (NSInteger)[self.settingsCards indexOfObject:moving];
-        NSInteger targetIdx = NSNotFound;
-        if (currentIdx >= 0) {
-            for (NSInteger i = 0; i < (NSInteger)self.settingsCards.count; i++) {
-                UIView *cand = self.settingsCards[i];
-                if (cand == moving) continue;
-                CGRect cf = cand.frame;
-                if (loc.y >= CGRectGetMinY(cf) && loc.y <= CGRectGetMaxY(cf)) {
-                    targetIdx = i;
-                    break;
-                }
-            }
-        }
-        // 手指落在移动卡片自身或卡片间隙时不换位（这是稳定态，切勿用"最近卡片"兜底，否则又拉锯）。
-        if (targetIdx != NSNotFound && targetIdx != currentIdx && targetIdx >= 0 && targetIdx < (NSInteger)self.settingsCards.count) {
-            [self.settingsCards exchangeObjectAtIndex:currentIdx withObjectAtIndex:targetIdx];
-            self.didReorder6516 = YES;
-            // 即时重建约束（不用动画），避免动画中间态 frame 干扰判定；复位平移让 moving 落到新约束位。
-            [self rebuildSettingsOrderConstraintsAnimated:NO];
-            moving.transform = CGAffineTransformMakeScale(1.035, 1.035);
-            // 重置两个基准点到当前手指位置，避免叠加旧位移产生跳动。
-            self.dragStartPoint = loc;
-            self.dragStartScreenPoint = screenLoc;
-        }
-        return;
-    }
-    if (gesture.state == UIGestureRecognizerStateEnded || gesture.state == UIGestureRecognizerStateCancelled || gesture.state == UIGestureRecognizerStateFailed) {
-        UIView *ending = self.draggingCard;
-        self.draggingCard = nil;
-        // v6.5.17: 恢复 scrollView 的 pan，保证松手后列表能正常滚动
-        self.settingsScrollView.panGestureRecognizer.enabled = YES;
-        [UIView animateWithDuration:0.18 animations:^{
-            ending.transform = CGAffineTransformIdentity;
-            ending.layer.shadowOpacity = 0.10;
-            ending.layer.shadowRadius = 14;
-        }];
-        if (self.didReorder6516) {
-            [self saveSettingsCardOrder];
-            afShowToast(@"卡片顺序已保存");
-        } else if (!self.dragMoved) {
-            [self showExplanationForSettingsCard:ending];
-        }
-        // 拖过但未换位：不提示、不保存，静默复位，避免"没动却说已保存"
-    }
-}
-
-- (void)showExplanationForSettingsCard:(UIView *)card {
-    NSString *title = card.accessibilityIdentifier.length ? card.accessibilityIdentifier : @"卡片说明";
-    NSString *body = card.accessibilityLabel.length ? card.accessibilityLabel : @"长按卡片可拖动排序，松手自动保存顺序。";
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"说明 · %@", title]
-                                                                   message:[NSString stringWithFormat:@"%@\n\n提示：长按卡片拖动可调整顺序（靠近上下边缘自动滚动），松手自动保存。", body]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)showQuietWindows { afPushCard(self, [[AntForestQuietWindowPanel alloc] init]); }
@@ -5906,21 +5703,6 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     middleStack.spacing = 10;
     middleStack.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // v6.5.15: 三级调度实时进度条（纯展示，只读内存状态，不发包、不碰判据），位于版本号下方。
-    UILabel *routineProgress = [[UILabel alloc] init];
-    routineProgress.text = [[AntForestManager sharedInstance] afRoutineProgressText6515];
-    routineProgress.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
-    routineProgress.textColor = afAccentGreen();
-    routineProgress.textAlignment = NSTextAlignmentCenter;
-    routineProgress.numberOfLines = 1;
-    routineProgress.adjustsFontSizeToFitWidth = YES;
-    routineProgress.minimumScaleFactor = 0.72;
-    routineProgress.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.5];
-    routineProgress.layer.cornerRadius = 9;
-    routineProgress.translatesAutoresizingMaskIntoConstraints = NO;
-    self.routineProgressLabel6515 = routineProgress;
-    [self.view addSubview:routineProgress];
-
     // 7. 序号 + 彩色图标日志列表
     self.tableView = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStylePlain];
     self.tableView.dataSource = self;
@@ -5995,13 +5777,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [versionButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [versionButton.heightAnchor constraintEqualToConstant:20],
 
-        // v6.5.15: 进度条插在版本号与开关区之间
-        [self.routineProgressLabel6515.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:6],
-        [self.routineProgressLabel6515.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
-        [self.routineProgressLabel6515.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
-        [self.routineProgressLabel6515.heightAnchor constraintEqualToConstant:22],
-
-        [middleStack.topAnchor constraintEqualToAnchor:self.routineProgressLabel6515.bottomAnchor constant:8],
+        [middleStack.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:10],
         [middleStack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
         [middleStack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
         [quickBar.heightAnchor constraintEqualToConstant:62],
@@ -6026,17 +5802,6 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self syncQuickSwitchStates];
     [self updateGlobalAutomationButton];
     [self refresh];
-    // v6.5.15: 进度条每 5 秒刷新一次（纯展示，读内存状态，零开销、不发包）。
-    self.routineProgressTimer6515 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(refreshRoutineProgress6515) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:self.routineProgressTimer6515 forMode:NSRunLoopCommonModes];
-}
-
-// v6.5.15: 刷新三级调度实时进度文案（纯展示）。
-- (void)refreshRoutineProgress6515 {
-    NSString *t = [[AntForestManager sharedInstance] afRoutineProgressText6515];
-    if (t.length && self.routineProgressLabel6515 && ![self.routineProgressLabel6515.text isEqualToString:t]) {
-        self.routineProgressLabel6515.text = t;
-    }
 }
 
 - (UIStackView *)compactStatRowWithIcon:(NSString *)iconName label:(UILabel *)label {
@@ -6687,21 +6452,6 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [super viewWillAppear:animated];
     [self syncQuickSwitchStates];
     [self updateGlobalAutomationButton];
-    [self refreshRoutineProgress6515];
-    // v6.5.15: 若曾被其它面板覆盖导致定时器停止，重进时恢复刷新。
-    if (!self.routineProgressTimer6515) {
-        self.routineProgressTimer6515 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(refreshRoutineProgress6515) userInfo:nil repeats:YES];
-        [[NSRunLoop mainRunLoop] addTimer:self.routineProgressTimer6515 forMode:NSRunLoopCommonModes];
-    }
-}
-
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    // v6.5.15: 面板离开时停掉进度刷新定时器，避免后台空转。
-    if (self.routineProgressTimer6515) {
-        [self.routineProgressTimer6515 invalidate];
-        self.routineProgressTimer6515 = nil;
-    }
 }
 
 - (UIView *)quickTileWithTitle:(NSString *)title icon:(NSString *)iconName switchTag:(NSInteger)swTag showTimeButton:(BOOL)showTimeButton {

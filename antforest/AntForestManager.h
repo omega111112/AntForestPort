@@ -352,8 +352,6 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
 //   返回 nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME在家 / @(NO)=外出不在家。
 - (NSNumber * _Nullable)afManorOwnChickenAtHome6515;
-// v6.5.15: 三级调度实时进度文案（纯展示，只读内存状态，供日志面板进度条定时刷新）。
-- (NSString *)afRoutineProgressText6515;
 // v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day;
 - (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map;

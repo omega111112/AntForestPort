@@ -43,13 +43,14 @@ if grep -Fq 'buildBottomQuickBar' "$entry" || grep -Fq 'bottomBar' "$entry"; the
     exit 1
 fi
 
-echo "[4/8] Checking settings drag reorder, auto scroll, tip and long-press explanation..."
-grep -Fq 'setupSettingsCardInteractions' "$entry"
-grep -Fq 'handleSettingsCardPress:' "$entry"
-grep -Fq 'rebuildSettingsOrderConstraintsAnimated' "$entry"
-grep -Fq 'AFSettingsOrderKeys' "$entry"
-grep -Fq 'setContentOffset:CGPointMake(0, newY) animated:NO' "$entry"
-grep -Fq 'showExplanationForSettingsCard' "$entry"
+echo "[4/8] Checking settings top tip (drag reorder removed in v6.5.19)..."
+# v6.5.19: 用户要求删除设置页拖拽排序，断言相关符号必须不存在
+if grep -Fq 'setupSettingsCardInteractions' "$entry" || grep -Fq 'handleSettingsCardPress:' "$entry" || \
+   grep -Fq 'rebuildSettingsOrderConstraintsAnimated' "$entry" || \
+   grep -Fq 'showExplanationForSettingsCard' "$entry"; then
+    echo "FAIL: settings drag reorder still present (removed in v6.5.19)" >&2
+    exit 1
+fi
 grep -Fq 'handleTopTipTapped' "$entry"
 
 echo "[5/8] Checking log panel rewrite..."
@@ -102,7 +103,6 @@ grep -Fq '【三段静默时段】' "$entry"
 grep -Fq '【夜间降频开关】' "$entry"
 grep -Fq '【真后台保活增强】' "$entry"
 grep -Fq '【四列快捷开关】' "$entry"
-grep -Fq '【卡片拖动排序】' "$entry"
 grep -Fq '【悬浮绿叶独立窗口】' "$entry"
 grep -Fq '【日志面板重做】' "$entry"
 grep -Fq '【蚂蚁庄园独立设置页】' "$entry"
