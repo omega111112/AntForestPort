@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.27"
+#define AF_VERSION_TAG  @"v6.5.28"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1803,7 +1803,7 @@ static NSString *AFMemberWelfareSignScript6527(void) {
            @"var d2=(r2&&r2.resData&&typeof r2.resData==='object')?r2.resData:r2;"
            @"out.rc2=String(d2.resultCode||'');"
            @"var i2=(d2&&d2.result&&d2.result.todaySignInfo)?d2.result.todaySignInfo:null;"
-           @"out.ok=(out.rc2==='SUCCESS'&&(!i2||i2.signApplyDone))?1:0;"
+           @"out.ok=((out.rc2==='SUCCESS'||String(d2.success||'')==='true')&&(!i2||i2.signApplyDone))?1:0;"  // 网商容器回包 success:true 无 resultCode，兼容两种
            @"}catch(e){out.err=String(e&&e.message);}"
            @"out.done=1;save();});"
            @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
@@ -1880,7 +1880,7 @@ static NSString *AFMemberWelfareTaskScript6527(void) {
            @"out.n=list.length;out.got=0;out.pending=0;"
            @"var idx=0;"
            @"function checkOrder(d2){var res=d2&&d2.result?d2.result:{};var order=res.campOrder||{};var st=String(order.status||'');return (st&&st.toUpperCase()!=='SUCCESS')?0:1;}"
-           @"function next(){if(idx>=list.length){out.done=1;save();return;}"
+           @"function next(){if(idx>=list.length){out.done=1;out.ok=(String(rd.success||'')==='true'||out.rc==='SUCCESS'||out.got>0||out.n===0)?1:0;save();return;}"  // 网商容器 success:true 无 resultCode，兼容判成功
            @"var it=list[idx++];var detail=morph(it);var title=String(detail.title||'');var tid=String(it.taskId||'');"
            @"if(!tid||!title||String(it.taskProcessStatus||'').toUpperCase()==='RECEIVE_SUCCESS'||BL.indexOf(title)>=0){next();return;}"
            @"var needSign=(String(it.taskProcessStatus||'').toUpperCase()==='NONE_SIGNUP');"
@@ -1894,7 +1894,7 @@ static NSString *AFMemberWelfareTaskScript6527(void) {
            @"var d1=(r1&&r1.resData&&typeof r1.resData==='object')?r1.resData:r1;"
            @"if(String(d1.success||'')!=='true'||!checkOrder(d1)){out.pending++;BL.push(title);save();next();return;}"
            @"}catch(e){out.pending++;save();next();return;}doSend();});}else{doSend();}}"
-           @"if(list.length===0){out.done=1;save();}else{next();}"
+           @"if(list.length===0){out.done=1;out.ok=(String(rd.success||'')==='true'||out.rc==='SUCCESS')?1:0;save();}else{next();}"
            @"}catch(e){out.err=String(e&&e.message);out.done=1;save();}});"
            @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
 }
@@ -4633,6 +4633,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
                 @"【会员签到·判据修正】v6.5.25：修复正式版首日「已签到却显示未成功」——当天已签过时服务端返回 rc=SUCCESS 但 autoSignInSuccess 字段为空（幂等），旧判据必须 autoSignInSuccess==true 才成功，导致误判失败、每 5 分钟反复发包（刷日志+增风控）。新判据 rc==SUCCESS 且无脚本错误即视为今日签到已处理并写当日去重、停止当天重试；脚本新增 fresh 字段（autoSignInSuccess==true=本次新签，空=今日已签幂等）分别打日志；仅 rc≠SUCCESS 或有 err 才算真失败留待下轮。开关/去重/localStorage key 全部沿用 6524，已打开开关与当日状态不丢。仍只发签到一个写操作，不领奖/不下单/不消耗芝麻粒，不动门禁与风控。",
                 @"【会员子功能族只读诊断·临时版】v6.5.26：为批量移植第一批低风险会员子功能（会员积分/攒芝麻分进度/芝麻粒领取/网商福利金）先做可行性诊断。从森林首页 webView 一次性注入 10 条纯查询 RPC（queryPointCert/queryMemberInfo/queryHome/queryToDoList/queryScoreProgress/queryCreditFeedback/queryListV3/queryTaskLists/signCalendarQuery/taskQuery），空 appName，复用 6522 递归 shape 结构 dump，一次定位每条回包数据层级。严格只读——不签到/不领奖/不下单/不消耗芝麻粒/不 taskTrigger，signCalendarQuery 是查日历非 signApply；三件套门禁+软风控冷却+全局一次性 flag，每条回包独立容错、11 秒超时兜底。日志前缀“🔍会员子功能诊断6526”。拿到结构后按可行性分批正式移植，验证后整块删除本临时诊断代码。",
                 @"【会员子功能族·批量移植】v6.5.27：基于 6526 诊断实证（10 条 RPC 全通）+ 上游 antMember 逐字核对，一次性移植 5 项幂等领奖/任务：①会员积分领取(queryPointCert→receivePointByUser，凭证黑名单跳过) ②芝麻粒一键收取(queryCreditFeedback→collectCreditFeedback collectAll) ③福利金签到(signCalendarQuery→signApply，已签幂等) ④芝麻粒任务(queryListV3→joinActivity→taskFeedback→pushActivity，ILLEGAL_ARGUMENT 真实跳转类永久拉黑) ⑤福利金任务(taskQuery→taskTrigger signup/send，campOrder 非 SUCCESS 拉黑)。成长待办(需真实支付)按用户要求不做。5 项各独立开关(默认关)+三件套门禁+软风控冷却+UID北京日去重(当日处理完即停，失败留待下轮)+宽容判据(rc=SUCCESS 即视为已处理，不因字段空误报)；任务类含本地黑名单+逐条容错，不上报需真实浏览/跳转的任务。首轮 32/36/34/38/42 秒错峰，300s 周期 timer，不碰现有功能判据。日志写明各项处理/未完成数，真机验证哪项不成功下一版即单独删除。删除 v6.5.26 临时诊断整块代码。",
+                @"【网商福利金判据修正】v6.5.28：v6.5.27 真机验证 5 项中 3 项成功（积分领取处理1项/芝麻粒一键收取今日已处理/芝麻粒任务处理2项），仅网商福利金签到与任务 2 项误报「未成功（rc=）」——根因是网商 loanpromoweb 容器回包为 success:true+result，**没有 resultCode 字段**，旧判据写死 rc==='SUCCESS' 永远落空（与 v6.5.25 会员签到误报同类）。修正：福利金签到 signApply 判据兼容 success:true 且 signApplyDone；福利金任务在遍历结束与空列表两处补 out.ok（认 rd.success==='true'/rc==='SUCCESS'/有领取/无待办）。仅改这 2 项判据，其余 3 项成功功能与所有开关/门禁/去重/错峰一律不动。",
             ]
         },
         @{
