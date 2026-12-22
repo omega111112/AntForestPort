@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.50"
+#define AF_VERSION_TAG  @"v6.5.51"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4733,6 +4733,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【看板进度按任务自身场景分模块记账】v6.5.51 修复 v6.5.50 大部分模块仍显示「部分」无具体进度的问题：原写入点只按回包级单个 respSceneCode 记账、一次回包只写一个模块，且农场场景被 sceneTotalCount 排除导致永不显示 x/y；改为在 allTaskList 循环内按每条任务自身 sceneCode 经 afModuleKeyForSceneCode6550 独立累计各模块 done/total，循环后批量写入所有命中模块，一次回包可同时刷新庄园/农场/保护地/海洋/物种/摸鱼/领奖励多模块。纯展示记账，不改任何发包判据、门禁与风控。",
                 @"【看板带实时进度+首页门槛对齐】v6.5.50 两项一起做：① 日常任务状态看板对齐薛宇航 3.4.2 的 x/y 实时进度——AntForestManager 新增按 UID+日期隔离的模块进度字典 afDailyModuleProgress6550（写入点复用任务回包的 sceneDoneCount/sceneTotalCount，经 afModuleKeyForSceneCode6550 映射到 MANOR/FARM/REWARD/MONOPOLY/OCEAN/DODO/AIFISH，DRAW/LOTTERY/LEYUAN 不并入领奖励以免错算），看板 chip 与复制文本对有进度模块显示 done/total（done>=total 显示 ✓），清日志同步清进度，切号天然不串号；② PortEntry 首页启动门槛补 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断）。纯展示记账与门槛对齐，不改任何发包判据、门禁与风控。",
                 @"【独立定时器为首轮链让路】v6.5.49 新增 AntForestManager 只读运行态出口 afSerialRoutineRunning6549，PortEntry 的 5 分钟独立定时器（捐蛋/捐步、小鸡大厨、运动/商家、蚂蚁保障/芝麻会员、会员签到、会员子功能族 5 项）与无纸化阅读 30 分钟定时器，在每日首轮/补漏/侦察串行链运行期间一律跳过本轮注入，链停后下轮 5 分钟自然补上，彻底消除两条线同时发包的理论重叠。纯调度让路，不改任何模块发包判据、门禁、去重与风控口径。",
                 @"【移植原作者 v3.4.1 全部更新】v6.5.48 严格对照 linjianyi1998/AntForest-ZhiYao v3.4.1（提交 e6c9d84 + bd7e3bf）逐处移植，保留本插件自有增强(aiFishBridge/庄园分支/任务顺序等)：① AI摸鱼任务链路修复——effectiveUrlForSceneCode 与 urlForSceneCode:bridge: 把 AIFISH/ANTAIFISH 判定提到 RESCUE/OCEAN 之前，urlAIFish 回退改为 aiFishH5Url→effectiveUrlForSceneCode→bridge，apply/finish/receive 三处 isAIFishScene 优先于 isOceanScene 且保持 source=ANT_OCEAN；② 小游戏任务时序优化——对 appId 以 2021/206017 开头的小游戏把 apply→finish 延迟拉长至 3.2 秒、finish 领奖等待改为 5.0 秒起，并优先复用当前场景 bridge；③ AI摸鱼场景归类统一——scenePrefix/moduleTag/planningPrefix 等日志标签全部让 AIFISH 优先，ANTAIFISH_RESCUE_AND_RESTORE 不再误显示为神奇海洋；④ 移除常用开关重复按钮——删除展开区与顶部四列重复的「自动收取」行与「后台循环」开关，仅留「收取自己能量/自动能量雨/后台循环间隔」并同步帮助文案。纯移植原版修复与 UI 去重，不改本插件发包判据与风控口径。",

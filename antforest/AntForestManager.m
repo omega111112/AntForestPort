@@ -8702,6 +8702,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         NSInteger leyuanSkippedCount = 0;
         NSInteger sceneTotalCount = 0;
         NSInteger sceneDoneCount = 0;
+        // v6.5.51: 按每个任务自身 sceneCode 分别累计模块进度(done/total)，一次回包可同时刷新多个模块，
+        //   避免全部归到 respSceneCode 单个模块、以及农场被 sceneTotalCount 排除导致永不显示进度。纯展示记账。
+        NSMutableDictionary<NSString *, NSNumber *> *moduleTotal6551 = [NSMutableDictionary dictionary];
+        NSMutableDictionary<NSString *, NSNumber *> *moduleDone6551 = [NSMutableDictionary dictionary];
         
         for (id t in allTaskList) {
             if (![t isKindOfClass:NSDictionary.class]) continue;
@@ -8776,6 +8780,11 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (!isAccOrParentStat && !isFarmIgnoredScene) {
                 sceneTotalCount++;
             }
+            // v6.5.51: 按任务自身 sceneCode 独立累计模块进度（不受 isFarmIgnoredScene 排除，农场亦可统计）
+            NSString *modKey6551 = afModuleKeyForSceneCode6550(sceneCode);
+            if (modKey6551.length) {
+                moduleTotal6551[modKey6551] = @(moduleTotal6551[modKey6551].integerValue + 1);
+            }
             NSInteger taskRequire = [baseInfo[@"taskRequire"] integerValue];
             NSInteger taskProgress = [baseInfo[@"taskProgress"] integerValue];
             NSInteger awardCount = [rights[@"awardCount"] integerValue];
@@ -8840,6 +8849,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
                 if (!isAccOrParentStat && !isFarmIgnoredScene) {
                     sceneDoneCount++;
+                }
+                if (modKey6551.length) {
+                    moduleDone6551[modKey6551] = @(moduleDone6551[modKey6551].integerValue + 1);
                 }
                 if (leyuanTasks && [leyuanTasks containsObject:t]) {
                     leyuanDoneCount++;
@@ -9261,11 +9273,13 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             }
         }
         
-        // v6.5.50: 记录各场景任务实时进度(done/total)供看板展示 x/y（对齐薛版 3.4.2，纯展示、不改发包判据）。
-        if (sceneTotalCount > 0 && respSceneCode.length > 0) {
-            NSString *progressKey = afModuleKeyForSceneCode6550(respSceneCode);
-            if (progressKey.length) {
-                afRecordDailyModuleProgress6550(progressKey, sceneDoneCount, sceneTotalCount);
+        // v6.5.51: 按每个任务自身 sceneCode 批量写入各模块进度(done/total)供看板展示 x/y。
+        //   替代 v6.5.50 单 respSceneCode 写法：一次回包可同时刷新多模块，农场不再被 sceneTotalCount 排除。纯展示、不改发包判据。
+        for (NSString *progressKey6551 in moduleTotal6551) {
+            NSInteger t6551 = [moduleTotal6551[progressKey6551] integerValue];
+            NSInteger d6551 = [moduleDone6551[progressKey6551] integerValue];
+            if (t6551 > 0) {
+                afRecordDailyModuleProgress6550(progressKey6551, d6551, t6551);
             }
         }
         if (shouldStartLoop) {
