@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.51"
+#define AF_VERSION_TAG  @"v6.5.52"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4733,6 +4733,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【庄园喂养/雇佣识别与防死刷优化（严格核对移植 v3.3.3 确定有用项）】v6.5.52 对照 walt-chenp v3.3.3 逐项核对当前源码后，只移植确定有用、零风控影响或收紧发包的部分：① isManorResponse 把庄园专属结构(subFarmVO/farmVO/ownAnimal/farmTaskList/antfarmP2POfflineTime)提到 lotteryPlusInfo 等共享字段之前放行，修 enterFarm 回包带 lotteryPlusInfo 被误判芭芭农场丢弃；② 投喂/同步/收肥/雇佣排行榜回包改用专用 callbackId + 时间窗精确识别，防串线；③ 封顶式进食休眠（睡眠≤30分/清醒满编按档位 5·9·18 分），修雇佣鸡加速进食后按单鸡5小时倒计时睡死，巡检 minGap 与风控冷却一律不动；④ 余粮 hasBowlFood/饲料缓存回退/投喂拒收退避15分/90秒防连刷，杜绝空盆死刷（睡觉暂停沿用本插件 v6.5.13 更准的 SLEEPY 真值判据，不重复）；⑤ isSelfFarmId 判定防 syncAnimalStatus 把自家雇佣鸡误判为他人庄园丢弃，雇佣优先匹配好友自家小鸡；⑥ 雇佣成功清旧休眠锁 + 2.5s 主动同步 3 鸡状态；⑦ 森林寻宝/AI摸鱼回包加 isForestDrawResp/isManorPayloadEarly 隔离，防被芭芭农场与金豆处理器截胡；⑧「在院 X/3 只」日志。另把「今日首轮已结束」文案改为准确表达「首轮调度已派发完，部分模块超时/刷新触顶，15 分钟后静默补漏未完成任务（并非全部完成）」。按红线未移植：活性看门狗放宽、雇佣冷却与巡检 minGap 缩短、离屏自愈（已有等价实现）、签到判据（不改已成功判据）。",
                 @"【看板进度按任务自身场景分模块记账】v6.5.51 修复 v6.5.50 大部分模块仍显示「部分」无具体进度的问题：原写入点只按回包级单个 respSceneCode 记账、一次回包只写一个模块，且农场场景被 sceneTotalCount 排除导致永不显示 x/y；改为在 allTaskList 循环内按每条任务自身 sceneCode 经 afModuleKeyForSceneCode6550 独立累计各模块 done/total，循环后批量写入所有命中模块，一次回包可同时刷新庄园/农场/保护地/海洋/物种/摸鱼/领奖励多模块。纯展示记账，不改任何发包判据、门禁与风控。",
                 @"【看板带实时进度+首页门槛对齐】v6.5.50 两项一起做：① 日常任务状态看板对齐薛宇航 3.4.2 的 x/y 实时进度——AntForestManager 新增按 UID+日期隔离的模块进度字典 afDailyModuleProgress6550（写入点复用任务回包的 sceneDoneCount/sceneTotalCount，经 afModuleKeyForSceneCode6550 映射到 MANOR/FARM/REWARD/MONOPOLY/OCEAN/DODO/AIFISH，DRAW/LOTTERY/LEYUAN 不并入领奖励以免错算），看板 chip 与复制文本对有进度模块显示 done/total（done>=total 显示 ✓），清日志同步清进度，切号天然不串号；② PortEntry 首页启动门槛补 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断）。纯展示记账与门槛对齐，不改任何发包判据、门禁与风控。",
                 @"【独立定时器为首轮链让路】v6.5.49 新增 AntForestManager 只读运行态出口 afSerialRoutineRunning6549，PortEntry 的 5 分钟独立定时器（捐蛋/捐步、小鸡大厨、运动/商家、蚂蚁保障/芝麻会员、会员签到、会员子功能族 5 项）与无纸化阅读 30 分钟定时器，在每日首轮/补漏/侦察串行链运行期间一律跳过本轮注入，链停后下轮 5 分钟自然补上，彻底消除两条线同时发包的理论重叠。纯调度让路，不改任何模块发包判据、门禁、去重与风控口径。",

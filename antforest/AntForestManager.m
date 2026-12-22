@@ -447,6 +447,11 @@ static NSTimeInterval sLastManorEnterSentAt = 0;
 static NSTimeInterval sLastManorTaskQueryAt = 0;
 static NSTimeInterval sManorChickenEatUntil = 0;
 static NSInteger sManorLastValidChickenCount = 0;
+// v6.5.52: 移植 v3.3.3 庄园封顶式进食休眠/投喂拒收退避/专用回包识别（纯识别与防死刷，不改风控节奏）
+static BOOL sManorLastChickenSleeping = NO;
+static NSTimeInterval sManorLastFeedAttemptAt = 0;
+static NSTimeInterval sManorFeedPendingAt = 0;
+static NSTimeInterval sManorFeedBackoffUntil = 0;
 
 static NSTimeInterval getManorRiskCooldownUntil(void) {
     if (sManorRiskCooldownUntil <= 0) {
@@ -1786,7 +1791,7 @@ static BOOL isNoiseProbeLog(NSString *log) {
     NSDictionary *dict = (NSDictionary *)value;
     NSDictionary *resData = [dict[@"resData"] isKindOfClass:NSDictionary.class] ? dict[@"resData"] : dict;
     
-    // 明确的森林与农场回包，绝不当做庄园处理！
+    // v6.5.52: 先排除明确的非庄园 RPC 前缀/operationType（仅前缀与操作名，不含共享结构字段）
     NSString *cbIdEarly = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
     NSString *opTypeEarly = [NSString stringWithFormat:@"%@", (dict[@"operationType"] ?: resData[@"operationType"]) ?: @""];
     if ([cbIdEarly hasPrefix:@"rpc_af_farm_"] ||
@@ -1795,8 +1800,26 @@ static BOOL isNoiseProbeLog(NSString *log) {
         [cbIdEarly hasPrefix:@"rpc_gc_comp_"] ||
         [opTypeEarly containsString:@"orchard"] ||
         [opTypeEarly containsString:@"goldenbean"] ||
-        [opTypeEarly containsString:@"triggerTbTask"] ||
-        dict[@"jarInfo"] || resData[@"jarInfo"] ||
+        [opTypeEarly containsString:@"triggerTbTask"]) {
+        return NO;
+    }
+    
+    // 关键优先判定：蚂蚁庄园专属唯一结构必须优先于 lotteryPlusInfo 等共享字段放行，
+    // 否则 com.alipay.antfarm.enterFarm 回包携带 lotteryPlusInfo 时会在森林首页被误判为芭芭农场直接丢弃（移植 v3.3.3）
+    NSString *opType = opTypeEarly;
+    NSString *cbId = cbIdEarly;
+    if ([opType containsString:@"com.alipay.antfarm"] || [opType containsString:@"antfarm."] || [opType containsString:@"dadaDaily"] ||
+        [cbId containsString:@"rpc_manor_"] ||
+        resData[@"subFarmVO"] || dict[@"subFarmVO"] ||
+        resData[@"farmVO"] || dict[@"farmVO"] ||
+        resData[@"ownAnimal"] || dict[@"ownAnimal"] ||
+        resData[@"farmTaskList"] || dict[@"farmTaskList"] ||
+        resData[@"antfarmP2POfflineTime"] || dict[@"antfarmP2POfflineTime"]) {
+        return YES;
+    }
+    
+    // 明确的森林与农场回包，绝不当做庄园处理！
+    if (dict[@"jarInfo"] || resData[@"jarInfo"] ||
         dict[@"fortuneDrawInfo"] || resData[@"fortuneDrawInfo"] ||
         dict[@"minerInfo"] || resData[@"minerInfo"] ||
         dict[@"floatingBeans"] || resData[@"floatingBeans"] ||
@@ -1823,19 +1846,14 @@ static BOOL isNoiseProbeLog(NSString *log) {
         return NO;
     }
     
-    NSString *opType = [NSString stringWithFormat:@"%@", (dict[@"operationType"] ?: resData[@"operationType"]) ?: @""];
-    if ([opType containsString:@"com.alipay.antfarm"] || [opType containsString:@"antfarm."] || [opType containsString:@"dadaDaily"]) return YES;
-    
-    // 庄园进入主页/好友排行/答题/雇佣/赶鸡/装扮抽抽乐核心结构
-    NSString *cbId = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
-    if ([cbId containsString:@"rpc_manor_"]) return YES;
-    if (resData[@"subFarmVO"] || dict[@"subFarmVO"] || resData[@"farmVO"] || dict[@"farmVO"] ||
-        resData[@"drawMachineActivity"] || dict[@"drawMachineActivity"] ||
+    // 庄园好友排行/答题/雇佣/赶鸡/投喂/装扮抽抽乐核心结构
+    if (resData[@"drawMachineActivity"] || dict[@"drawMachineActivity"] ||
         resData[@"drawMachinePrize"] || dict[@"drawMachinePrize"] ||
         resData[@"otherDrawMachineActivityIds"] || dict[@"otherDrawMachineActivityIds"] ||
         (resData[@"drawTimes"] != nil && !resData[@"drawAsset"] && !resData[@"drawActivity"] && !resData[@"drawEntranceVO"]) ||
         (resData[@"question"] && [resData[@"question"] isKindOfClass:NSDictionary.class] && resData[@"question"][@"label"]) ||
         (resData[@"rankingList"] && resData[@"hasNext"] != nil) ||
+        (resData[@"foodStock"] != nil && !resData[@"taskList"] && !resData[@"taskInfoList"]) ||
         resData[@"hireAnimalId"] != nil ||
         resData[@"reduceFoodNum"] != nil ||
         resData[@"hitLossFood"] != nil ||
@@ -1844,12 +1862,6 @@ static BOOL isNoiseProbeLog(NSString *log) {
         return YES;
     }
     if (resData[@"dynamicGlobalConfig"] || dict[@"dynamicGlobalConfig"]) {
-        return YES;
-    }
-    if (resData[@"farmTaskList"] || dict[@"farmTaskList"]) {
-        return YES;
-    }
-    if (resData[@"antfarmP2POfflineTime"] || dict[@"antfarmP2POfflineTime"]) {
         return YES;
     }
     return NO;
@@ -10804,36 +10816,42 @@ static BOOL afManorSleepPauseFeed61(void) {
     
     static NSTimeInterval lastFeedTime = 0;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    if (now - lastFeedTime < 4.0) return;
+    // v6.5.52: 收紧投喂节流（4s→60s）+ 服务端拒收退避窗口，杜绝失败/延迟导致的死循环连刷（移植 v3.3.3，不放宽风控）
+    if (now - lastFeedTime < 60.0) return;
+    if (now < sManorFeedBackoffUntil) return;
     lastFeedTime = now;
     
-    // 1. 投喂前，若处于庄园页面则先关闭抽屉面板
-    if (self.manorBridge && self.manorBridge != self.jsBridge) {
+    // v6.5.52: 仅在当前确实处于可见庄园页面时关闭抽屉面板与执行前端触控（森林页静默 RPC 模式无需前端触控）
+    BOOL isOnManorScreen = (self.manorBridge && self.manorBridge != self.jsBridge && [self isBridgeViewAttachedToWindow:self.manorBridge]);
+    if (isOnManorScreen) {
         [self closeManorTaskPanelOnWebView];
     }
     
     [self recordStage:@"蚂蚁庄园：正在投喂小鸡（180g 饲料）..."];
     
-    PSDJsBridge *bridge = (self.manorBridge && self.manorBridge != self.jsBridge) ? self.manorBridge : self.jsBridge;
+    PSDJsBridge *bridge = [self effectiveManorBridge];
     if (bridge) {
         NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
         NSString *randNum = [AntForestManager getNumberRandom:15];
-        NSString *url = (bridge == self.manorBridge && self.manorH5Url.length) ? self.manorH5Url : ([self effectiveUrlForBridge:bridge] ?: @"https://render.alipay.com/p/yuyan/180020010001247580/home.html");
+        NSString *url = [self effectiveManorUrlForBridge:bridge];
         
         NSString *farmId = self.lastManorFarmId ?: @"";
-        // 真实标准底层 RPC: com.alipay.antfarm.feedAnimal
-        NSString *feedArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.feedAnimal\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"animalType\":\"CHICK\",\"canMock\":true,\"farmId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", farmId ?: @"", timeStamp, randNum];
+        // 真实标准底层 RPC: com.alipay.antfarm.feedAnimal（专用 callbackId + 时间窗精确识别回包）
+        sManorFeedPendingAt = now;
+        NSString *feedArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.feedAnimal\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"animalType\":\"CHICK\",\"canMock\":true,\"farmId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_feed_%@.%@\"}]", farmId ?: @"", timeStamp, randNum];
         [self safeFlushBridge:bridge message:feedArg url:url];
         
-        // 真实标准底层状态同步: com.alipay.antfarm.syncAnimalStatus
+        // 真实标准底层状态同步: com.alipay.antfarm.syncAnimalStatus（queryFoodStockInfo=true 便于同步后立即判定雇佣好友小鸡）
         NSString *syncUserId = self.myUserId;
         if (!syncUserId.length && farmId.length > 2) {
             syncUserId = [farmId substringFromIndex:farmId.length / 2];
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
             if (isManorRiskRestricted()) return;
-            NSString *syncArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.syncAnimalStatus\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"farmId\":\"%@\",\"operType\":\"FEEDSYNC\",\"queryFoodStockInfo\":false,\"recall\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"userId\":\"%@\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", farmId ?: @"", syncUserId ?: @"", [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)], [AntForestManager getNumberRandom:15]];
-            [self safeFlushBridge:bridge message:syncArg url:url];
+            PSDJsBridge *syncBridge = [self effectiveManorBridge];
+            if (!syncBridge) return;
+            NSString *syncArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.syncAnimalStatus\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"farmId\":\"%@\",\"operType\":\"FEEDSYNC\",\"queryFoodStockInfo\":true,\"recall\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"userId\":\"%@\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sync_%@.%@\"}]", farmId ?: @"", syncUserId ?: @"", [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)], [AntForestManager getNumberRandom:15]];
+            [self safeFlushBridge:syncBridge message:syncArg url:[self effectiveManorUrlForBridge:syncBridge]];
         });
         
         if (!farmId.length) {
@@ -10850,7 +10868,8 @@ static BOOL afManorSleepPauseFeed61(void) {
         }
     }
     
-    // 2. 界面触控模拟：针对 Canvas 与饲料袋精准投喂
+    // 2. 界面触控模拟：仅在用户停留在可见庄园页面时执行 Canvas 辅助投喂（森林页静默 RPC 模式无需前端触控）
+    if (!isOnManorScreen) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
         [self executeManorScriptOnWebView:@"(()=>{try{"
          "function sendTouch(target, type, x, y){"
@@ -10937,13 +10956,13 @@ static BOOL afManorSleepPauseFeed61(void) {
 
 - (void)collectManorChickenManurePot:(NSString *)potNo {
     if (!self.enableAutoManor || isManorRiskRestricted() || !potNo.length) return;
-    PSDJsBridge *bridge = (self.manorBridge && self.manorBridge != self.jsBridge) ? self.manorBridge : self.jsBridge;
+    PSDJsBridge *bridge = [self effectiveManorBridge];
     if (!bridge) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
     NSString *randNum = [AntForestManager getNumberRandom:15];
-    NSString *url = (bridge == self.manorBridge && self.manorH5Url.length) ? self.manorH5Url : ([self effectiveUrlForBridge:bridge] ?: @"https://render.alipay.com/p/yuyan/180020010001247580/home.html");
-    NSString *manureArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectManurePot\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"manurePotNOs\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", potNo, timeStamp, randNum];
+    NSString *url = [self effectiveManorUrlForBridge:bridge];
+    NSString *manureArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectManurePot\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"manurePotNOs\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_manure_%@.%@\"}]", potNo, timeStamp, randNum];
     [self safeFlushBridge:bridge message:manureArg url:url];
 }
 
@@ -10955,6 +10974,9 @@ static NSInteger sManorHireNeededCount = 0;
 static BOOL sManorHirePending = NO;
 static NSTimeInterval sManorHirePendingAt = 0;
 static NSString *sManorHirePendingFriendName = nil;
+// v6.5.52: 雇佣探测时间窗与好友 UID 记忆（对齐 v3.3.3，防自家雇佣鸡误判/回包串线）
+static NSTimeInterval sManorHireRankPendingAt = 0;
+static NSString *sManorHirePendingFriendUid = nil;
 static NSMutableSet<NSString *> *sManorHireTargetUserIds = nil;
 static NSMutableSet<NSString *> *sManorAlreadyHiredUserIds = nil;
 static NSMutableArray<NSString *> *sManorHireCandidateQueue = nil;
@@ -11054,6 +11076,8 @@ static NSUInteger sManorHireProbeToken = 0;
     sManorHirePending = NO;
     sManorHirePendingAt = 0;
     sManorHirePendingFriendName = nil;
+    sManorHirePendingFriendUid = nil;
+    sManorHireRankPendingAt = 0;
     sManorHireProbeToken++;
     [sManorHireCandidateQueue removeAllObjects];
     [sManorHireTargetUserIds removeAllObjects];
@@ -11125,6 +11149,7 @@ static NSUInteger sManorHireProbeToken = 0;
     }
     
     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：当前可雇佣 %ld 只好友小鸡，正在查找可雇佣好友...", (long)neededCount]];
+    sManorHireRankPendingAt = now;
     NSString *ts = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
     NSString *argRank = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.rankingList\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"pageSize\":20,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"startNum\":0,\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_hire_rank_%@.%@\"}]", ts, [AntForestManager getNumberRandom:12]];
     [self safeFlushBridge:bridge message:argRank url:[self effectiveManorUrlForBridge:bridge]];
@@ -11192,10 +11217,20 @@ static NSUInteger sManorHireProbeToken = 0;
     if (now - sLastManorMonitorTime < minGap) return;
     if (sLastManorRoutineAt > 0 && (now - sLastManorRoutineAt < 90.0)) return;
     
-    // 智能进食休眠：仅照看喂小鸡/防偷吃/补雇/收蛋收肥；小鸡确认满盆进食且剩余倒计时 > 12 分钟、无需补雇时直接休眠不空刷
+    // v6.5.52 封顶式智能进食休眠（移植 v3.3.3）：雇佣小鸡加速进食后绝不能按单鸡 5 小时倒计时睡死；
+    //   睡眠中最多休眠 30 分钟，清醒满编进食按档位最多休眠 5/9/18 分钟（未满 3 只或临近空盆立即查）。
+    //   注：巡检 minGap 与风控冷却保持原样，不放宽任何发包节奏。
     BOOL needsHireCheck = (self.enableManorHire && sManorLastValidChickenCount > 0 && sManorLastValidChickenCount < 3);
-    if (self.isManorChickenEating && sManorChickenEatUntil > (now + 720.0) && !needsHireCheck) {
-        return;
+    if (self.isManorChickenEating && sLastManorSubFarmReceivedAt > 0 && !needsHireCheck) {
+        NSTimeInterval maxEatSleep = sManorLastChickenSleeping
+            ? 1800.0
+            : (self.collectSpeedMode == 2 ? 300.0 : (self.collectSpeedMode == 1 ? 540.0 : 1080.0));
+        NSTimeInterval cappedSleepUntil = sManorLastChickenSleeping
+            ? MIN(sManorChickenEatUntil, sLastManorSubFarmReceivedAt + 1800.0)
+            : MIN(sManorChickenEatUntil - 720.0, sLastManorSubFarmReceivedAt + maxEatSleep);
+        if (cappedSleepUntil > now) {
+            return;
+        }
     }
     
     sLastManorMonitorTime = now;
@@ -11637,13 +11672,17 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
         
         // 0.2 庄园好友排行榜回包 (com.alipay.antfarm.rankingList) -> 收集全部 can_hire_action 好友排队逐个雇佣（失败自动顺延下一位）
         NSArray *manorRanking = [resData[@"rankingList"] isKindOfClass:NSArray.class] ? resData[@"rankingList"] : nil;
-        if (manorRanking.count && resData[@"hasNext"] != nil && sManorHireNeededCount > 0 && self.enableManorHire) {
+        NSTimeInterval nowManorRank = [[NSDate date] timeIntervalSince1970];
+        BOOL isManorRankResp = (manorRanking != nil) && (resData[@"hasNext"] != nil || (sManorHireRankPendingAt > 0 && (nowManorRank - sManorHireRankPendingAt < 10.0)));
+        if (isManorRankResp && sManorHireNeededCount > 0 && self.enableManorHire) {
+            sManorHireRankPendingAt = 0;
             if (!sManorHireCandidateQueue) sManorHireCandidateQueue = [NSMutableArray array];
             [sManorHireCandidateQueue removeAllObjects];
             for (id item in manorRanking) {
                 if (![item isKindOfClass:NSDictionary.class]) continue;
                 NSString *uid = [NSString stringWithFormat:@"%@", item[@"userId"] ?: @""];
                 if (!uid.length || [uid isEqualToString:self.myUserId]) continue;
+                if (sManorAlreadyHiredUserIds && [sManorAlreadyHiredUserIds containsObject:uid]) continue;
                 NSArray *actions = [item[@"actionTypeList"] isKindOfClass:NSArray.class] ? item[@"actionTypeList"] : nil;
                 BOOL canHire = NO;
                 for (id act in actions) {
@@ -11666,12 +11705,23 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
         }
         
         // 0.3 雇佣小鸡回包 (com.alipay.antfarm.hireAnimal)
-        if (resData[@"reduceFoodNum"] != nil || resData[@"hireAnimalId"] != nil || (sManorHirePending && resData[@"memo"] != nil && !resData[@"subFarmVO"] && !resData[@"farmVO"] && !resData[@"rankingList"])) {
+        NSTimeInterval nowHireResp = [[NSDate date] timeIntervalSince1970];
+        BOOL isPendingHireResp = (sManorHirePending && (nowHireResp - sManorHirePendingAt < 12.0) &&
+                                  !resData[@"subFarmVO"] && !resData[@"farmVO"] && !resData[@"ownAnimal"] && !resData[@"rankingList"] &&
+                                  (resData[@"memo"] != nil || resData[@"resultCode"] != nil || resData[@"success"] != nil));
+        if (resData[@"reduceFoodNum"] != nil || resData[@"hireAnimalId"] != nil || isPendingHireResp) {
             sManorHirePending = NO;
             NSString *memoStr = [NSString stringWithFormat:@"%@", resData[@"memo"] ?: @""];
             BOOL ok = [resData[@"success"] boolValue] || [memoStr isEqualToString:@"SUCCESS"] || [resData[@"reduceFoodNum"] integerValue] > 0;
             if (ok) {
                 if (sManorHireNeededCount > 0) sManorHireNeededCount--;
+                if (sManorHirePendingFriendUid.length) {
+                    if (!sManorAlreadyHiredUserIds) sManorAlreadyHiredUserIds = [NSMutableSet set];
+                    [sManorAlreadyHiredUserIds addObject:sManorHirePendingFriendUid];
+                }
+                sManorLastValidChickenCount = MIN(3, MAX(1, sManorLastValidChickenCount) + 1);
+                // 雇佣成功后进食速度大幅加快，立即清除旧的单鸡倒计时休眠锁，避免后续滞后喂食（移植 v3.3.3）
+                sManorChickenEatUntil = 0;
                 NSInteger cost = [resData[@"reduceFoodNum"] integerValue];
                 [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：成功雇佣好友“%@”的小鸡来打工（消耗 %ldg 饲料）！", sManorHirePendingFriendName ?: @"好友", (long)cost]];
             } else if (memoStr.length) {
@@ -11681,6 +11731,11 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 double nextHireDelay = 2.0 + (arc4random_uniform(1200) / 1000.0);
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(nextHireDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [self probeNextManorHireCandidate];
+                });
+            } else if (ok && !isManorRiskRestricted()) {
+                // 本轮雇佣收尾后主动同步一次真实 3 鸡倒计时与状态（移植 v3.3.3）
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    [self enterManorFarmWithForce:YES];
                 });
             }
             return;
@@ -11699,42 +11754,74 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
         NSDictionary *ownAnimal = [resData[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? resData[@"ownAnimal"] : ([dict[@"ownAnimal"] isKindOfClass:NSDictionary.class] ? dict[@"ownAnimal"] : nil);
         
         // 0.4 若当前 subFarm 是雇佣探测拉取的好友庄园，仅提取好友 animalId 发起 hireAnimal，绝不污染本人庄园状态！
+        // v6.5.52: 关键修复（移植 v3.3.3）——若 subFarmId 明确包含本人 UID（或等于已缓存本人 farmId），直接判定为本人庄园，
+        //   绝不能因 syncAnimalStatus 不带 farmUserPro 而把自家院子里的雇佣鸡/偷吃鸡误判为他人庄园直接丢弃！
         NSString *subFarmIdStr = [NSString stringWithFormat:@"%@", subFarm[@"farmId"] ?: @""];
+        NSString *knownMyUid = self.myUserId ?: @"";
+        BOOL isSelfFarmId = (subFarmIdStr.length > 0 && ((knownMyUid.length > 0 && [subFarmIdStr containsString:knownMyUid]) || (self.lastManorFarmId.length > 0 && [subFarmIdStr isEqualToString:self.lastManorFarmId])));
         NSString *probeFriendUid = [NSString stringWithFormat:@"%@", farmUserPro[@"userId"] ?: (farmVO[@"masterUserInfoVO"][@"userId"] ?: (subFarm[@"masterUserInfoVO"][@"userId"] ?: @""))];
         NSArray *probeAnimals = [subFarm[@"animals"] isKindOfClass:NSArray.class] ? subFarm[@"animals"] : nil;
-        if (!probeFriendUid.length && probeAnimals.count) {
+        if (!isSelfFarmId && !probeFriendUid.length && probeAnimals.count) {
             for (id aObj in probeAnimals) {
                 if (![aObj isKindOfClass:NSDictionary.class]) continue;
-                NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: @""];
-                if (mUid.length && ![mUid isEqualToString:self.myUserId]) {
+                NSString *mFid = [NSString stringWithFormat:@"%@", aObj[@"masterFarmId"] ?: @""];
+                NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: (aObj[@"masterUserId"] ?: @"")];
+                if (subFarmIdStr.length && [mFid isEqualToString:subFarmIdStr] && mUid.length && ![mUid isEqualToString:knownMyUid]) {
                     probeFriendUid = mUid;
                     break;
                 }
             }
+            if (!probeFriendUid.length) {
+                for (id aObj in probeAnimals) {
+                    if (![aObj isKindOfClass:NSDictionary.class]) continue;
+                    NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: (aObj[@"masterUserId"] ?: @"")];
+                    if (mUid.length && ![mUid isEqualToString:knownMyUid]) {
+                        probeFriendUid = mUid;
+                        break;
+                    }
+                }
+            }
         }
-        BOOL isExplicitSelfUser = (probeFriendUid.length > 0 && self.myUserId.length > 0 && [probeFriendUid isEqualToString:self.myUserId]);
+        BOOL isExplicitSelfUser = isSelfFarmId || (probeFriendUid.length > 0 && knownMyUid.length > 0 && [probeFriendUid isEqualToString:knownMyUid]);
         BOOL isDifferentFarmFromSelf = !isExplicitSelfUser && (
-            (probeFriendUid.length > 0 && self.myUserId.length > 0 && ![probeFriendUid isEqualToString:self.myUserId]) ||
-            (subFarmIdStr.length > 0 && self.myUserId.length > 0 && ![subFarmIdStr containsString:self.myUserId])
+            (probeFriendUid.length > 0 && knownMyUid.length > 0 && ![probeFriendUid isEqualToString:knownMyUid]) ||
+            (subFarmIdStr.length > 0 && knownMyUid.length > 0 && ![subFarmIdStr containsString:knownMyUid])
         );
-        BOOL isFriendHireProbe = (subFarm != nil) && (
-            (probeFriendUid.length && ![probeFriendUid isEqualToString:self.myUserId] && [sManorHireTargetUserIds containsObject:probeFriendUid]) ||
+        BOOL isFriendHireProbe = (subFarm != nil) && !isExplicitSelfUser && (
+            (probeFriendUid.length && ![probeFriendUid isEqualToString:knownMyUid] && [sManorHireTargetUserIds containsObject:probeFriendUid]) ||
             (isDifferentFarmFromSelf && sManorHireTargetUserIds.count > 0)
         );
         if (isFriendHireProbe) {
             if (probeFriendUid.length) {
                 [sManorHireTargetUserIds removeObject:probeFriendUid];
             }
+            // 优先匹配该好友自家小鸡（masterFarmId == subFarmIdStr），避免误选到该好友院子里的偷吃鸡/做客鸡导致雇佣失败
             NSString *targetAnimalId = nil;
             for (id aObj in probeAnimals) {
                 if (![aObj isKindOfClass:NSDictionary.class]) continue;
-                NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: @""];
-                if (!probeFriendUid.length || [mUid isEqualToString:probeFriendUid] || ![mUid isEqualToString:self.myUserId]) {
+                NSString *mFid = [NSString stringWithFormat:@"%@", aObj[@"masterFarmId"] ?: @""];
+                NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: (aObj[@"masterUserId"] ?: @"")];
+                if ((subFarmIdStr.length && [mFid isEqualToString:subFarmIdStr]) ||
+                    (probeFriendUid.length && [mUid isEqualToString:probeFriendUid])) {
                     NSString *aid = [NSString stringWithFormat:@"%@", aObj[@"animalId"] ?: @""];
                     if (aid.length) {
                         targetAnimalId = aid;
                         if (!probeFriendUid.length && mUid.length) probeFriendUid = mUid;
                         break;
+                    }
+                }
+            }
+            if (!targetAnimalId.length) {
+                for (id aObj in probeAnimals) {
+                    if (![aObj isKindOfClass:NSDictionary.class]) continue;
+                    NSString *mUid = [NSString stringWithFormat:@"%@", aObj[@"masterUserInfoVO"][@"userId"] ?: (aObj[@"masterUserId"] ?: @"")];
+                    if (!probeFriendUid.length || ![mUid isEqualToString:knownMyUid]) {
+                        NSString *aid = [NSString stringWithFormat:@"%@", aObj[@"animalId"] ?: @""];
+                        if (aid.length) {
+                            targetAnimalId = aid;
+                            if (!probeFriendUid.length && mUid.length) probeFriendUid = mUid;
+                            break;
+                        }
                     }
                 }
             }
@@ -11750,6 +11837,7 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                     sManorHirePending = YES;
                     sManorHirePendingAt = [[NSDate date] timeIntervalSince1970];
                     sManorHirePendingFriendName = [friendName copy];
+                    sManorHirePendingFriendUid = [probeFriendUid copy];
                     sManorHireProbeToken++;
                     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：正在雇佣好友“%@”的小鸡来打工...", friendName]];
                     NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
@@ -11820,18 +11908,27 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             }
             
             NSInteger foodStock = 0;
-            if (subFarm[@"foodStock"]) {
+            BOOL hasFoodStockField = NO;
+            if (subFarm[@"foodStock"] != nil) {
                 foodStock = [subFarm[@"foodStock"] integerValue];
-            } else if (farmVO[@"foodStock"]) {
+                hasFoodStockField = YES;
+            } else if (farmVO[@"foodStock"] != nil) {
                 foodStock = [farmVO[@"foodStock"] integerValue];
-            } else if (resData[@"foodStock"]) {
+                hasFoodStockField = YES;
+            } else if (resData[@"foodStock"] != nil) {
                 foodStock = [resData[@"foodStock"] integerValue];
-            } else if (dict[@"foodStock"]) {
+                hasFoodStockField = YES;
+            } else if (dict[@"foodStock"] != nil) {
                 foodStock = [dict[@"foodStock"] integerValue];
+                hasFoodStockField = YES;
             }
             NSInteger foodStockLimit = [subFarm[@"foodStockLimit"] respondsToSelector:@selector(integerValue)] ? [subFarm[@"foodStockLimit"] integerValue] : ([farmVO[@"foodStockLimit"] respondsToSelector:@selector(integerValue)] ? [farmVO[@"foodStockLimit"] integerValue] : ([resData[@"foodStockLimit"] respondsToSelector:@selector(integerValue)] ? [resData[@"foodStockLimit"] integerValue] : 1800));
-            if (foodStock > 0 || subFarm[@"foodStock"] != nil || farmVO[@"foodStock"] != nil) {
+            if (hasFoodStockField) {
                 self.lastManorFoodStock = foodStock;
+            } else if (self.lastManorFoodStock > 0) {
+                // v6.5.52: 部分同步回包（如 syncAnimalStatus）不返回 foodStock，回退使用已缓存的背包存量，
+                //   避免误判为 0g 跳过喂食与雇佣（移植 v3.3.3）
+                foodStock = self.lastManorFoodStock;
             }
             if (foodStockLimit > 0) {
                 self.lastManorFoodStockLimit = foodStockLimit;
@@ -11844,11 +11941,44 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             NSInteger foodLimit = [subFarm[@"foodInTroughLimit"] respondsToSelector:@selector(integerValue)] ? [subFarm[@"foodInTroughLimit"] integerValue] : 180;
             NSInteger countdown = [subFarm[@"countdown"] respondsToSelector:@selector(integerValue)] ? [subFarm[@"countdown"] integerValue] : 0;
             
-            // 真实判定：食盆余粮满了，或者倒计时大于0且盆内有粮，才算真正进食中
-            BOOL isEating = (foodInTrough >= foodLimit) || (countdown > 0 && foodInTrough > 0);
+            // v6.5.52: 先定位自家小鸡状态（移植 v3.3.3），再据此判定睡觉/余粮/进食，
+            //   避免夜间小鸡睡觉时 countdown=0 且盆内仍有余粮被误判为空盆无限投喂。
+            //   睡觉暂停投喂仍沿用本插件 v6.5.13 更准的 afManorSleepPauseFeed61()（按真实 SLEEPY 真值），不重复引入退避分支。
+            NSDictionary *checkAnimal = ownAnimal;
+            if (!checkAnimal && animals.count) {
+                for (NSDictionary *a in animals) {
+                    if ([a isKindOfClass:NSDictionary.class]) {
+                        NSString *mFid = [NSString stringWithFormat:@"%@", a[@"masterFarmId"] ?: @""];
+                        if (farmId.length && [mFid isEqualToString:farmId]) {
+                            checkAnimal = a;
+                            break;
+                        }
+                    }
+                }
+            }
+            NSDictionary *ownStatusVO = [checkAnimal[@"animalStatusVO"] isKindOfClass:NSDictionary.class] ? checkAnimal[@"animalStatusVO"] : nil;
+            NSString *ownFeedStatus = (ownStatusVO[@"animalFeedStatus"] ?: (checkAnimal[@"animalFeedStatus"] ?: @""));
+            ownFeedStatus = [NSString stringWithFormat:@"%@", ownFeedStatus].uppercaseString;
+            NSString *ownRawStatus = checkAnimal ? [NSString stringWithFormat:@"%@", checkAnimal[@"status"] ?: @""].uppercaseString : @"";
+            BOOL isSleeping = [ownFeedStatus containsString:@"SLEEP"] ||
+                              [ownRawStatus containsString:@"SLEEP"] ||
+                              [ownStatusVO[@"isSleep"] boolValue] ||
+                              [checkAnimal[@"isSleep"] boolValue] ||
+                              [subFarm[@"isSleep"] boolValue] ||
+                              [resData[@"isSleep"] boolValue];
+            BOOL isFeedStatusEating = [ownFeedStatus isEqualToString:@"EATING"] || [ownRawStatus containsString:@"EATING"];
+            BOOL hasBowlFood = (foodInTrough > 0);
+            // 真实判定：睡觉中、盆内仍有余粮、状态明确 EATING、或倒计时 > 0，均严禁重复投喂
+            BOOL isEating = isSleeping || isFeedStatusEating || hasBowlFood || (countdown > 0);
             self.isManorChickenEating = isEating;
-            if (isEating && countdown > 0) {
-                sManorChickenEatUntil = [[NSDate date] timeIntervalSince1970] + (NSTimeInterval)countdown;
+            sManorLastChickenSleeping = isSleeping;
+            NSTimeInterval nowSubFarm = [[NSDate date] timeIntervalSince1970];
+            if (isSleeping) {
+                sManorChickenEatUntil = MAX(sManorChickenEatUntil, nowSubFarm + 1800.0);
+            } else if (isEating && countdown > 0) {
+                sManorChickenEatUntil = nowSubFarm + (NSTimeInterval)countdown;
+            } else if (hasBowlFood) {
+                sManorChickenEatUntil = MAX(sManorChickenEatUntil, nowSubFarm + 900.0);
             } else if (!isEating) {
                 sManorChickenEatUntil = 0;
             }
@@ -11920,21 +12050,9 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 }
             }
             
-            // Step 2: 检测自家小鸡是否外出不在家；若不在家则先召回并等待回家后再喂食/雇佣（绝不同毫秒并发喂食！）
-            NSDictionary *checkAnimal = ownAnimal;
-            if (!checkAnimal && animals.count) {
-                for (NSDictionary *a in animals) {
-                    if ([a isKindOfClass:NSDictionary.class]) {
-                        NSString *mFid = [NSString stringWithFormat:@"%@", a[@"masterFarmId"] ?: @""];
-                        if (farmId.length && [mFid isEqualToString:farmId]) {
-                            checkAnimal = a;
-                            break;
-                        }
-                    }
-                }
-            }
+            // Step 2: 检测自家小鸡是否外出不在家；若不在家（且非睡觉状态）则先召回并等待回家后再喂食/雇佣（绝不同毫秒并发喂食！）
             BOOL isOwnChickenAway = NO;
-            if (checkAnimal) {
+            if (checkAnimal && !isSleeping) {
                 NSString *interactStatus = [NSString stringWithFormat:@"%@", checkAnimal[@"animalStatusVO"][@"animalInteractStatus"] ?: (checkAnimal[@"animalInteractStatus"] ?: @"HOME")];
                 // v6.5.15: Step2 已用 masterFarmId==farmId 精确锁定自家鸡，这里同步刷新在家/外出真值缓存（更准），供睡觉判据复用。
                 if (interactStatus.length && ![interactStatus isEqualToString:@"(null)"]) {
@@ -11970,9 +12088,9 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                 if (now - lastEatLogTime > 30) {
                     lastEatLogTime = now;
                     if (countdown > 0) {
-                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡正在进食中（盆内余粮 %ldg / 倒计时 %02ld:%02ld:%02ld / 背包存量 %ldg），暂无需喂食", (long)foodInTrough, (long)hours, (long)minutes, (long)seconds, (long)foodStock]];
+                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡正在进食中（盆内余粮 %ldg / 倒计时 %02ld:%02ld:%02ld / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", (long)foodInTrough, (long)hours, (long)minutes, (long)seconds, (long)foodStock, (long)MAX(1, validChickenCount)]];
                     } else {
-                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡正在进食中（背包存量 %ldg），暂无需喂食", (long)foodStock]];
+                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：饭盆仍有余粮（盆内 %ldg / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", (long)foodInTrough, (long)foodStock, (long)MAX(1, validChickenCount)]];
                     }
                 }
             } else {
@@ -11990,6 +12108,11 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                     }
                     return;
                 }
+                // v6.5.52: 90 秒单次投喂尝试间隔 + 拒收退避窗口，防止投喂失败/同步延迟导致死循环连刷（移植 v3.3.3，收紧不 relax）
+                NSTimeInterval nowFeedChk = [[NSDate date] timeIntervalSince1970];
+                if ((sManorLastFeedAttemptAt > 0 && (nowFeedChk - sManorLastFeedAttemptAt < 90.0)) || (nowFeedChk < sManorFeedBackoffUntil)) {
+                    return;
+                }
                 double feedDelay = didKickThief ? 1.5 : 0.2;
                 if (foodStock >= 180) {
                     // v6.1.3 通用防刷屏兜底：若 feedAnimal 未生效导致盆内连续为0，最少间隔 30 秒才再发起下一轮
@@ -11998,6 +12121,7 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                     NSTimeInterval emptyCycleNow61 = [[NSDate date] timeIntervalSince1970];
                     if (emptyCycleNow61 - lastEmptyFeedCycleAt61 < 30.0) return;
                     lastEmptyFeedCycleAt61 = emptyCycleNow61;
+                    sManorLastFeedAttemptAt = nowFeedChk;
                     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：检测到小鸡在家且饭盆空闲（盆内 %ldg / 背包存量 %ldg），正在自动投喂 180g 饲料...", (long)foodInTrough, (long)foodStock]];
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(feedDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [self feedManorChicken];
@@ -12139,17 +12263,44 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             }
         }
         
-        // G. 投喂小鸡回包处理 (feedAnimal)
-        if ([opType containsString:@"feedAnimal"] && ([resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] || [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"] || resData[@"foodStock"] != nil)) {
-            self.isManorChickenEating = YES;
-            NSInteger curFood = [resData[@"foodStock"] integerValue];
-            if (curFood > 0 || resData[@"foodStock"] != nil) {
-                NSInteger prevFood = self.lastManorFoodStock;
-                self.lastManorFoodStock = curFood;
-                NSInteger fed = (prevFood > curFood && prevFood > 0) ? (prevFood - curFood) : 180;
-                [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡投喂成功（消耗 %ldg 饲料，背包剩余 %ldg）", (long)fed, (long)curFood]];
+        // G. 投喂小鸡回包处理 (feedAnimal)（v6.5.52 移植 v3.3.3：专用 callbackId + 时间窗精确识别，拒收退避 15 分钟防死刷）
+        NSTimeInterval nowFeedResp = [[NSDate date] timeIntervalSince1970];
+        BOOL isPendingFeedResp = (sManorFeedPendingAt > 0 && (nowFeedResp - sManorFeedPendingAt < 8.0) &&
+                                  !subFarm && !farmVO && !ownAnimal && !taskList.count && !signDict && !manorRanking &&
+                                  !resData[@"haveAddFoodStock"] &&
+                                  (resData[@"foodStock"] != nil || resData[@"memo"] != nil || resData[@"resultCode"] != nil));
+        if ([opType containsString:@"feedAnimal"] || [manorRespId hasPrefix:@"rpc_manor_feed_"] || isPendingFeedResp) {
+            sManorFeedPendingAt = 0;
+            // 成功判据与本插件原有口径完全一致（不改已成功判据）；仅当明确无成功标志时走拒收退避分支
+            BOOL feedSucceeded = [resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] || [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"] || ([resData[@"success"] boolValue] && resData[@"foodStock"] != nil) || resData[@"foodStock"] != nil;
+            if (feedSucceeded) {
+                self.isManorChickenEating = YES;
+                sManorFeedBackoffUntil = 0;
+                // 刚喂饱一盆新食：清空雇佣扫描冷却与旧休眠计时，确保随后同步立即自动雇佣好友小鸡
+                sLastManorHireScanTime = 0;
+                sManorChickenEatUntil = 0;
+                NSInteger curFood = [resData[@"foodStock"] integerValue];
+                if (curFood > 0 || resData[@"foodStock"] != nil) {
+                    NSInteger prevFood = self.lastManorFoodStock;
+                    self.lastManorFoodStock = curFood;
+                    NSInteger fed = (prevFood > curFood && prevFood > 0) ? (prevFood - curFood) : 180;
+                    [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡投喂成功（消耗 %ldg 饲料，背包剩余 %ldg）", (long)fed, (long)curFood]];
+                } else {
+                    [self recordStage:@"蚂蚁庄园：小鸡投喂成功（已倒入 180g 饲料）"];
+                }
             } else {
-                [self recordStage:@"蚂蚁庄园：小鸡投喂成功（已倒入 180g 饲料）"];
+                // 若服务端拒收（如小鸡睡觉中、食盆已有余粮、无需投喂等），立即退避 15 分钟并置为非空盆状态，彻底杜绝循环死刷投喂
+                NSTimeInterval nowRej = [[NSDate date] timeIntervalSince1970];
+                sManorFeedBackoffUntil = nowRej + 900.0;
+                sManorChickenEatUntil = MAX(sManorChickenEatUntil, nowRej + 900.0);
+                self.isManorChickenEating = YES;
+                NSString *rejReason = [NSString stringWithFormat:@"%@", resData[@"memo"] ?: (resData[@"resultDesc"] ?: (dict[@"memo"] ?: (dict[@"resultDesc"] ?: @"暂不可投喂")))];
+                if ([rejReason isEqualToString:@"(null)"]) rejReason = @"暂不可投喂";
+                static NSTimeInterval sLastFeedRejLogAt = 0;
+                if (nowRej - sLastFeedRejLogAt >= 120.0) {
+                    sLastFeedRejLogAt = nowRej;
+                    [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：当前无需投喂（%@），已自动暂缓 15 分钟", rejReason]];
+                }
             }
         }
     } @catch (NSException *e) {
@@ -15715,7 +15866,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             [ud setInteger:0 forKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
                             [ud synchronize];
                             if (anyStepTimedOut || sSerialRoutineHitRefreshCap) {
-                                [strongSelf recordStage:@"日常任务：今日首轮已结束（含多批次/长耗时模块），15 分钟后将自动静默补漏未完成任务；其余循环仅收能量、清理海洋与照看小鸡"];
+                                [strongSelf recordStage:@"日常任务：首轮调度已派发完，部分模块超时/刷新触顶，15 分钟后静默补漏未完成任务（并非全部完成）；其余循环仅收能量、清理海洋与照看小鸡"];
                             } else if (needGapFill) {
                                 [strongSelf recordStage:@"日常任务：今日首轮全量任务已完成，25 分钟后将静默复核补漏 1 次；其余循环仅保留收能量、清理海洋与照看小鸡，并在午后/晚间低频静默侦察新任务"];
                             } else {
@@ -16856,19 +17007,27 @@ static NSString *sAFLogLoadedScope6545 = nil;
             }
             NSDictionary *routeDrawAct = [resData[@"drawActivity"] isKindOfClass:NSDictionary.class] ? resData[@"drawActivity"] : nil;
             NSString *routeDrawScene = [routeDrawAct[@"sceneCode"] isKindOfClass:NSString.class] ? routeDrawAct[@"sceneCode"] : @"";
-            BOOL isFarmSupportAgriResp = [respId hasPrefix:@"rpc_af_farm_agri_"] ||
+            // v6.5.52: 森林寻宝/AI摸鱼回包隔离（移植 v3.3.3），防被芭芭农场/金豆处理器串线截胡
+            BOOL isForestDrawResp = [respId hasPrefix:@"rpc_af_lottery_"] ||
+                                    [routeDrawScene containsString:@"ANTFOREST"] ||
+                                    [opType containsString:@"enterDrawActivityopengreen"] ||
+                                    [opType containsString:@"exchangeTimesFromTaskopengreen"];
+            BOOL isManorPayloadEarly = [AntForestManager isManorResponse:args];
+            BOOL isFarmSupportAgriResp = !isForestDrawResp && !isManorPayloadEarly && (
+                                         [respId hasPrefix:@"rpc_af_farm_agri_"] ||
                                          resData[@"supportAgriInfo"] != nil ||
                                          dict[@"supportAgriInfo"] != nil ||
                                          [routeDrawScene isEqualToString:@"ORCHARD_GOODS_DRAW"] ||
                                          (!respId.length && (nowRoute - sFarmSupportAgriPendingAt < 12.0) &&
-                                          (resData[@"drawAsset"] != nil || resData[@"drawResultList"] != nil || resData[@"prizeVO"] != nil));
+                                          (resData[@"drawAsset"] != nil || resData[@"drawResultList"] != nil || resData[@"prizeVO"] != nil)));
             if (isFarmSupportAgriResp) {
                 [self handleFarmSupportAgriResponse:dict respId:respId];
             }
             NSDictionary *gbInnerData = [resData[@"data"] isKindOfClass:NSDictionary.class] ? resData[@"data"] : nil;
             NSArray *gbProbeTaskArr = [resData[@"taskList"] isKindOfClass:NSArray.class] ? resData[@"taskList"] : ([dict[@"taskList"] isKindOfClass:NSArray.class] ? dict[@"taskList"] : ([resData[@"taskInfoList"] isKindOfClass:NSArray.class] ? resData[@"taskInfoList"] : ([dict[@"taskInfoList"] isKindOfClass:NSArray.class] ? dict[@"taskInfoList"] : nil)));
             BOOL hasGoldenBeanTaskListScene = afIsGoldenBeanTaskList(gbProbeTaskArr);
-            BOOL isGoldenBeanResp = [respId hasPrefix:@"rpc_af_gb_"] ||
+            BOOL isGoldenBeanResp = !isForestDrawResp && !isManorPayloadEarly && (
+                                    [respId hasPrefix:@"rpc_af_gb_"] ||
                                     [opType containsString:@"goldenbean"] ||
                                     hasGoldenBeanTaskListScene ||
                                     resData[@"jarInfo"] != nil ||
@@ -16885,13 +17044,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                     (!respId.length && (nowRoute - sGbPendingTaskFinishAt < 8.0) && ([resData[@"code"] isEqualToString:@"400000040"] || [resData[@"code"] isEqualToString:@"400000004"] || [resData[@"desc"] containsString:@"不支持rpc"] || ((resData[@"success"] != nil || resData[@"resultCode"] != nil || resData[@"code"] != nil) && resData[@"incAwardCount"] == nil && !resData[@"taskList"] && !resData[@"taskInfoList"] && !resData[@"bubbles"] && !resData[@"friendRanking"] && !resData[@"totalDatas"]))) ||
                                     (!respId.length && (nowRoute - sGbPendingTaskAwardAt < 8.0) && resData[@"incAwardCount"] != nil) ||
                                     (!respId.length && (nowRoute - sGbPendingFortuneAt < 10.0) && resData[@"beanDelta"] != nil) ||
-                                    (!respId.length && (nowRoute - sGbPendingSignAt < 10.0) && !resData[@"taskList"] && !resData[@"taskInfoList"] && !resData[@"bubbles"]);
+                                    (!respId.length && (nowRoute - sGbPendingSignAt < 10.0) && !resData[@"taskList"] && !resData[@"taskInfoList"] && !resData[@"bubbles"]));
             if (isGoldenBeanResp) {
                 [self handleGoldenBeanResponse:dict respId:respId];
             }
             NSDictionary *extDataOuter = [resData[@"data"] isKindOfClass:NSDictionary.class] ? resData[@"data"] : nil;
             NSDictionary *extDataInner = [extDataOuter[@"extraData"] isKindOfClass:NSDictionary.class] ? extDataOuter[@"extraData"] : nil;
-            BOOL isFarmExtrasResp = !isGoldenBeanResp && !isFarmSupportAgriResp && (
+            BOOL isFarmExtrasResp = !isForestDrawResp && !isManorPayloadEarly && !isGoldenBeanResp && !isFarmSupportAgriResp && (
                                     [respId hasPrefix:@"rpc_af_farm_extget_"] ||
                                     [respId hasPrefix:@"rpc_af_farm_extset_"] ||
                                     [respId hasPrefix:@"rpc_af_farm_index_"] ||
