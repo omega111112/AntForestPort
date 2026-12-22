@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.55"
+#define AF_VERSION_TAG  @"v6.5.56"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3060,6 +3060,12 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) NSString *lastTopLogRaw;
 @property (nonatomic, strong) NSMutableSet<NSString *> *highlightKeys;
 @property (nonatomic, assign) NSInteger highlightGeneration;
+// v6.5.56: 右上角实时进度可视化 + 长按进入日常任务状态（一比一还原薛版 routineProgress* 组件，纯展示）
+@property (nonatomic, strong) UILabel *routineProgressLabel;
+@property (nonatomic, strong) UIView *routineProgressHitArea;
+@property (nonatomic, strong) NSTimer *routineProgressTimer;
+@property (nonatomic, copy) NSString *routineProgressText;
+@property (nonatomic, assign) NSTimeInterval routineProgressSince;
 @end
 
 @interface AntForestHelpPanel : UIViewController
@@ -3089,6 +3095,34 @@ static void installEarnEnergyCollector(id controller) {
 // v6.5.18: 任务 chip 网格容器 + 定时刷新（切号/新日志后实时更新，纯展示不发包）
 @property (nonatomic, strong) UIStackView *taskGridHost6518;
 @property (nonatomic, strong) NSTimer *dailyRefreshTimer6518;
+@end
+
+// v6.5.56: 一比一还原薛宇航 3.3.2 beta1 重度状态面板 AFRoutineStatusPanel / Section / Row
+//   数据模型 headline / conclusion / sections / taskChips / topChips / score / tone；纯展示，零发包。
+@interface AFRoutineStatusRow : NSObject
+@property (nonatomic, copy) NSString *label;
+@property (nonatomic, copy) NSString *value;
+@property (nonatomic, copy) NSString *subTitle;
+@property (nonatomic, assign) NSInteger state;
+@property (nonatomic, copy) NSString *tone;
+@end
+@interface AFRoutineStatusSection : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, strong) NSArray<AFRoutineStatusRow *> *rows;
+@property (nonatomic, strong) NSArray<NSString *> *chips;
+@property (nonatomic, assign) NSInteger state;
+@property (nonatomic, copy) NSString *tone;
+@end
+@interface AFRoutineStatusPanel : UIViewController
+@property (nonatomic, copy) NSString *headline;
+@property (nonatomic, copy) NSString *conclusion;
+@property (nonatomic, strong) NSArray<AFRoutineStatusSection *> *sections;
+@property (nonatomic, strong) NSArray<NSDictionary *> *taskChips;
+@property (nonatomic, strong) NSArray<NSString *> *topChips;
+@property (nonatomic, assign) NSInteger score;
+@property (nonatomic, copy) NSString *tone;
+@property (nonatomic, strong) UIStackView *rootStack5656;
+@property (nonatomic, strong) NSTimer *refreshTimer5656;
 @end
 
 @interface AntForestSchedulePanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -4728,6 +4762,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【日常任务状态一比一还原薛版3.3.2beta1+删庄园临时诊断】v6.5.56：严格核对薛宇航 3.3.2 beta1 编译产物后按「方案2 + AB 都做」一比一还原日常任务状态并删除 v6.5.55 临时庄园诊断，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【方案2·完成态单一数据源】落地薛版 afMarkRoutineModuleDoneFromStage / afBackfillRoutineModuleDoneFromLogs / donePhrases 口径——日志阶段文案 → 单一持久化完成集合（afDailyDoneKey6518），addLog 旁路唯一入口收口转调，看板四态与进度文案只读这一份集合，进度字典仅作「部分」态 x/y 展示补充、绝不反向降级已完成态；②【重度面板 AFRoutineStatusPanel】移植薛版 AFRoutineStatusPanel / Section / Row 三类和 headline / conclusion / sections / taskChips / topChips / score / tone 数据模型，分区与结论文案逐字对齐（今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序；全局自动化关着，所有自动化都不会跑。/ 处在静默时段内（%@），时段结束自动恢复。/ 日常任务总闸关着，日常模块不会自动跑。/ 账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。/ 后台循环关着，只能靠定时收取或手动触发。/ 今天已经跑完一轮，之后按后台心跳间隔查漏。/ 等下一轮后台心跳自动开始。）；③【A档·右上角实时进度可视化】日志面板右上角新增 routineProgressLabel / routineProgressHitArea / routineProgressTimer / routineProgressText / routineProgressSince 与 updateRoutineProgressLabel / routineProgressLongPressed: / routineProgressDidChange:、AFRoutineProgressChanged 通知，5 秒只读刷新，文案逐字对齐薛版常量表（总闸关 / 静默至 %@ / 任务闸关 / 冷却中 / 循环关 / 收自己关 / 巡检 %@ · %lds / 今日 %ld/%ld 项 · 已完成 / 空闲 · 下一轮 %ld 分钟 / 空闲 · 待手动 / %ld 分钟后补漏），长按进度进入 AFRoutineStatusPanel 日常任务状态；④【B档·只读实时轨迹】串行链步骤派发/等待/收尾处加 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex / afResumeStepIndexForMode 只读轨迹埋点（UID+日期隔离，绝不参与调度判断），供「巡检 %@ · %lds」逐字显示当前步骤/等待模块；⑤【删临时诊断】删除 v6.5.55 afManorFeedDiag6555 函数与 3 处调用点（真机 19:28 回包已确认满盆进食中、判据正常）。",
                 @"【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55：① 按用户要求回退 v6.5.49「轻量加固」——删除 afSerialRoutineRunning6549 只读运行态出口及其在 PortEntry 6 个 afRun* 独立定时器、2 个无纸化阅读定时器共 8 处串行链让路判断，独立定时器恢复各自错峰+三件套门禁+软风控冷却+UID 日期去重原设计（纯回退调度让路，不改任何发包判据/风控）；② 福利金签到只读诊断完成并整块删除：真机回包确认 signCalendarQuery 返回服务端 BizError 20004301「签到异常,小程序无可用奖品或预算不足」（success=false），非插件判据问题、属活动预算不可用，按约定删除临时诊断代码与 52s/300s 调度；③ 看板 #full 完成标志优先于回包进度计数——修「AI摸鱼已全部摸完但状态仍显示部分」：allTaskList 中需手动交互的任务未被计为 done 时进度字典 done<total 会把已置位 #full 的模块降级为部分，现仅在无 #full 标志时才用进度判部分态，已 ✓ 的不再降级（纯展示记账，不改发包判据/风控）；④ 针对真机反馈「首页小鸡喂养与召回没成功、小鸡仍饿着」，加一段严格只读的庄园喂养诊断（临时版，验证后删）：按 tag 独立 60 秒节流记录体检入口门禁、enterFarm 回包判据全分量（盆内/倒计时/背包/睡眠/进食态/余粮/isEating/睡眠暂停/投喂间隔/退避）与投喂回包成功拒收，不额外发包、不改任何判据/门禁/去重/风控，用于据真机回包定位根因后再精准修判据。",
                 @"【看板完成标志补齐·无纸化阅读与新村】v6.5.54：修复无纸化阅读今日已满额 150/150 g、看板仍显示「部分」的问题——根因是完成标志表 afDailyFullPhrases6543 里登记「无纸化阅读 · 今日已完成」，而实际满额日志为「无纸化阅读 · 今日已满额 … g（服务端已打满，无需再读）」（含「今日已完成」的那条只在下次 startWithAuthCode 入口且 doneToday 为真时才打，本轮跑满不会触发），导致 #full 永不置位；现补「无纸化阅读 · 今日已满额」完成标志。同类排查 15 项后仅蚂蚁新村还有标志偏窄问题（仅认贴罚单子流程完成），补一条保守终态日志「蚂蚁新村 · 今日加速产币任务已全部完成」——仅当服务端回包里已无任何「可自动完成但仍 TODO」的有效任务时才打，宁可不打也不误报，并加入完成标志表。纯展示记账，不改任何发包判据、成功判据、领奖逻辑与风控。",
                 @"【福利金签到只读诊断·临时版】v6.5.54：为定位网商福利金签到长期报「未成功（rc=）」的根因，一次性只读诊断 signCalendarQuery 原始回包结构。从森林首页 webView 注入与业务脚本完全同参的 signCalendarQuery（operationType=com.alipay.loanpromoweb.member.play.signinPlay，playId=PLAY100177545），递归 shape dump（深度6/每层30键/字符串80字，沿用6535加宽套路）+ 递归命中 todaySign/signApplyDone 节点，查明 todaySignInfo 真实层级与字段。严格只读——绝不发 signApply（签到写操作），不签到/不领奖/不下单/不消耗；三件套门禁+软风控冷却+串行链让路+全局一次性flag，结果双写localStorage+window.name跨源保留，单轮15秒回读不重试（防风控）+12秒超时兜底，52秒错峰注入避开现有全部时点，日志前缀「🔍福利金签到诊断6554」。拿到结构后定位判据，验证后整块删除本临时诊断代码。不改任何现有功能判据、开关、门禁与风控。",
@@ -6511,6 +6546,35 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     versionButton.imageEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
     [versionButton addTarget:self action:@selector(showChangelog) forControlEvents:UIControlEventTouchUpInside];
 
+    // v6.5.56: 右上角实时进度可视化（薛版 routineProgressLabel / routineProgressHitArea / routineProgressLongPressed）
+    //   只读驱动自 afRoutineProgressText，5 秒定时刷新；长按进入 AFRoutineStatusPanel 重度状态面板。
+    //   纯展示、零发包、不改任何判据/风控。
+    UIView *routineHit5656 = [[UIView alloc] init];
+    routineHit5656.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.72];
+    routineHit5656.layer.cornerRadius = 10;
+    routineHit5656.layer.borderWidth = 1;
+    routineHit5656.layer.borderColor = afAlpha(afAccentGreen(), 0.45).CGColor;
+    routineHit5656.userInteractionEnabled = YES;
+    routineHit5656.translatesAutoresizingMaskIntoConstraints = NO;
+    self.routineProgressHitArea = routineHit5656;
+    UILabel *routineLbl5656 = [[UILabel alloc] init];
+    routineLbl5656.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    routineLbl5656.textColor = afDeepTeal();
+    routineLbl5656.textAlignment = NSTextAlignmentCenter;
+    routineLbl5656.translatesAutoresizingMaskIntoConstraints = NO;
+    self.routineProgressLabel = routineLbl5656;
+    [routineHit5656 addSubview:routineLbl5656];
+    UILongPressGestureRecognizer *routineLP5656 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(routineProgressLongPressed:)];
+    routineLP5656.minimumPressDuration = 0.5;
+    [routineHit5656 addGestureRecognizer:routineLP5656];
+    [NSLayoutConstraint activateConstraints:@[
+        [routineLbl5656.topAnchor constraintEqualToAnchor:routineHit5656.topAnchor constant:4],
+        [routineLbl5656.bottomAnchor constraintEqualToAnchor:routineHit5656.bottomAnchor constant:-4],
+        [routineLbl5656.leadingAnchor constraintEqualToAnchor:routineHit5656.leadingAnchor constant:10],
+        [routineLbl5656.trailingAnchor constraintEqualToAnchor:routineHit5656.trailingAnchor constant:-10],
+        [routineHit5656.heightAnchor constraintEqualToConstant:24],
+    ]];
+
     // 4. 可折叠「常用开关」胶囊栏
     UIButton *toggleCapsule = [UIButton buttonWithType:UIButtonTypeCustom];
     toggleCapsule.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.74];
@@ -6727,6 +6791,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self.view addSubview:leftStats];
     [self.view addSubview:rightButtons];
     [self.view addSubview:versionButton];
+    [self.view addSubview:routineHit5656];
     [self.view addSubview:middleStack];
     [self.view addSubview:self.tableView];
     UIButton *returnTop = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -6768,7 +6833,11 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [versionButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [versionButton.heightAnchor constraintEqualToConstant:20],
 
-        [middleStack.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:10],
+        [routineHit5656.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:6],
+        [routineHit5656.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
+        [routineHit5656.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-28],
+
+        [middleStack.topAnchor constraintEqualToAnchor:routineHit5656.bottomAnchor constant:8],
         [middleStack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
         [middleStack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
         [quickBar.heightAnchor constraintEqualToConstant:62],
@@ -6792,7 +6861,39 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(onQuickStateChanged) name:@"AFQuickSwitchStateChanged" object:nil];
     [self syncQuickSwitchStates];
     [self updateGlobalAutomationButton];
+    // v6.5.56: 右上角实时进度 5 秒定时刷新（只读快照，零发包、不改判据/风控）
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(routineProgressDidChange:) name:@"AFRoutineProgressChanged" object:nil];
+    self.routineProgressSince = [[NSDate date] timeIntervalSince1970];
+    [self updateRoutineProgressLabel];
+    self.routineProgressTimer = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(updateRoutineProgressLabel) userInfo:nil repeats:YES];
     [self refresh];
+}
+
+// v6.5.56: 刷新右上角实时进度文案（对齐薛版 updateRoutineProgressLabel / routineProgressDidChange）
+- (void)updateRoutineProgressLabel {
+    if (!self.routineProgressLabel) return;
+    NSString *txt = [[AntForestManager sharedInstance] afRoutineProgressText];
+    if (!txt.length) txt = @"巡检中";
+    if (![txt isEqualToString:self.routineProgressText]) {
+        self.routineProgressText = txt;
+        self.routineProgressLabel.text = txt;
+        // 对齐薛版 routineProgressDidChange / AFRoutineProgressChanged（文案变化时广播，纯展示）
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"AFRoutineProgressChanged" object:nil];
+    }
+}
+- (void)routineProgressDidChange:(NSNotification *)note {
+    [self updateRoutineProgressLabel];
+}
+// v6.5.56: 长按右上角实时进度 → 打开 AFRoutineStatusPanel 重度状态面板（薛版 routineProgressLongPressed）
+- (void)routineProgressLongPressed:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    AFRoutineStatusPanel *panel = [[AFRoutineStatusPanel alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+    }
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 - (UIStackView *)compactStatRowWithIcon:(NSString *)iconName label:(UILabel *)label {
@@ -7725,6 +7826,12 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
     if (scrollView == self.tableView) [self updateReturnTopButton];
+}
+
+- (void)dealloc {
+    [self.routineProgressTimer invalidate];
+    self.routineProgressTimer = nil;
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
 @end
@@ -9383,10 +9490,11 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
             NSInteger pDone = [p[@"done"] integerValue];
             NSInteger pTotal = [p[@"total"] integerValue];
             if (pTotal > 0) {
-                // v6.5.55: 明确的「全部完成」日志标志(#full)优先于回包进度计数——
-                //   AI摸鱼次数已全部摸完/任务已全部完成，但 allTaskList 里若有需手动交互的任务未被计为 done，
-                //   进度字典 done<total 会把已置位 #full 的模块错误降级为「部分」（如摸鱼 12/14）。
-                //   仅在尚无 #full 标志时才用进度判定部分态，已 ✓ 的不再降级。纯展示记账，不改任何发包判据/风控。
+                // v6.5.55 + v6.5.56 方案2：完成态单一数据源（薛版 donePhrases → 完成集合）。
+                //   明确的「全部完成」日志标志(#full)优先于回包进度计数——AI摸鱼次数已全部摸完/任务已全部完成，
+                //   但 allTaskList 里若有需手动交互的任务未被计为 done，进度字典 done<total 会把已置位 #full 的
+                //   模块错误降级为「部分」（如摸鱼 12/14）。进度字典仅作「部分态」的 x/y 展示补充，
+                //   绝不反向降级已完成态。纯展示记账，不改任何发包判据/风控。
                 if (pDone >= pTotal || full) {
                     state = 3;
                 } else {
@@ -9598,6 +9706,241 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     [AntForestManager.sharedInstance recordStage:@"日常任务状态 · 已复制到剪贴板"];
 }
 
+@end
+
+// ===== v6.5.56: 重度状态面板 AFRoutineStatusPanel / Section / Row（一比一还原薛宇航 3.3.2 beta1）=====
+//   数据源全部来自 AntForestManager 的只读快照 afRoutineStatusSnapshot + 完成态单一集合 afDailyTaskItems，
+//   分区（今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序）与状态词逐字对齐薛版，
+//   纯展示记账：零发包、不改任何判据/门禁/去重/风控。
+@implementation AFRoutineStatusRow
+@end
+@implementation AFRoutineStatusSection
+@end
+
+static AFRoutineStatusRow *afRoutineRow(NSString *label, NSString *value, NSString *subTitle, NSInteger state, NSString *tone) {
+    AFRoutineStatusRow *r = [[AFRoutineStatusRow alloc] init];
+    r.label = label ?: @"";
+    r.value = value ?: @"";
+    r.subTitle = subTitle ?: @"";
+    r.state = state;
+    r.tone = tone ?: @"normal";
+    return r;
+}
+static AFRoutineStatusSection *afRoutineSection(NSString *title, NSArray<AFRoutineStatusRow *> *rows, NSArray<NSString *> *chips, NSInteger state, NSString *tone) {
+    AFRoutineStatusSection *s = [[AFRoutineStatusSection alloc] init];
+    s.title = title ?: @"";
+    s.rows = rows ?: @[];
+    s.chips = chips ?: @[];
+    s.state = state;
+    s.tone = tone ?: @"normal";
+    return s;
+}
+// 依据只读快照构造薛版 headline / conclusion / sections / taskChips / topChips / score / tone。
+//   分区标题与结论文案逐字对齐薛版 3.3.2 beta1 常量表：
+//   今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序；
+//   全局自动化关着，所有自动化都不会跑。/ 处在静默时段内（%@），时段结束自动恢复。/
+//   日常任务总闸关着，日常模块不会自动跑。/ 账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。/
+//   后台循环关着，只能靠定时收取或手动触发。/ 今天已经跑完一轮，之后按后台心跳间隔查漏。/ 等下一轮后台心跳自动开始。
+static NSDictionary<NSString *, id> *afRoutinePanelModel(void) {
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+    NSDictionary<NSString *, id> *s = [mgr afRoutineStatusSnapshot];
+    NSArray<NSDictionary *> *items = afDailyTaskItems();
+    NSInteger total = [s[@"totalItems"] integerValue];
+    NSInteger doneFull = [s[@"doneFull"] integerValue];
+    NSInteger partial = 0, pending = 0, closed = 0;
+    for (NSDictionary *it in items) {
+        NSInteger st = [it[@"state"] integerValue];
+        if (st == 2) partial++; else if (st == 1) pending++; else if (st == 0) closed++;
+    }
+    NSString *headline = [NSString stringWithFormat:@"今日已完成 %ld/%ld 项 · %@", (long)doneFull, (long)total,
+                          doneFull >= total && total > 0 ? @"全部完成" : (partial ? @"部分" : @"进行中")];
+    // 薛版结论：按门禁/冷却/完成态给出一整句说明（逐字对齐常量表）
+    NSString *conclusion = @"等下一轮后台心跳自动开始。";
+    if (![s[@"globalOn"] boolValue]) {
+        conclusion = @"全局自动化关着，所有自动化都不会跑。";
+    } else if ([s[@"quiet"] boolValue]) {
+        conclusion = [NSString stringWithFormat:@"处在静默时段内（%@），时段结束自动恢复。", s[@"quietUntil"] ?: @""];
+    } else if (![s[@"dailyOn"] boolValue]) {
+        conclusion = @"日常任务总闸关着，日常模块不会自动跑。";
+    } else if ([s[@"softCooling"] boolValue] || [s[@"forestRisk"] boolValue] || [s[@"manorRisk"] boolValue]) {
+        conclusion = @"账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。";
+    } else if (![s[@"loopOn"] boolValue]) {
+        conclusion = @"后台循环关着，只能靠定时收取或手动触发。";
+    } else if ([s[@"completedToday"] boolValue]) {
+        conclusion = @"今天已经跑完一轮，之后按后台心跳间隔查漏。";
+    }
+    NSMutableArray<NSString *> *topChips = [NSMutableArray array];
+    if (![s[@"globalOn"] boolValue]) [topChips addObject:@"总闸关"];
+    if ([s[@"quiet"] boolValue]) [topChips addObject:[NSString stringWithFormat:@"静默至 %@", s[@"quietUntil"] ?: @""]];
+    if (![s[@"dailyOn"] boolValue]) [topChips addObject:@"任务闸关"];
+    if ([s[@"softCooling"] boolValue] || [s[@"forestRisk"] boolValue] || [s[@"manorRisk"] boolValue]) [topChips addObject:@"冷却中"];
+    if (![s[@"loopOn"] boolValue]) [topChips addObject:@"循环关"];
+    if (![s[@"selfOn"] boolValue]) [topChips addObject:@"收自己关"];
+    // 分区1：今日进度
+    NSArray<AFRoutineStatusRow *> *secProgress = @[
+        afRoutineRow(@"今日进度", [NSString stringWithFormat:@"今日 %ld/%ld 项 · %@", (long)doneFull, (long)total,
+            doneFull >= total && total > 0 ? @"已完成" : (partial ? @"部分" : @"待跑")], nil, doneFull >= total ? 3 : 2, doneFull >= total ? @"good" : @"normal"),
+        afRoutineRow(@"森林 / 庄园", [NSString stringWithFormat:@"森林=%@｜庄园=%@",
+            [s[@"forestRisk"] boolValue] ? @"冷却中" : @"正常", [s[@"manorRisk"] boolValue] ? @"冷却中" : @"正常"], nil, 1, @"normal"),
+    ];
+    // 分区2：本轮结果
+    NSArray<AFRoutineStatusRow *> *secResult = @[
+        afRoutineRow(@"本轮结果", [s[@"running"] boolValue]
+            ? [NSString stringWithFormat:@"巡检 %@ · %lds",
+                ([s[@"waitName"] length] ? s[@"waitName"] : (([s[@"activeStep"] length] ? s[@"activeStep"] : @"中"))),
+                (long)[s[@"runElapsedSec"] integerValue]]
+            : ([s[@"completedToday"] boolValue] ? @"今日已清空" : @"全部正常"),
+            [NSString stringWithFormat:@"%lu 项 · %ld 步", (unsigned long)total, (long)[s[@"stepTotal"] integerValue]],
+            [s[@"running"] boolValue] ? 2 : 3, @"normal"),
+        afRoutineRow(@"待跑 / 关闭", [NSString stringWithFormat:@"%ld / %ld", (long)pending, (long)closed], nil, 1, @"normal"),
+    ];
+    // 分区3：下一动作
+    NSArray<AFRoutineStatusRow *> *secNext = @[
+        afRoutineRow(@"下一动作", [mgr afNextRoutineRunTimePhrase], conclusion, 1, @"normal"),
+    ];
+    // 分区4：今日轮次
+    NSArray<AFRoutineStatusRow *> *secRounds = @[
+        afRoutineRow(@"今日轮次", [NSString stringWithFormat:@"第 %ld 轮", (long)([s[@"runMode"] integerValue] + 1)],
+            [NSString stringWithFormat:@"今日已补漏 %ld 次 · 只保留低频侦察", (long)[s[@"scoutCountToday"] integerValue]], 1, @"normal"),
+    ];
+    // 分区5：当前任务执行顺序（15 项 chip 网格在渲染时由 taskChips 绘制）
+    NSArray<AFRoutineStatusSection *> *sections = @[
+        afRoutineSection(@"今日进度", secProgress, @[], doneFull >= total ? 3 : 2, doneFull >= total ? @"good" : @"normal"),
+        afRoutineSection(@"本轮结果", secResult, @[], 2, @"normal"),
+        afRoutineSection(@"下一动作", secNext, @[], 1, @"normal"),
+        afRoutineSection(@"今日轮次", secRounds, @[], 1, @"normal"),
+        afRoutineSection(@"当前任务执行顺序", @[], @[], doneFull >= total ? 3 : 2, @"normal"),
+    ];
+    return @{@"headline": headline, @"conclusion": conclusion, @"sections": sections,
+             @"taskChips": items, @"topChips": topChips, @"score": @(doneFull),
+             @"tone": (doneFull >= total && total > 0) ? @"good" : @"normal"};
+}
+
+@implementation AFRoutineStatusPanel
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"日常任务状态";
+    afThemeApply(self);
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.alwaysBounceVertical = YES;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:scroll];
+    UIView *card = [[UIView alloc] init];
+    afGlassCard(card, 20);
+    card.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:card];
+    UIStackView *root = [[UIStackView alloc] init];
+    root.axis = UILayoutConstraintAxisVertical;
+    root.spacing = 12;
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    self.rootStack5656 = root;
+    [card addSubview:root];
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [card.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
+        [card.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
+        [card.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
+        [card.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-16],
+        [card.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32],
+        [root.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
+        [root.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
+        [root.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
+        [root.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+    ]];
+    [self rebuildRoutinePanel];
+    self.refreshTimer5656 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(rebuildRoutinePanel) userInfo:nil repeats:YES];
+}
+- (void)rebuildRoutinePanel {
+    UIStackView *root = self.rootStack5656;
+    if (!root) return;
+    NSDictionary<NSString *, id> *model = afRoutinePanelModel();
+    NSString *sig5656 = [NSString stringWithFormat:@"%@|%@|%@|%@", model[@"headline"], model[@"conclusion"],
+                         [model[@"topChips"] componentsJoinedByString:@","], [model[@"sections"] count]];
+    if ([root.accessibilityIdentifier isEqualToString:sig5656]) return;
+    root.accessibilityIdentifier = sig5656;
+    for (UIView *v in [root.arrangedSubviews copy]) {
+        [root removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    // 标题 headline + 结论 conclusion
+    UILabel *head = [[UILabel alloc] init];
+    head.text = model[@"headline"];
+    head.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBold];
+    head.textColor = afInkColor();
+    head.textAlignment = NSTextAlignmentCenter;
+    [root addArrangedSubview:head];
+    UILabel *conc = [[UILabel alloc] init];
+    conc.text = model[@"conclusion"];
+    conc.font = [UIFont systemFontOfSize:12];
+    conc.textColor = afMutedColor();
+    conc.textAlignment = NSTextAlignmentCenter;
+    conc.numberOfLines = 0;
+    [root addArrangedSubview:conc];
+    // 顶部状态 chip
+    NSMutableArray<UIView *> *topViews = [NSMutableArray array];
+    for (NSString *t in model[@"topChips"]) [topViews addObject:afDailyChip6514(t, YES, NO)];
+    if (topViews.count) afAddChipGrid6514(root, topViews, 3);
+    // 分区渲染
+    for (AFRoutineStatusSection *sec in model[@"sections"]) {
+        [root addArrangedSubview:afDailySectionTitle6514(sec.title)];
+        for (AFRoutineStatusRow *row in sec.rows) {
+            UIView *line = [[UIView alloc] init];
+            line.backgroundColor = afThemeColor(0xF5F7F8, 1.0);
+            line.layer.cornerRadius = 8;
+            line.translatesAutoresizingMaskIntoConstraints = NO;
+            UILabel *lab = [[UILabel alloc] init];
+            lab.text = row.label;
+            lab.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+            lab.textColor = afInkColor();
+            lab.translatesAutoresizingMaskIntoConstraints = NO;
+            UILabel *val = [[UILabel alloc] init];
+            val.text = row.value;
+            val.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+            val.textColor = row.state == 3 ? afThemeColor(0x1E9E73, 1.0) : afMutedColor();
+            val.textAlignment = NSTextAlignmentRight;
+            val.numberOfLines = 0;
+            val.translatesAutoresizingMaskIntoConstraints = NO;
+            [line addSubview:lab]; [line addSubview:val];
+            [NSLayoutConstraint activateConstraints:@[
+                [lab.topAnchor constraintEqualToAnchor:line.topAnchor constant:8],
+                [lab.bottomAnchor constraintEqualToAnchor:line.bottomAnchor constant:-8],
+                [lab.leadingAnchor constraintEqualToAnchor:line.leadingAnchor constant:10],
+                [val.centerYAnchor constraintEqualToAnchor:line.centerYAnchor],
+                [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:lab.trailingAnchor constant:8],
+                [val.trailingAnchor constraintEqualToAnchor:line.trailingAnchor constant:-10],
+            ]];
+            [root addArrangedSubview:line];
+        }
+        if ([sec.title isEqualToString:@"当前任务执行顺序"]) {
+            NSMutableArray<UIView *> *chips = [NSMutableArray array];
+            for (NSDictionary *it in model[@"taskChips"]) {
+                [chips addObject:afDailyChipState6543(it[@"name"], [it[@"state"] integerValue], it[@"progress"])];
+            }
+            afAddChipGrid6514(root, chips, 3);
+        }
+    }
+    UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+    afGlassCard(copyBtn, 18);
+    [copyBtn setTitle:@"复制" forState:UIControlStateNormal];
+    [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    copyBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    copyBtn.backgroundColor = afAccentGreen();
+    copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
+    [copyBtn addTarget:self action:@selector(copyRoutineStatus) forControlEvents:UIControlEventTouchUpInside];
+    [root addArrangedSubview:copyBtn];
+    [copyBtn.heightAnchor constraintEqualToConstant:44].active = YES;
+}
+- (void)copyRoutineStatus {
+    afCopyTextWithToast(afDailyTaskStatusText(), @"已复制当前状态到剪贴板");
+    [AntForestManager.sharedInstance recordStage:@"日常任务状态 · 已复制当前状态到剪贴板"];
+}
+- (void)dealloc {
+    [self.refreshTimer5656 invalidate];
+    self.refreshTimer5656 = nil;
+}
 @end
 
 static id unarchiveDataSafe(NSData *data, Class primaryClass) {

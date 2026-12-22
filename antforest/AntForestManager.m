@@ -9,6 +9,7 @@
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <math.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "Tool.h"
@@ -232,24 +233,32 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
     });
     return p;
 }
-static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
-    if (!cleanMessage.length) return;
-    NSString *body = cleanMessage;
-    NSRange nl = [cleanMessage rangeOfString:@"\n"];
-    if (nl.location != NSNotFound) body = [cleanMessage substringFromIndex:nl.location + 1];
+// v6.5.56 方案2（一比一还原薛宇航 3.3.2 beta1）：完成态单一数据源。
+//   薛版用「日志阶段文案 → donePhrases → 单一持久化完成集合」取代多头记账：
+//   afMarkRoutineModuleDoneFromStage（写）+ afBackfillRoutineModuleDoneFromLogs（回填），
+//   看板四态与右上角进度文案都只读这同一份集合，不再让进度字典反向降级已完成态。
+//   对应本插件：donePhrases = afDailyFullPhrases6543，完成集合 = afDailyDoneKey6518，
+//   唯一写入口 = afMarkRoutineModuleDoneFromStage（下），afMarkDailyDone6518FromLog 收口转调。
+//   纯展示记账：日志正文零改动、不发包、不改任何调度/发包判据与风控。
+static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
+    if (!stage.length) return;
+    NSString *body = stage;
+    NSRange nl = [stage rangeOfString:@"\n"];
+    if (nl.location != NSNotFound) body = [stage substringFromIndex:nl.location + 1];
     if (!body.length) return;
     NSString *day = getCurrentDateString();
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSString *key = afDailyDoneKey6518(day);
     NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL changed = NO;
+    // 已跑标记（kw=YES）
     for (NSString *kw in afDailyDoneKeywords6518()) {
         if (![marks[kw] boolValue] && [body containsString:kw]) {
             marks[kw] = @(YES);
             changed = YES;
         }
     }
-    // v6.5.43: 同步打「全部完成」标记（kw#full），供看板四态区分 ✓ / 部分
+    // 「全部完成」阶段文案（donePhrases → kw#full）
     for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
         NSString *kw = row[0];
         if (![body containsString:kw]) continue;
@@ -262,6 +271,22 @@ static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
         }
     }
     if (changed) [d setObject:marks forKey:key];
+}
+// addLog 旁路唯一入口（保留 v6.5.18 符号以兼容历史自检与调用点）
+static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
+    afMarkRoutineModuleDoneFromStage(cleanMessage);
+}
+// 薛版 afBackfillRoutineModuleDoneFromLogs 等价：从当天已持久化日志回填单一完成集合，
+//   供重度面板/看板首次打开或升级后无旁路标记时调用，纯展示、不发包。
+static void afBackfillRoutineModuleDoneFromLogs(void) {
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    NSString *day = getCurrentDateString();
+    if ([[mgr afDailyDoneMap6518ForDay:day] count] > 0) return;
+    for (id obj in mgr.logRecord) {
+        NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
+        if (!raw.length || ![raw hasPrefix:day]) continue;
+        afMarkRoutineModuleDoneFromStage(raw);
+    }
 }
 
 static NSString * const kAfBreakdown61 = @"afTodayEnergyBreakdown61";
@@ -3057,6 +3082,44 @@ static NSTimeInterval sSerialGapFillMinWaitSec = 1500.0;
 static NSString *sSerialScoutDay = nil;
 static NSInteger sSerialScoutCountToday = 0;
 static NSTimeInterval sLastSerialScoutAt = 0;
+
+// ===== v6.5.56 B档（一比一还原薛宇航 3.3.2 beta1）：串行链只读「当前步骤/等待模块」轨迹埋点 =====
+//   对齐薛版 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex /
+//   afResumeStepIndexForMode。纯展示记账：仅写 NSUserDefaults（按 UID+日期隔离），
+//   绝不参与调度判断、不改任何判据/门禁/去重/风控/发包，供右上角进度文案逐字显示「巡检 %@ · %lds」等。
+static NSString *afRoutineLiveTraceKey(NSString *day) {
+    return afStatsScopedKey([NSString stringWithFormat:@"afRoutineLiveTrace_%@", day.length ? day : @""]);
+}
+static void afPersistRoutineLiveTraceStep(NSString *step, NSInteger idx, NSInteger total, NSInteger runMode, NSString *waitName) {
+    NSString *day = getCurrentDateString();
+    if (!day.length) return;
+    NSMutableDictionary *t = [NSMutableDictionary dictionary];
+    t[@"step"] = step.length ? step : @"";
+    t[@"idx"] = @(idx);
+    t[@"total"] = @(total);
+    t[@"runMode"] = @(runMode);
+    t[@"waitName"] = waitName.length ? waitName : @"";
+    t[@"at"] = @([[NSDate date] timeIntervalSince1970]);
+    [NSUserDefaults.standardUserDefaults setObject:t forKey:afRoutineLiveTraceKey(day)];
+}
+static NSDictionary *afRoutineLiveTrace(void) {
+    NSString *day = getCurrentDateString();
+    if (!day.length) return @{};
+    NSDictionary *t = [NSUserDefaults.standardUserDefaults dictionaryForKey:afRoutineLiveTraceKey(day)];
+    if (!t) return @{};
+    NSTimeInterval at = [t[@"at"] doubleValue];
+    if (at <= 0 || [[NSDate date] timeIntervalSince1970] - at > 300.0) return @{};
+    return t;
+}
+static void afSaveResumeStepIndex(NSInteger runMode, NSUInteger idx) {
+    NSString *key = afStatsScopedKey([NSString stringWithFormat:@"afResumeStepIndex5656_%ld", (long)runMode]);
+    [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)idx forKey:key];
+}
+static NSUInteger afResumeStepIndexForMode(NSInteger runMode) {
+    NSString *key = afStatsScopedKey([NSString stringWithFormat:@"afResumeStepIndex5656_%ld", (long)runMode]);
+    NSInteger v = [NSUserDefaults.standardUserDefaults integerForKey:key];
+    return v > 0 ? (NSUInteger)v : 0;
+}
 
 static void initDailyTaskCache(void) {
     NSString *today = getCurrentDateString();
@@ -10781,20 +10844,6 @@ static BOOL afManorSleepPauseFeed61(void) {
     return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
 }
 
-// ---- v6.5.55 庄园喂养/召回只读诊断（临时版，验证后整块删除）----
-// 严格只读：仅按 60 秒节流记录体检门禁、回包判据分量与投喂回包结果，
-// 不改任何判据、门禁、去重、节流、风控，不额外发包；用于定位“小鸡饿着不喂/不召回”根因。
-static void afManorFeedDiag6555(AntForestManager *mgr, NSString *tag, NSString *detail) {
-    static NSMutableDictionary<NSString *, NSNumber *> *lastDiagAt6555 = nil;
-    static dispatch_once_t onceDiag6555;
-    dispatch_once(&onceDiag6555, ^{ lastDiagAt6555 = [NSMutableDictionary dictionary]; });
-    NSTimeInterval now6555 = [[NSDate date] timeIntervalSince1970];
-    NSNumber *prev = lastDiagAt6555[tag];
-    if (prev && now6555 - prev.doubleValue < 60.0) return;
-    lastDiagAt6555[tag] = @(now6555);
-    [mgr recordStage:[NSString stringWithFormat:@"🔍庄园喂养诊断6555 [%@] %@", tag, detail]];
-}
-
 // v6.5.19: 领粮成功后回补投喂（不改任何发包判据，仅把“下一次体检进包”提前到领粮这一确切时刻）。
 //   根因：背包 0g 时 Step3 走“空盆但无粮”分支只记日志并 return；随后签到 / 任务领粮回包
 //   只更新 lastManorFoodStock 与日志，没有再触发投喂检查 → 小鸡一直空盆直到用户手动喂 / 手动进庄园。
@@ -11489,10 +11538,6 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 }
 
 - (void)checkAndRunManorAutomations {
-    // v6.5.55 只读诊断：记录体检入口各门禁真值（不改任何判据）
-    afManorFeedDiag6555(self, @"体检入口", [NSString stringWithFormat:@"全局=%d 任务闸=%d 静默窗=%d 庄园=%d 风控=%d 距上次=%.0fs",
-        self.enableGlobalAutomation, self.enableDailyTasks, isEnergyPriorityQuietWindow(), self.enableAutoManor, isManorRiskRestricted(),
-        sLastManorRoutineAt > 0 ? ([[NSDate date] timeIntervalSince1970] - sLastManorRoutineAt) : -1]);
     if (!self.enableGlobalAutomation || !self.enableDailyTasks || isEnergyPriorityQuietWindow()) return;
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     
@@ -11999,12 +12044,6 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             BOOL hasBowlFood = (foodInTrough > 0);
             // 真实判定：睡觉中、盆内仍有余粮、状态明确 EATING、或倒计时 > 0，均严禁重复投喂
             BOOL isEating = isSleeping || isFeedStatusEating || hasBowlFood || (countdown > 0);
-            // v6.5.55 只读诊断：记录回包判据全分量（不改任何判据/发包）
-            afManorFeedDiag6555(self, @"回包判据", [NSString stringWithFormat:@"farmId=%@ 盆内=%ld/%ld 倒计时=%ld 背包=%ld 睡=%d 进食态=%d 余粮=%d isEating=%d 睡眠暂停=%d 投喂间隔=%.0fs 退避=%.0fs",
-                farmId.length ? farmId : @"空", (long)foodInTrough, (long)foodLimit, (long)countdown, (long)foodStock,
-                isSleeping, isFeedStatusEating, hasBowlFood, isEating, afManorSleepPauseFeed61(),
-                sManorLastFeedAttemptAt > 0 ? ([[NSDate date] timeIntervalSince1970] - sManorLastFeedAttemptAt) : -1,
-                sManorFeedBackoffUntil > 0 ? (sManorFeedBackoffUntil - [[NSDate date] timeIntervalSince1970]) : 0]);
             self.isManorChickenEating = isEating;
             sManorLastChickenSleeping = isSleeping;
             NSTimeInterval nowSubFarm = [[NSDate date] timeIntervalSince1970];
@@ -12308,12 +12347,6 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             sManorFeedPendingAt = 0;
             // 成功判据与本插件原有口径完全一致（不改已成功判据）；仅当明确无成功标志时走拒收退避分支
             BOOL feedSucceeded = [resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] || [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"] || ([resData[@"success"] boolValue] && resData[@"foodStock"] != nil) || resData[@"foodStock"] != nil;
-            // v6.5.55 只读诊断：记录投喂回包成功/拒收与原始字段（不改判据）
-            afManorFeedDiag6555(self, @"投喂回包", [NSString stringWithFormat:@"成功=%d op=%@ id=%@ memo=%@ code=%@ foodStock=%@",
-                feedSucceeded, opType, manorRespId,
-                [NSString stringWithFormat:@"%@", resData[@"memo"] ?: (dict[@"memo"] ?: @"")],
-                [NSString stringWithFormat:@"%@", resData[@"resultCode"] ?: (dict[@"resultCode"] ?: @"")],
-                [NSString stringWithFormat:@"%@", resData[@"foodStock"] ?: @""]]);
             if (feedSucceeded) {
                 self.isManorChickenEating = YES;
                 sManorFeedBackoffUntil = 0;
@@ -15873,6 +15906,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (sWaitingStepIdx != idx) {
                         sWaitingStepIdx = idx;
                         sWaitingStepSince = nowW;
+                        // v6.5.56 B档只读轨迹：等待前一步收尾（纯展示，不改等待/超时判据）
+                        afPersistRoutineLiveTraceStep(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"等待",
+                                                          (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, @"等待前一步收尾");
                     }
                     if (nowW - sWaitingStepSince < 210.0) {
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -15889,6 +15925,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
                         sSerialRoutineSilentScout = NO;
+                        // v6.5.56 B档只读轨迹：本轮结束，清当前步骤（供右上角进度显示「闲」）
+                        afPersistRoutineLiveTraceStep(@"", (NSInteger)steps.count, (NSInteger)steps.count, (NSInteger)runMode, nil);
                         NSString *doneDay = getCurrentDateString();
                         NSTimeInterval doneNow = [[NSDate date] timeIntervalSince1970];
                         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
@@ -15953,6 +15991,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sVitalityAutoRefreshRounds = 0;
                 sFarmAutoRefreshRounds = 0;
                 sVitalityRefreshPending = NO;
+                // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
+                NSString *stepName5656 = idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"收尾";
+                afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
+                afSaveResumeStepIndex((NSInteger)runMode, idx);
                 dispatch_block_t stepBlock = steps[idx];
                 if (stepBlock) stepBlock();
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -18017,6 +18059,104 @@ static NSString *sAFLogLoadedScope6545 = nil;
 // v6.5.50: 供 PortEntry 看板读取当前 UID+日期的模块实时进度（纯展示，按 UID 隔离）。
 - (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day {
     return [NSUserDefaults.standardUserDefaults dictionaryForKey:afDailyModuleProgressKey6550(day)] ?: @{};
+}
+
+// ===== v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读快照出口（纯展示，不发包、不改判据）=====
+//   汇总现有只读调度状态 + 三件套门禁 + 完成态单一集合 + B档轨迹，供 AFRoutineStatusPanel 重度面板
+//   与 AntForestLogPanel 右上角 routineProgressLabel 共用同一份数据源。
+- (NSDictionary<NSString *, id> *)afRoutineStatusSnapshot {
+    afBackfillRoutineModuleDoneFromLogs();
+    NSString *day = getCurrentDateString();
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSDictionary<NSString *, NSNumber *> *doneMap = [self afDailyDoneMap6518ForDay:day];
+    NSDictionary<NSString *, NSDictionary *> *progress = [self afDailyModuleProgress6550ForDay:day];
+    NSDictionary *trace = afRoutineLiveTrace();
+    NSInteger doneFull = 0, doneRan = 0;
+    for (NSString *kw in afDailyDoneKeywords6518()) {
+        if ([doneMap[[kw stringByAppendingString:@"#full"]] boolValue]) doneFull++;
+        else if ([doneMap[kw] boolValue]) doneRan++;
+    }
+    NSInteger totalItems = afDailyDoneKeywords6518().count;
+    NSInteger completedAt = sLastRoutineCompletedDay && [sLastRoutineCompletedDay isEqualToString:day] ? 1 : 0;
+    NSInteger gapFillMin = (NSInteger)MAX(0.0, sSerialGapFillMinWaitSec);
+    // 下次运行分钟估算：补漏等待 > 侦察等待 > 后台循环间隔
+    NSInteger nextMin = 0;
+    if (sSerialGapFillPending && sLastSerialRoutineCompletedAt > 0 && gapFillMin > 0) {
+        nextMin = (NSInteger)MAX(0.0, ceil((sLastSerialRoutineCompletedAt + sSerialGapFillMinWaitSec - now) / 60.0));
+    } else if (completedAt && sSerialScoutCountToday < 2 && sLastSerialScoutAt > 0) {
+        nextMin = (NSInteger)MAX(0.0, ceil((sLastSerialScoutAt + 14400.0 - now) / 60.0));
+    } else if (self.collectInterval > 0) {
+        nextMin = (NSInteger)MAX(1, (NSInteger)ceil(self.collectInterval / 60.0));
+    }
+    return @{
+        @"day": day ?: @"",
+        @"globalOn": @(self.enableGlobalAutomation),
+        @"dailyOn": @(self.enableDailyTasks),
+        @"quiet": @(isEnergyPriorityQuietWindow()),
+        @"quietUntil": getTaskActiveStartTimeString() ?: @"",
+        @"gateOpen": @([self afAutomationBaseGateOpen]),
+        @"running": @(sSerialRoutineRunning),
+        @"silentScout": @(sSerialRoutineSilentScout),
+        @"loopOn": @(self.enableBackgroundLoop),
+        @"selfOn": @(self.enableSelfCollect),
+        @"autoCollectOn": @(self.enableAutoCollect),
+        @"softCooling": @(afSoftRiskCooling60()),
+        @"forestRisk": @([self isForestRiskCooldownActive]),
+        @"manorRisk": @(isManorRiskRestricted()),
+        @"activeHours": @(isWithinTaskActiveHours()),
+        @"completedToday": @(completedAt),
+        @"gapFillPending": @(sSerialGapFillPending),
+        @"scoutCountToday": @(sSerialScoutCountToday),
+        @"runElapsedSec": @(sSerialRoutineRunning && sSerialRoutineStartedAt > 0 ? (NSInteger)MAX(0.0, now - sSerialRoutineStartedAt) : 0),
+        @"doneFull": @(doneFull),
+        @"doneRan": @(doneRan),
+        @"totalItems": @(totalItems),
+        @"nextMin": @(nextMin),
+        @"activeStep": trace[@"step"] ?: @"",
+        @"waitName": trace[@"waitName"] ?: @"",
+        @"stepIdx": trace[@"idx"] ?: @(0),
+        @"stepTotal": trace[@"total"] ?: @(0),
+        @"runMode": trace[@"runMode"] ?: @(0),
+        @"progress": progress ?: @{},
+    };
+}
+// v6.5.56 一比一还原薛宇航 3.3.2 beta1 右上角 routineProgressLabel 文案（常量表逐字对齐）。
+//   薛版文案表：总闸关 / 静默至 %@ / 任务闸关 / 冷却中 / 循环关 / 收自己关 /
+//   巡检 %@ · %lds / 今日 %ld/%ld 项 · %@ / 今日已完成 %@ · %@ /
+//   空闲 · 下一轮 %ld 分钟 / 空闲 · 待手动 / 空闲 · %@%@ / %ld 分钟后补漏 / 森林=%@｜庄园=%@。
+//   纯只读展示，不改任何判据/门禁/风控。
+- (NSString *)afNextRoutineRunTimePhrase {
+    NSDictionary *s = [self afRoutineStatusSnapshot];
+    NSInteger nextMin = [s[@"nextMin"] integerValue];
+    if ([s[@"gapFillPending"] boolValue] && nextMin > 0) {
+        return [NSString stringWithFormat:@"%ld 分钟后补漏", (long)nextMin];
+    }
+    if (nextMin > 0) return [NSString stringWithFormat:@"空闲 · 下一轮 %ld 分钟", (long)nextMin];
+    return @"空闲 · 待手动";
+}
+// 薛版 routineProgressText / routineIdleLineText 等价：右上角实时进度逐字文案（只读，不改任何判据）
+- (NSString *)afRoutineProgressText {
+    NSDictionary *s = [self afRoutineStatusSnapshot];
+    if (![s[@"globalOn"] boolValue]) return @"总闸关";
+    if ([s[@"quiet"] boolValue]) return [NSString stringWithFormat:@"静默至 %@", s[@"quietUntil"] ?: getTaskActiveStartTimeString()];
+    if (![s[@"dailyOn"] boolValue]) return @"任务闸关";
+    if ([s[@"softCooling"] boolValue] || [s[@"forestRisk"] boolValue] || [s[@"manorRisk"] boolValue]) return @"冷却中";
+    if (![s[@"loopOn"] boolValue]) return @"循环关";
+    if (![s[@"selfOn"] boolValue]) return @"收自己关";
+    if ([s[@"running"] boolValue]) {
+        NSString *step = s[@"activeStep"] ?: @"";
+        NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
+        NSString *wait = s[@"waitName"] ?: @"";
+        if (wait.length) return [NSString stringWithFormat:@"巡检 %@ · %lds", wait, (long)elapsed];
+        if (step.length) return [NSString stringWithFormat:@"巡检 %@ · %lds", step, (long)elapsed];
+        return [NSString stringWithFormat:@"第 %ld 轮", (long)([s[@"runMode"] integerValue] + 1)];
+    }
+    NSInteger doneFull = [s[@"doneFull"] integerValue];
+    NSInteger total = [s[@"totalItems"] integerValue];
+    if ([s[@"completedToday"] boolValue]) {
+        return [NSString stringWithFormat:@"今日 %ld/%ld 项 · 已完成", (long)doneFull, (long)total];
+    }
+    return [self afNextRoutineRunTimePhrase];
 }
 
 - (NSString *)quietWindowsDescription {

@@ -360,6 +360,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day; // v6.5.50: 日常任务模块实时进度(done/total)，按 UID+日期隔离、纯展示
 - (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map;
 - (void)afClearDailyDoneMap6518ForDay:(NSString *)day;
+// v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读调度/轨迹/完成态单一出口，
+//   供 AFRoutineStatusPanel 重度面板与右上角 routineProgressLabel 实时进度共用，纯展示不发包。
+- (NSDictionary<NSString *, id> *)afRoutineStatusSnapshot;
+- (NSString *)afRoutineProgressText;
+- (NSString *)afNextRoutineRunTimePhrase;
 @end
 
 // v6.5.38: 任务执行顺序（严格对照薛宇航3.3.2，纯调度顺序，不改任何发包判据/风控）。
