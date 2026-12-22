@@ -15896,7 +15896,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
 //   先按当前号重载再写，杜绝「A 号内存日志写进 B 号文件」（对齐安卓 ensureLoadedForCurrentUid）。
 - (NSString *)afEnsureLogScopeAligned6545 {
     NSString *cur = afSafeLogScope6545();
-    if (![sAFLogLoadedScope6545 isEqualToString:cur]) {
+    // 首次(启动时 initializeManager 已按当前 scope 加载 logRecord)只记录归属, 不重复重载
+    if (!sAFLogLoadedScope6545.length) {
+        sAFLogLoadedScope6545 = [cur copy];
+    } else if (![sAFLogLoadedScope6545 isEqualToString:cur]) {
         [self afReloadLogAfterAccountSwitch6544];
     }
     return cur;
