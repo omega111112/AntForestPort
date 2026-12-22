@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.47"
+#define AF_VERSION_TAG  @"v6.5.48"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4727,6 +4727,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【移植原作者 v3.4.1 全部更新】v6.5.48 严格对照 linjianyi1998/AntForest-ZhiYao v3.4.1（提交 e6c9d84 + bd7e3bf）逐处移植，保留本插件自有增强(aiFishBridge/庄园分支/任务顺序等)：① AI摸鱼任务链路修复——effectiveUrlForSceneCode 与 urlForSceneCode:bridge: 把 AIFISH/ANTAIFISH 判定提到 RESCUE/OCEAN 之前，urlAIFish 回退改为 aiFishH5Url→effectiveUrlForSceneCode→bridge，apply/finish/receive 三处 isAIFishScene 优先于 isOceanScene 且保持 source=ANT_OCEAN；② 小游戏任务时序优化——对 appId 以 2021/206017 开头的小游戏把 apply→finish 延迟拉长至 3.2 秒、finish 领奖等待改为 5.0 秒起，并优先复用当前场景 bridge；③ AI摸鱼场景归类统一——scenePrefix/moduleTag/planningPrefix 等日志标签全部让 AIFISH 优先，ANTAIFISH_RESCUE_AND_RESTORE 不再误显示为神奇海洋；④ 移除常用开关重复按钮——删除展开区与顶部四列重复的「自动收取」行与「后台循环」开关，仅留「收取自己能量/自动能量雨/后台循环间隔」并同步帮助文案。纯移植原版修复与 UI 去重，不改本插件发包判据与风控口径。",
                 @"【日志分类归位独立任务模块】v6.5.47 修复后面新增功能的日志没按森林/庄园/海洋/农场/任务分类的问题：日志面板 6 类归类函数 afLogCategoryForText 按正文关键词实时归类，此前光盘/绿色打卡、新版保护地(大富翁)、神奇物种被粗放塞进「农场」，而绿色打卡、阶梯大奖、游戏组件无关键词落进「系统」，导致同一功能日志被拆到两类。现把这些独立日常任务模块一并归位到「任务」：光盘/绿色打卡/绿色行动/绿色生活、保护地/大富翁、物种、阶梯大奖、游戏组件；农场只留芭芭农场与其子玩法(刮刮乐/刮卡/隐藏福利/体检)。纯日志展示归类，不改任何日志正文、发包判据与风控。",
                 @"【切号识别对齐安卓放宽本人来源】v6.5.46 修复切号后统计数字与日志[账号N]仍停在旧号(前后都显示账号1)的问题：根因是 v6.5.44 把 myUserId 识别收窄为仅认 loginUserBaseInfo 回包，而蚂蚁森林首页回包不带该字段，且「自动收取=关」时 matchFriendIdAndBubbles 在 enableAutoCollect 门禁处提前 return，导致后面两处本人识别走不到、myUserId 永不更新。参照安卓 UserIdMap.initUser / ApplicationHook.getUserId(从登录账号模型直接反射当前登录 uid，与业务回包解耦)的思路，将门禁之前的本人识别改为分级提取明确属于当前登录用户的来源：① loginUserBaseInfo.userId；② myself 本人首页回包；③ 本人首页载荷(combineHandlerVOMap/userBaseInfo/userEnergy)且排除好友页/榜单(friendId/friendRanking/totalDatas/PK)防污染；命中新 uid 走 setter 触发完整切号重置与新号日志重载，账号标签与统计随之切换。纯账号识别与展示层，不改任何发包判据与风控。",
                 @"【账号隔离对齐安卓加固】v6.5.45 参照本地安卓 Sesame 仓库的账号隔离体系(按UID分目录+归属校验+集中重载+账号序号)，对现有 v6.5.44 方案做四项低风险加固(A/B/C/D，不改发包判据与风控)：A 读写归属对齐——仿安卓 ensureLoadedForCurrentUid，日志内存态记录归属 scope，addLog/落盘前校验，切号瞬间旧线程排队的日志也不会写进新号内存态或文件；B 切号每日去重内存态补清——把此前未纳入切号清单的新村/能量雨/多多/游戏中心额外等每日去重缓存集中清零，刻意不动任何风控节流/软降温/进行中并发标记，避免放宽风控或切号瞬间重复发包；C uid 文件名白名单——仿安卓 USER_ID_PATTERN，拼 AntForestPort_<uid>.log 前校验 uid 仅含 [0-9A-Za-z_-]，挡住路径穿越；D 日志账号标签——仿安卓 accountIndex 只增不改序号(账号N)，日志正文加「[账号N]」前缀，不写 uid/昵称，导出分享可辨归属且不泄漏账号信息，时间行仍在前兼容「时间\\n正文」解析。",
@@ -6551,33 +6552,10 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [rightLine.heightAnchor constraintEqualToConstant:2],
     ]];
 
-    // 5. 可折叠的常用开关卡片（保留全部核心开关）
-    UIView *autoIcon = [self iconWithName:@"bag.fill" size:24];
-    UILabel *autoLabel = [[UILabel alloc] init];
-    autoLabel.text = @"自动收取";
-    autoLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    autoLabel.textColor = afInkColor();
-    UILabel *autoDetail = [[UILabel alloc] init];
-    autoDetail.text = @"智能扫描成熟能量并自动拾取";
-    autoDetail.font = [UIFont systemFontOfSize:11.5];
-    autoDetail.textColor = afMutedColor();
-    UIStackView *autoText = [[UIStackView alloc] initWithArrangedSubviews:@[autoLabel, autoDetail]];
-    autoText.axis = UILayoutConstraintAxisVertical; autoText.spacing = 2;
-    UISwitch *autoSwitch = [[UISwitch alloc] init];
-    self.autoSwitch = autoSwitch;
-    autoSwitch.on = ((AntForestManager *)[AntForestManager sharedInstance]).enableAutoCollect;
-    [autoSwitch addTarget:self action:@selector(toggleAutoCollect:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *autoLeading = [[UIStackView alloc] initWithArrangedSubviews:@[autoIcon, autoText]];
-    autoLeading.spacing = 10; autoLeading.alignment = UIStackViewAlignmentCenter;
-    self.statusLabel = [[UILabel alloc] init];
-    self.statusLabel.text = autoSwitch.on ? @"运行中" : @"已关闭";
-    self.statusLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-    self.statusLabel.textColor = [UIColor secondaryLabelColor];
-    UIStackView *autoTrailing = [[UIStackView alloc] initWithArrangedSubviews:@[autoSwitch, self.statusLabel]];
-    autoTrailing.axis = UILayoutConstraintAxisVertical; autoTrailing.alignment = UIStackViewAlignmentCenter; autoTrailing.spacing = 2;
-    [autoTrailing.widthAnchor constraintEqualToConstant:MAX(51.0, afSwitchNativeSize(autoSwitch).width)].active = YES;
-    UIStackView *autoRow = [[UIStackView alloc] initWithArrangedSubviews:@[autoLeading, autoTrailing]];
-    autoRow.alignment = UIStackViewAlignmentCenter; autoRow.distribution = UIStackViewDistributionEqualSpacing; autoRow.translatesAutoresizingMaskIntoConstraints = NO;
+    // 5. v3.4.1: 可折叠常用开关卡片仅保留顶部四列快捷开关未包含的项，
+    //   删除与顶部「偷取能量 / 后台循环」重复的「自动收取」行和「后台循环」开关。
+    self.autoSwitch = nil;
+    self.statusLabel = nil;
 
     UIView *selfIcon = [self iconWithName:@"person.fill" size:24];
     UILabel *selfLabel = [[UILabel alloc] init];
@@ -6624,11 +6602,11 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 
     UIView *loopIcon = [self iconWithName:@"clock.arrow.circlepath" size:24];
     UILabel *loopLabel = [[UILabel alloc] init];
-    loopLabel.text = @"后台循环";
+    loopLabel.text = @"后台循环间隔";
     loopLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     loopLabel.textColor = afInkColor();
     UILabel *loopDetail = [[UILabel alloc] init];
-    loopDetail.text = @"每隔设定分钟自动巡检收能量、照看庄园与任务";
+    loopDetail.text = @"设定自动巡检收能量、照看庄园与任务的分钟间隔";
     loopDetail.font = [UIFont systemFontOfSize:11.5];
     loopDetail.textColor = afMutedColor();
     loopDetail.numberOfLines = 0;
@@ -6642,14 +6620,11 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [intervalButton addTarget:self action:@selector(showIntervalSettings) forControlEvents:UIControlEventTouchUpInside];
     self.intervalButton = intervalButton;
     [self updateIntervalLabel];
-    UISwitch *loopSwitch = [[UISwitch alloc] init];
-    self.loopSwitch = loopSwitch;
-    loopSwitch.on = [AntForestManager sharedInstance].enableBackgroundLoop;
-    [loopSwitch addTarget:self action:@selector(toggleBackgroundLoop:) forControlEvents:UIControlEventValueChanged];
+    self.loopSwitch = nil;
     UIStackView *loopLeading = [[UIStackView alloc] initWithArrangedSubviews:@[loopIcon, loopText]];
     loopLeading.spacing = 10; loopLeading.alignment = UIStackViewAlignmentCenter;
     [intervalButton.widthAnchor constraintEqualToConstant:66].active = YES;
-    UIStackView *loopControls = [[UIStackView alloc] initWithArrangedSubviews:@[intervalButton, loopSwitch]];
+    UIStackView *loopControls = [[UIStackView alloc] initWithArrangedSubviews:@[intervalButton]];
     loopControls.spacing = 8; loopControls.alignment = UIStackViewAlignmentCenter;
     [loopControls setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     [loopControls setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -6661,25 +6636,17 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.hidden = YES;
     self.switchCard = card;
-    UIView *divider0 = [[UIView alloc] init]; divider0.backgroundColor = UIColor.systemGray5Color; divider0.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *divider1 = [[UIView alloc] init]; divider1.backgroundColor = UIColor.systemGray5Color; divider1.translatesAutoresizingMaskIntoConstraints = NO;
     UIView *divider2 = [[UIView alloc] init]; divider2.backgroundColor = UIColor.systemGray5Color; divider2.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:autoRow];
     [card addSubview:selfRow];
     [card addSubview:rainRow];
     [card addSubview:loopRow];
-    [card addSubview:divider0]; [card addSubview:divider1]; [card addSubview:divider2];
+    [card addSubview:divider1]; [card addSubview:divider2];
     [NSLayoutConstraint activateConstraints:@[
-        [autoRow.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
-        [autoRow.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [autoRow.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [autoLeading.trailingAnchor constraintLessThanOrEqualToAnchor:autoTrailing.leadingAnchor constant:-8],
-        [selfRow.topAnchor constraintEqualToAnchor:autoRow.bottomAnchor constant:10],
+        [selfRow.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
         [selfRow.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
         [selfRow.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
         [selfLeading.trailingAnchor constraintLessThanOrEqualToAnchor:selfSwitch.leadingAnchor constant:-8],
-        [divider0.topAnchor constraintEqualToAnchor:selfRow.topAnchor constant:-5],
-        [divider0.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14], [divider0.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14], [divider0.heightAnchor constraintEqualToConstant:1],
         [rainRow.topAnchor constraintEqualToAnchor:selfRow.bottomAnchor constant:10],
         [rainRow.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
         [rainRow.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
@@ -8535,7 +8502,7 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
 
     NSArray<NSDictionary *> *sections = @[
         @{@"title": @"总控与调度", @"icon": @"power", @"body": @"【全局自动化】主面板左上角电源按钮，是最外层总开关；关掉后包括收取、后台循环、定时任务与真后台保活全部停止；开启时有提示反馈。\n\n【任务总闸】控制 12 项日常任务整体（默认开启，保持原有行为）；关着时这些任务一律不发请求。设置页顶部提示卡会变成橙色，点一下直接开启；主面板四列开关第二列也能开关。\n\n【三道门】全局自动化、任务总闸、静默时段三段是“与”的关系，任何一道关着任务都不动。\n\n【静默时段】共三段，可分别开关与设置起止时刻，支持跨午夜。静默期间任务域暂停，但森林收能量、收取本人能量、定时收取、蹲点秒收、好友浇水、自动复活、步数模拟不受影响。\n\n【夜间降频】00:35–06:50 降低频率：好友扫描约 30 分钟一轮、庄园巡检 45 分钟一轮；定时与蹲点抢收、收自己能量不受影响，可在设置页单独关闭。\n\n【定时关闭全局自动化】默认 23:00（可改），到点自动关闭全局开关并停真后台，不会自动恢复。\n\n【定时关闭真后台】在「常驻后台与真后台状态」里设置独立时刻，到点只停保活，不改全局开关。"},
-        @{@"title": @"主面板与四列开关", @"icon": @"square.grid.2x2.fill", @"body": @"【四列开关】偷取能量（自动收取）、任务总闸、定时关闭、后台循环。长按任意一列的图标/标题/说明会弹出气泡说明；点定时关闭列可改关闭时刻。\n\n【常用开关】中间「常用开关」胶囊可展开四行详细开关（自动收取、收取自己能量、自动能量雨、后台循环）；展开时半屏会自动加高避免挤压，收起恢复半屏。\n\n【后台循环间隔】点击「常用开关」中「后台循环」行内的分钟按钮可改循环间隔（1～60 分钟，默认 5 分钟）。\n\n【日志】面板顶部显示今日/累计收取；右上角按钮依次为清空、复制当前可见日志与设置、手动浇水、立即扫描、功能设置。\n\n【日志分类】森林/庄园/海洋/农场/任务/系统六类，点分类只显示该类，再点一次取消；长按某个分类直接复制该类全部日志。\n\n【返回最新】上翻历史日志后，日志区右上角出现「返回最新」，有新日志时显示未读数；新日志会高亮。\n\n【清空管理】清空按钮里可以设置日志保留条数（100–1000，默认 200）、按分类清理、单独清理统计或抓包记录；清空日志后会刷新当前 H5 页面。\n\n【状态同步】面板顶部四列开关与展开后的常用开关控制同一状态（自动收取 / 后台循环），任一处切换另一处会同步更新。"},
+        @{@"title": @"主面板与四列开关", @"icon": @"square.grid.2x2.fill", @"body": @"【四列开关】偷取能量（自动收取）、任务总闸、定时关闭、后台循环。长按任意一列的图标/标题/说明会弹出气泡说明；点定时关闭列可改关闭时刻。\n\n【常用开关】中间「常用开关」胶囊可展开三行详细开关（收取自己能量、自动能量雨、后台循环间隔），不含与顶部四列重复的「自动收取」「后台循环」开关；展开时半屏会自动加高避免挤压，收起恢复半屏。\n\n【后台循环间隔】点击「常用开关」中「后台循环间隔」行内的分钟按钮可改循环间隔（1～60 分钟，默认 5 分钟）。\n\n【日志】面板顶部显示今日/累计收取；右上角按钮依次为清空、复制当前可见日志与设置、手动浇水、立即扫描、功能设置。\n\n【日志分类】森林/庄园/海洋/农场/任务/系统六类，点分类只显示该类，再点一次取消；长按某个分类直接复制该类全部日志。\n\n【返回最新】上翻历史日志后，日志区右上角出现「返回最新」，有新日志时显示未读数；新日志会高亮。\n\n【清空管理】清空按钮里可以设置日志保留条数（100–1000，默认 200）、按分类清理、单独清理统计或抓包记录；清空日志后会刷新当前 H5 页面。"},
         @{@"title": @"悬浮绿叶与常驻后台", @"icon": @"leaf.fill", @"body": @"【悬浮绿叶】绿叶挂在支付宝当前主窗口上，不随页面切换丢失；按住拖动可移动位置，松手自动吸附最近一侧并记住位置；静置约 2 秒自动贴边缩成竖把手，点一下或向内拖动可展开。\n\n【单击】打开/折叠收取记录面板（半屏）。\n\n【长按约 0.8 秒】开启或取消常驻后台，开启后绿叶右上角显示绿色圆点。\n\n【双击隐藏】双击绿叶可隐藏，边缘留下小圆点，点小圆点恢复。\n\n【常驻后台】使用 3 段静音 WAV 循环轮播，带音频中断续播、播放器重建、播完检查与 2 秒心跳；「常驻后台与真后台状态」页可查看 UIBackgroundModes、音频会话、播放器状态、后台心跳与持久化保活标志，并可手动自检、重建播放器、执行定时关闭检查。"},
         @{@"title": @"任务与账号缓存", @"icon": @"checklist", @"body": @"【蚂蚁庄园设置】可设自动雇佣开关、雇佣数量（1–2 只）、雇佣模式（名单优先/仅指定名单/好友榜优先）、最低饲料存量门槛（0 为不限制）；指定好友名单按选择顺序依次探测，失败自动下一位，按模式决定是否回退好友榜。\n\n【自动复活设置】顶部可开关自动复活，并可设生效时段（默认 06:00–23:59，支持跨午夜）与每日上限（3/6/10/15/20，默认 6 位）；到上限当天停止、次日归零。\n\n【1V1 能量挑战】检测到未开启时每天自动调用 updateUserConfig 开启一次；检测到待领奖励自动领取。\n\n【好友缓存按账号隔离】好友昵称、能量球和排行榜缓存按账号分开保存并自动迁移旧数据；设置页可清空当前账号的浇水/能量雨好友缓存与勾选名单（保留浇水次数记录）。\n\n【风控冷却】森林与庄园独立冷却，设置页可点开查看并手动解除，也可一键复制冷却排查文本。\n\n【设置页交互】长按任意卡片会弹出该卡片说明；长按并拖动可调整卡片顺序（靠近上下边缘会自动滚动），松手自动保存；顶部提示卡可点按（总闸关闭时点它直接开启，否则打开本页说明）。\n\n【任务执行顺序】设置页「任务执行顺序」页可拖动 13 个日常模块的先后，越靠上越先跑，下一轮生效，支持恢复默认；只调先后，不加快频率、不改发包判据。\n\n【定时收取】自动收取关闭时，若定时收取开启，到点只收取本人能量。"},
         @{@"title": @"手动操作与更新日志", @"icon": @"hand.tap.fill", @"body": @"【手动操作面板】在设置页进入，可一键立即收好友能量、收自己能量、按已选好友浇水、执行蚂蚁庄园体检、执行蚂蚁新村自动化、拉取领奖励/寻宝任务、检查 1V1 奖励、执行神奇海洋监控。\n\n【更新日志】设置页右上角「更新日志」记录每个版本的更新内容；每次更新都会同步写入。"},
