@@ -1960,89 +1960,6 @@ static void afRunMemberWelfareSign6527(void) { afRunMemberSubTask6527(@"WelfareS
 static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTask",  @"afEnableMemberSesameTask6527",  @"芝麻粒任务",   AFMemberSesameTaskScript6527(),  @"__afMemberSesameTask6527",  @"芝麻粒任务"); }
 static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
 
-// ---- v6.5.54 福利金签到只读诊断（临时版，验证后整块删除）----
-// 严格只读：只用与业务脚本完全相同的参数发 signCalendarQuery 查日历，绝不发 signApply（签到写操作）。
-// 递归 shape dump（加宽到6层/30键/80字，沿用6535套路）+ 递归命中 todaySign/signApplyDone 节点，定位真实层级与字段。
-static BOOL afWelfareSignDiagRan6554(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afWelfareSignDiagRan6554"];
-}
-static NSString *AFWelfareSignDiagScript6554(void) {
-    return @"(function(){try{"
-           @"var B=window.AlipayJSBridge,K='__afWelfareSignDiag6554',out={done:0};"
-           @"function save(){try{var j=JSON.stringify(out);localStorage.setItem(K,j);}catch(e){}try{var m={};try{m=JSON.parse(window.name||'{}')||{};}catch(_){m={};}m[K]=out;window.name=JSON.stringify(m);}catch(e){}}save();"
-           @"if(!B||!B.call){out.done=1;out.err='NO_BRIDGE';save();return;}"
-           @"function shape(o,d,lim){"
-           @"if(o===null||o===undefined)return String(o);"
-           @"if(typeof o!=='object'){var s=String(o),L=s.length;if(L>80)s=s.substring(0,80)+'..('+L+')';return typeof o+':'+s;}"
-           @"var ks=Object.keys(o);"
-           @"if(Object.prototype.toString.call(o)==='[object Array]'){if(!o.length)return '[]';return '['+o.length+']0:'+shape(o[0],d+1,lim);}"
-           @"if(d>=lim)return '{'+ks.join(',')+'}';"
-           @"var ps=[];for(var i=0;i<ks.length&&i<30;i++){ps.push(ks[i]+'='+shape(o[ks[i]],d+1,lim));}"
-           @"return '{'+ps.join('|')+'}';}"
-           @"var O='com.alipay.loanpromoweb.member.play.signinPlay';"
-           @"B.call('rpc',{operationType:O,showError:false,showLoading:false,headers:{},requestData:[{channel:'miniApp',needMultiple:false,operation:'signCalendarQuery',playId:'PLAY100177545',size:7}],appName:'',getResponse:true},"
-           @"function(r){try{if(typeof r==='string'){try{r=JSON.parse(r);}catch(e){}}"
-           @"var rd=(r&&r.resData&&typeof r.resData==='object')?r.resData:r;"
-           @"out.top=(r&&typeof r==='object')?Object.keys(r).join(','):'';"
-           @"out.rc=String((rd&&rd.resultCode)||(r&&r.resultCode)||'');"
-           @"out.success=String((rd&&rd.success)||(r&&r.success)||'');"
-           @"out.shape=shape(rd,0,6);"
-           @"out.hits=[];"
-           @"function walk(o,p,d){if(!o||typeof o!=='object'||d>6||out.hits.length>=12)return;"
-           @"var ks=Object.keys(o);if((p.indexOf('todaySign')>=0||p.indexOf('signApplyDone')>=0||p.indexOf('signCalendar')>=0)&&ks.length){out.hits.push(p+'='+shape(o,0,4));}"
-           @"for(var i=0;i<ks.length;i++){var k=ks[i],v=o[k];if(v&&typeof v==='object')walk(v,p?p+'.'+k:k,d+1);else if(k.indexOf('signApplyDone')>=0||k.indexOf('todaySign')>=0)out.hits.push((p?p+'.'+k:k)+'='+String(v));}}"
-           @"walk(rd,'',0);"
-           @"}catch(e){out.err=String(e&&e.message);}"
-           @"out.done=1;save();});"
-           @"setTimeout(function(){if(!out.done){out.done=1;out.timeout=1;save();}},12000);"
-           @"}catch(e){try{localStorage.setItem(K,JSON.stringify({done:1,err:String(e&&e.message)}));}catch(_){}}})()";
-}
-static void afRunWelfareSignDiag6554(void) {
-    if (afWelfareSignDiagRan6554()) return; // 全局一次性
-    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
-    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
-    id controller = findAnyForestController();
-    if (!controller) return;
-    id webView = findWebViewInController(controller);
-    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
-    if (!webView || ![webView respondsToSelector:evalSel]) return;
-    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"afWelfareSignDiagRan6554"]; // 找到 webView 才占用
-    NSString *js = AFWelfareSignDiagScript6554();
-    @try {
-        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
-    } @catch (NSException *e) {}
-    __weak id weakWV = webView;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        id wv = weakWV;
-        if (!wv || ![wv respondsToSelector:evalSel]) return;
-        NSString *readJs = @"(function(){try{var v='NONE';try{var m=JSON.parse(window.name||'{}');v=m['__afWelfareSignDiag6554']?JSON.stringify(m['__afWelfareSignDiag6554']):'NONE';}catch(_){}if(v==='NONE'){try{v=localStorage.getItem('__afWelfareSignDiag6554')||'NONE';}catch(_){}}return v;}catch(e){return 'ERR';}})()";
-        @try {
-            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
-                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                NSData *data = [raw dataUsingEncoding:NSUTF8StringEncoding];
-                NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-                if (![jo isKindOfClass:NSDictionary.class] || [jo[@"done"] integerValue] != 1) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍福利金签到诊断6554 · 回读未完成（raw=%@）", [raw substringToIndex:MIN(raw.length, 60)]]];
-                    return;
-                }
-                NSString *shape = jo[@"shape"] ?: @"";
-                if (shape.length > 1600) shape = [shape substringToIndex:1600];
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍福利金签到诊断6554 [查询] rc=%@ success=%@ top=%@", jo[@"rc"] ?: @"", jo[@"success"] ?: @"", jo[@"top"] ?: @""]];
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍福利金签到诊断6554 [shape] %@", shape]];
-                NSArray *hits = jo[@"hits"];
-                if ([hits isKindOfClass:NSArray.class]) {
-                    for (id h in hits) {
-                        NSString *hs = [NSString stringWithFormat:@"%@", h];
-                        if (hs.length > 400) hs = [hs substringToIndex:400];
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"🔍福利金签到诊断6554 [命中] %@", hs]];
-                    }
-                }
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"✅福利金签到诊断6554 完成（timeout=%@ err=%@）", jo[@"timeout"] ?: @"0", jo[@"err"] ?: @"无"]];
-            });
-        } @catch (NSException *e) {}
-    });
-}
-
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
@@ -4811,7 +4728,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
-                @"【回退独立定时器让路+庄园喂养只读诊断】v6.5.55：① 按用户要求回退 v6.5.49「轻量加固」——删除 afSerialRoutineRunning6549 只读运行态出口及其在 PortEntry 6 个 afRun* 独立定时器、2 个无纸化阅读定时器、v6.5.54 福利金签到诊断共 9 处串行链让路判断，独立定时器恢复各自错峰+三件套门禁+软风控冷却+UID 日期去重的原设计（纯回退调度让路，不改任何发包判据/风控）；② 针对真机反馈「首页小鸡喂养与召回没成功、小鸡仍饿着」，加一段严格只读的庄园喂养诊断（临时版，验证后删）：按 tag 独立 60 秒节流记录体检入口门禁、enterFarm 回包判据全分量（盆内/倒计时/背包/睡眠/进食态/余粮/isEating/睡眠暂停/投喂间隔/退避）与投喂回包成功拒收，不额外发包、不改任何判据/门禁/去重/风控，用于据真机回包定位根因后再精准修判据。",
+                @"【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55：① 按用户要求回退 v6.5.49「轻量加固」——删除 afSerialRoutineRunning6549 只读运行态出口及其在 PortEntry 6 个 afRun* 独立定时器、2 个无纸化阅读定时器共 8 处串行链让路判断，独立定时器恢复各自错峰+三件套门禁+软风控冷却+UID 日期去重原设计（纯回退调度让路，不改任何发包判据/风控）；② 福利金签到只读诊断完成并整块删除：真机回包确认 signCalendarQuery 返回服务端 BizError 20004301「签到异常,小程序无可用奖品或预算不足」（success=false），非插件判据问题、属活动预算不可用，按约定删除临时诊断代码与 52s/300s 调度；③ 看板 #full 完成标志优先于回包进度计数——修「AI摸鱼已全部摸完但状态仍显示部分」：allTaskList 中需手动交互的任务未被计为 done 时进度字典 done<total 会把已置位 #full 的模块降级为部分，现仅在无 #full 标志时才用进度判部分态，已 ✓ 的不再降级（纯展示记账，不改发包判据/风控）；④ 针对真机反馈「首页小鸡喂养与召回没成功、小鸡仍饿着」，加一段严格只读的庄园喂养诊断（临时版，验证后删）：按 tag 独立 60 秒节流记录体检入口门禁、enterFarm 回包判据全分量（盆内/倒计时/背包/睡眠/进食态/余粮/isEating/睡眠暂停/投喂间隔/退避）与投喂回包成功拒收，不额外发包、不改任何判据/门禁/去重/风控，用于据真机回包定位根因后再精准修判据。",
                 @"【看板完成标志补齐·无纸化阅读与新村】v6.5.54：修复无纸化阅读今日已满额 150/150 g、看板仍显示「部分」的问题——根因是完成标志表 afDailyFullPhrases6543 里登记「无纸化阅读 · 今日已完成」，而实际满额日志为「无纸化阅读 · 今日已满额 … g（服务端已打满，无需再读）」（含「今日已完成」的那条只在下次 startWithAuthCode 入口且 doneToday 为真时才打，本轮跑满不会触发），导致 #full 永不置位；现补「无纸化阅读 · 今日已满额」完成标志。同类排查 15 项后仅蚂蚁新村还有标志偏窄问题（仅认贴罚单子流程完成），补一条保守终态日志「蚂蚁新村 · 今日加速产币任务已全部完成」——仅当服务端回包里已无任何「可自动完成但仍 TODO」的有效任务时才打，宁可不打也不误报，并加入完成标志表。纯展示记账，不改任何发包判据、成功判据、领奖逻辑与风控。",
                 @"【福利金签到只读诊断·临时版】v6.5.54：为定位网商福利金签到长期报「未成功（rc=）」的根因，一次性只读诊断 signCalendarQuery 原始回包结构。从森林首页 webView 注入与业务脚本完全同参的 signCalendarQuery（operationType=com.alipay.loanpromoweb.member.play.signinPlay，playId=PLAY100177545），递归 shape dump（深度6/每层30键/字符串80字，沿用6535加宽套路）+ 递归命中 todaySign/signApplyDone 节点，查明 todaySignInfo 真实层级与字段。严格只读——绝不发 signApply（签到写操作），不签到/不领奖/不下单/不消耗；三件套门禁+软风控冷却+串行链让路+全局一次性flag，结果双写localStorage+window.name跨源保留，单轮15秒回读不重试（防风控）+12秒超时兜底，52秒错峰注入避开现有全部时点，日志前缀「🔍福利金签到诊断6554」。拿到结构后定位判据，验证后整块删除本临时诊断代码。不改任何现有功能判据、开关、门禁与风控。",
                 @"【全局总开关补齐首页领奖事件链门禁】v6.5.53 修复「全局自动化总开关已关闭、进蚂蚁森林首页仍刷领奖励日志并发包」的问题：总开关 setGlobalAutomationEnabled:NO 只停了定时器与带 afAutomationBaseGateOpen 的入口，但「进首页 → Bridge 就绪 → startSilentRewardContext → queryVitalityTaskList → 回包执行能量签到/领奖」这条首页事件链只判断分项开关 enableAutoRewardTasks，漏接总开关，导致总关关闭后每次进首页仍跑领奖励签到。现五处补 enableGlobalAutomation 门禁：① PortEntry 首页触发门槛；② startSilentRewardContext（堵后台探针路径）；③ 领奖页 URL 入口；④ queryVitalityTaskListWithForce（收口全部查询发包）；⑤ handleVitalityTaskListResponse 与 executeNextVitalityTask（被动回包不刷日志/规划，关总开关时清空遗留队列）。纯收紧门禁，不改任何发包判据、成功判据与风控，首页跳转 hook 全部先调原实现、不拦截导航，门禁加在触发条件处不写 ForestHomeStartKey，不会锁死首页跳转。",
@@ -9466,7 +9383,11 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
             NSInteger pDone = [p[@"done"] integerValue];
             NSInteger pTotal = [p[@"total"] integerValue];
             if (pTotal > 0) {
-                if (pDone >= pTotal) {
+                // v6.5.55: 明确的「全部完成」日志标志(#full)优先于回包进度计数——
+                //   AI摸鱼次数已全部摸完/任务已全部完成，但 allTaskList 里若有需手动交互的任务未被计为 done，
+                //   进度字典 done<total 会把已置位 #full 的模块错误降级为「部分」（如摸鱼 12/14）。
+                //   仅在尚无 #full 标志时才用进度判定部分态，已 ✓ 的不再降级。纯展示记账，不改任何发包判据/风控。
+                if (pDone >= pTotal || full) {
                     state = 3;
                 } else {
                     state = 2;
@@ -11432,10 +11353,6 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(38 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberSesameTask6527(); });
         [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunMemberWelfareTask6527(); }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(42 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunMemberWelfareTask6527(); });
-        // v6.5.54: 福利金签到只读诊断（临时版，验证后整块删除）——只发 signCalendarQuery 查结构，绝不发 signApply。
-        //   52秒错峰避开现有 8/12/18/20/25/30/32/34/36/38/40/42/44/46/48/50s，300s 兜底，内部一次性 flag 只跑一次。
-        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunWelfareSignDiag6554(); }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(52 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunWelfareSignDiag6554(); });
         // v6.5.5: 无纸化阅读网络层嗅探 hook——从阅读小程序真实发出的请求里抓登录态（正式修复，保留）
         installBookReadNetworkHook655();
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
