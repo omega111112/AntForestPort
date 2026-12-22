@@ -140,6 +140,33 @@ static NSArray<NSString *> *afDailyDoneKeywords6518(void) {
 static NSString *afDailyDoneKey6518(NSString *day) {
     return afStatsScopedKey([NSString stringWithFormat:@"afDailyDone6518_%@", day.length ? day : @""]);
 }
+// v6.5.43: 15 项「全部完成」精确日志标志（对齐薛宇航 3.3.2 四态看板 ✓/部分/待跑/关闭）。
+//   每项 @[runKw, donePhrase...]，命中任一 donePhrase 才在旁路标记里追加 [kw#full]=YES。
+//   纯展示记账：日志正文零改动、不发包、不改任何调度/发包判据与风控。
+static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
+    static NSArray *p = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        p = @[
+            @[@"能量雨", @"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次"],
+            @[@"打地鼠", @"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功"],
+            @[@"蚂蚁庄园", @"蚂蚁庄园：当前有效饲料任务已全部完成"],
+            @[@"芭芭农场", @"芭芭农场：当前有效肥料任务已全部完成", @"芭芭农场：当前所有任务奖励已全部领取完毕"],
+            @[@"金豆", @"金豆夺宝：当前有效支金豆任务已全部完成"],
+            @[@"保护地", @"新版保护地：当前所有任务奖励已全部领取完毕"],
+            @[@"海洋", @"神奇海洋：当前有效海洋任务已全部完成", @"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"],
+            @[@"物种", @"神奇物种：今日免费抽卡机会已全部用完"],
+            @[@"领奖励", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"],
+            @[@"摸鱼", @"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕"],
+            @[@"光盘", @"光盘行动：今日已完成光盘打卡"],
+            @[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完"],
+            @[@"无纸化阅读", @"无纸化阅读 · 今日已完成"],
+            @[@"捐蛋", @"捐蛋成功·已核实", @"今日已捐蛋(成功)"],
+            @[@"捐步", @"捐步成功", @"今日已捐步(成功)"],
+        ];
+    });
+    return p;
+}
 static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
     if (!cleanMessage.length) return;
     NSString *body = cleanMessage;
@@ -155,6 +182,18 @@ static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
         if (![marks[kw] boolValue] && [body containsString:kw]) {
             marks[kw] = @(YES);
             changed = YES;
+        }
+    }
+    // v6.5.43: 同步打「全部完成」标记（kw#full），供看板四态区分 ✓ / 部分
+    for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
+        NSString *kw = row[0];
+        if (![body containsString:kw]) continue;
+        for (NSUInteger i = 1; i < row.count; i++) {
+            if ([body containsString:row[i]]) {
+                NSString *fk = [kw stringByAppendingString:@"#full"];
+                if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
+                break;
+            }
         }
     }
     if (changed) [d setObject:marks forKey:key];

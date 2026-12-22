@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.42"
+#define AF_VERSION_TAG  @"v6.5.43"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4717,6 +4717,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【日常任务看板对齐薛版四态】v6.5.43 按薛宇航 3.3.2 的 AFRoutineStatusPanel 四态语义重做看板：原来 addLog 只要日志正文出现模块名即打钩（如农场出现「正在拉取肥料任务」就显示已完成，导致实际未跑完却 15/15 全满）。现改为四态：✓完成(出现该项精确「全部完成」日志标志，如农场「当前有效肥料任务已全部完成」/「当前所有任务奖励已全部领取完毕」)、部分(今日有执行日志但未出现完成标志)、待跑(开关开但今日无日志)、关闭(对应模块开关关)。15 项逐项核对完成标志与开关映射（农场以 enableAutoFarmTasks+三件套门禁为准，金豆仅联动），旁路标记按 UID+日期隔离追加 [kw#full]，纯展示记账、日志正文零改动、不发包、不改任何调度/发包判据与风控。",
+                @"【修复设置页误命中VPN根类日志】v6.5.43 修复进入设置页后日志出现「命中[VPN] 根类=...」的误报：根因是 v5.1.86 的插件自有界面白名单只认 AntForest 前缀，而 v6.5.38/41 新增的 AFSettingsDirectoryController6541 / AFTaskOrderController6538 是 AF 前缀，导致分组目录页「工具与维护 / VPN弹窗」文案穿透进支付宝 VPN 风控弹窗扫描，误记日志并写入 3 分钟软降温(若开启自动关闭还可能误点按钮)。双层修复：① 类白名单补 AF 前缀插件控制器；② 文案排除串补「工具与维护/VPN弹窗/按功能分组/全部设置（原完整列表）/任务执行顺序」，覆盖视图提升到 window 顶层容器的场景。真实 VPN/代理/风控拦截页识别与软降温口径零改动，不改任何发包判据与风控。",
                 @"【设置页去数字编号与分组页拖拽】v6.5.42 按用户反馈调整分组目录：① 去掉 7 个分组入口及「全部设置」前的 1.~8. 数字编号，标题更清爽；② 修复「进分组后开关长按拖不动」——v6.5.41 分组模式直接 return 不挂长按手势，现改为分组页也支持组内长按拖拽排序，复用 v6.5.38/40 的覆盖层手势与冻结槽位机制(allowableMovement=CGFLOAT_MAX、边缘自动滚动、短按弹说明)；③ 严格禁止跨组拖拽、只允许同组内换位：命中目标槽卡片与拖动卡片不同组即忽略换位，全部设置页历史顺序按组块稳定归位，分组页保存时以全局顺序为基准仅替换本组原有槽位、其余 6 组原样保留，重进分组页按已保存全局顺序恢复本组相对顺序；④ 修复 v6.5.39 每次进入设置页无条件清理 AFSettingsOrderKeys 导致上次拖拽顺序丢失的问题，改为仅首次升级清理一次旧顺序。纯 UI 层，不改任何发包判据与风控。",
                 @"【设置页分组目录】v6.5.41 参考安卓仓库 ModelGroup 多级分组设计，把原来 53 项一长条改为分组目录：首页 7 个分组入口（总控与节奏/森林与好友/庄园与农场/海洋与物种/会员与芝麻/公益与扩展/工具与维护）+ 1 个「全部设置（原完整列表）」入口；点进某组只加载该组卡片，运行时失效卡片级约束并按组重建链式约束，原始 53 行约束链源码不动。全部入口保留原有长按拖拽排序与任务执行顺序页。纯 UI 分组，不改任何发包判据与风控。",
                 @"【长按拖不动与顺序页把手修复】v6.5.40 修复两处 UI 问题：① 设置页卡片长按没反应/拖不动——v6.5.38 重写时漏设 UILongPressGestureRecognizer.allowableMovement(默认仅 10pt，手指稍一拖动即 Failed，根本进不了 StateBegan)，补回 CGFLOAT_MAX，并按薛宇航3.3.2补 gestureRecognizerShouldBegin 与 shouldReceiveTouch 精细管控(仅卡片区起手、不干扰开关短按)；② 任务执行顺序页右侧无拖动把手——漏设 tableView.editing=YES(系统原生 reorder 把手只在编辑模式显示)，补上后配合 editingStyle=None 与不缩进，只出右侧三横线把手。均为纯 UI 修复，不改任何发包判据与风控。",
@@ -9270,6 +9272,41 @@ static UIView *afDailyChip6514(NSString *title, BOOL on, BOOL showCheck) {
     ]];
     return chip;
 }
+// v6.5.43: 对齐薛宇航 3.3.2 四态看板 chip（✓完成 / 部分 / 待跑 / 关闭）
+//   state: 0=关闭 1=待跑 2=部分 3=已完成
+static UIView *afDailyChipState6543(NSString *title, NSInteger state) {
+    UIColor *bg = nil, *fg = nil;
+    NSString *suffix = nil;
+    if (state == 3) {
+        bg = afThemeColor(0xE3F6ED, 1.0); fg = afThemeColor(0x1E9E73, 1.0); suffix = @"✓";
+    } else if (state == 2) {
+        bg = afThemeColor(0xFFF2DE, 1.0); fg = afThemeColor(0xC67A1E, 1.0); suffix = @"部分";
+    } else if (state == 1) {
+        bg = afThemeColor(0xEFF1F3, 1.0); fg = afMutedColor(); suffix = @"待跑";
+    } else {
+        bg = afThemeColor(0xF5F6F7, 1.0); fg = afThemeColor(0xAAB2BA, 1.0); suffix = @"关闭";
+    }
+    UIView *chip = [[UIView alloc] init];
+    chip.backgroundColor = bg;
+    chip.layer.cornerRadius = 8;
+    chip.layer.masksToBounds = YES;
+    chip.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *l = [[UILabel alloc] init];
+    l.text = [NSString stringWithFormat:@"%@ %@", title, suffix];
+    l.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    l.textColor = fg;
+    l.textAlignment = NSTextAlignmentCenter;
+    l.translatesAutoresizingMaskIntoConstraints = NO;
+    [chip addSubview:l];
+    [NSLayoutConstraint activateConstraints:@[
+        [l.topAnchor constraintEqualToAnchor:chip.topAnchor constant:6],
+        [l.bottomAnchor constraintEqualToAnchor:chip.bottomAnchor constant:-6],
+        [l.leadingAnchor constraintEqualToAnchor:chip.leadingAnchor constant:3],
+        [l.trailingAnchor constraintEqualToAnchor:chip.trailingAnchor constant:-3],
+        [chip.heightAnchor constraintEqualToConstant:34],
+    ]];
+    return chip;
+}
 // 依据当天运行日志判定 15 项日常任务今日是否跑过（v6.5.14 新增 无纸化阅读/捐蛋/捐步）。
 // v6.5.18: 改读按 UID+日期隔离的旁路标记（addLog 写日志时同步打标），切号不再串号；日志正文零改动。
 static NSArray<NSDictionary *> *afDailyTaskItems(void) {
@@ -9299,26 +9336,50 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
         return [doneMap[kw] boolValue];
     };
+    // v6.5.43: 四态看板（对齐薛宇航 3.3.2）——每项 [显示名, runKw, 开关键]
+    //   state: 0=关闭(模块开关关) 1=待跑(开关开但今日无日志) 2=部分(跑过但未全完成) 3=已完成(出现全部完成标志)
     NSArray<NSArray<NSString *> *> *defs = @[
-        @[@"能量雨",     @"能量雨"],
-        @[@"打地鼠",     @"打地鼠"],
-        @[@"庄园",       @"蚂蚁庄园"],
-        @[@"农场",       @"芭芭农场"],
-        @[@"金豆",       @"金豆"],
-        @[@"保护地",     @"保护地"],
-        @[@"海洋",       @"海洋"],
-        @[@"物种",       @"物种"],
-        @[@"领奖励",     @"领奖励"],
-        @[@"摸鱼",       @"摸鱼"],
-        @[@"光盘",       @"光盘"],
-        @[@"新村",       @"蚂蚁新村"],
-        @[@"无纸化阅读", @"无纸化阅读"], // v6.5.14 新增
-        @[@"捐蛋",       @"捐蛋"],       // v6.5.14 新增
-        @[@"捐步",       @"捐步"],       // v6.5.14 新增
+        @[@"能量雨",     @"能量雨",     @"enableAutoRain"],
+        @[@"打地鼠",     @"打地鼠",     @"enableAutoEarn"],
+        @[@"庄园",       @"蚂蚁庄园",   @"enableAutoManor"],
+        @[@"农场",       @"芭芭农场",   @"enableAutoFarmTasks"],
+        @[@"金豆",       @"金豆",       @"enableAutoGoldenBean"],
+        @[@"保护地",     @"保护地",     @"enableAutoPatrolNew"],
+        @[@"海洋",       @"海洋",       @"enableAutoOceanTasks"],
+        @[@"物种",       @"物种",       @"enableAutoDodoTasks"],
+        @[@"领奖励",     @"领奖励",     @"enableAutoRewardTasks"],
+        @[@"摸鱼",       @"摸鱼",       @"enableAutoAIFish"],
+        @[@"光盘",       @"光盘",       @"enableAutoEcoLife"],
+        @[@"新村",       @"蚂蚁新村",   @"enableAutoAntVillage"],
+        @[@"无纸化阅读", @"无纸化阅读", @"enableBookRead"],
+        @[@"捐蛋",       @"捐蛋",       @"afEnableDonate61"],
+        @[@"捐步",       @"捐步",       @"afEnableDonate61"],
     ];
+    BOOL (^switchOn)(NSString *) = ^BOOL(NSString *k) {
+        if ([k isEqualToString:@"enableAutoRain"]) return mgr.enableAutoRain;
+        if ([k isEqualToString:@"enableAutoEarn"]) return mgr.enableAutoEarn;
+        if ([k isEqualToString:@"enableAutoManor"]) return mgr.enableAutoManor;
+        if ([k isEqualToString:@"enableAutoFarmTasks"]) return mgr.enableAutoFarmTasks;
+        if ([k isEqualToString:@"enableAutoGoldenBean"]) return mgr.enableAutoGoldenBean;
+        if ([k isEqualToString:@"enableAutoPatrolNew"]) return mgr.enableAutoPatrolNew;
+        if ([k isEqualToString:@"enableAutoOceanTasks"]) return mgr.enableAutoOceanTasks;
+        if ([k isEqualToString:@"enableAutoDodoTasks"]) return mgr.enableAutoDodoTasks;
+        if ([k isEqualToString:@"enableAutoRewardTasks"]) return mgr.enableAutoRewardTasks;
+        if ([k isEqualToString:@"enableAutoAIFish"]) return mgr.enableAutoAIFish;
+        if ([k isEqualToString:@"enableAutoEcoLife"]) return mgr.enableAutoEcoLife;
+        if ([k isEqualToString:@"enableAutoAntVillage"]) return mgr.enableAutoAntVillage;
+        if ([k isEqualToString:@"enableBookRead"]) return [[NSUserDefaults standardUserDefaults] boolForKey:@"enableBookRead"];
+        if ([k isEqualToString:@"afEnableDonate61"]) return afDonateOn61();
+        return YES;
+    };
     NSMutableArray *items = [NSMutableArray array];
-    for (NSArray<NSString *> *pair in defs) {
-        [items addObject:@{@"name": pair[0], @"done": @(didRun(pair[1]))}];
+    for (NSArray<NSString *> *row in defs) {
+        NSString *kw = row[1];
+        BOOL on = switchOn(row[2]);
+        BOOL ran = didRun(kw);
+        BOOL full = [doneMap[[kw stringByAppendingString:@"#full"]] boolValue];
+        NSInteger state = !on ? 0 : (full ? 3 : (ran ? 2 : 1));
+        [items addObject:@{@"name": row[0], @"state": @(state), @"done": @(state == 3)}];
     }
     return items;
 }
@@ -9326,19 +9387,25 @@ static NSString *afDailyTaskStatusText(void) {
     AntForestManager *mgr = AntForestManager.sharedInstance;
     NSString *today = afDailyTaskTodayString640();
     NSArray<NSDictionary *> *items = afDailyTaskItems();
-    NSInteger doneCount = 0;
+    NSInteger doneCount = 0, partialCount = 0, pendingCount = 0, closedCount = 0;
     NSMutableString *taskLines = [NSMutableString string];
     for (NSDictionary *it in items) {
-        BOOL done = [it[@"done"] boolValue];
-        if (done) doneCount++;
-        [taskLines appendFormat:@"  %@ %@\n", it[@"name"], done ? @"✓" : @"—"];
+        NSInteger st = [it[@"state"] integerValue];
+        if (st == 3) doneCount++;
+        else if (st == 2) partialCount++;
+        else if (st == 1) pendingCount++;
+        else closedCount++;
+        NSString *mark = st == 3 ? @"✓" : (st == 2 ? @"部分" : (st == 1 ? @"待跑" : @"关闭"));
+        [taskLines appendFormat:@"  %@ %@\n", it[@"name"], mark];
     }
     NSString * (^onOff)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
     NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
     NSString *timeText = times.count ? [times componentsJoinedByString:@"、"] : @"未设置";
     NSMutableString *text = [NSMutableString string];
     [text appendFormat:@"日常任务状态（%@）\n", today];
-    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项\n\n", (long)doneCount, (long)items.count];
+    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项（部分 %ld · 待跑 %ld · 关闭 %ld）\n",
+        (long)doneCount, (long)items.count, (long)partialCount, (long)pendingCount, (long)closedCount];
+    [text appendString:@"说明：✓=出现全部完成日志；部分=已跑但未全完成；待跑=今日无日志；关闭=对应开关关\n\n"];
     [text appendString:@"【今日任务完成情况】\n"];
     [text appendString:taskLines];
     [text appendString:@"\n【能量】\n"];
@@ -9405,7 +9472,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
 
     // 1. 小标题 + 15 项任务 chip（3 列网格，完成后显示 ✓）
     // v6.5.18: chip 网格放进独立容器，支持定时刷新（切号/新日志后实时更新，纯展示）。
-    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况")];
+    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况（✓完成 / 部分 / 待跑 / 关闭）")];
     UIStackView *taskHost = [[UIStackView alloc] init];
     taskHost.axis = UILayoutConstraintAxisVertical;
     taskHost.spacing = 8;
@@ -9489,7 +9556,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     NSArray<NSDictionary *> *items = afDailyTaskItems();
     // 用当前完成状态做签名，状态没变就不重绘，避免不必要的 UI 抖动。
     NSMutableString *sig = [NSMutableString string];
-    for (NSDictionary *it in items) [sig appendFormat:@"%@%@", it[@"name"], [it[@"done"] boolValue] ? @"1" : @"0"];
+    for (NSDictionary *it in items) [sig appendFormat:@"%@%@", it[@"name"], it[@"state"]];
     if ([host.accessibilityIdentifier isEqualToString:sig]) return;
     host.accessibilityIdentifier = sig;
     for (UIView *v in [host.arrangedSubviews copy]) {
@@ -9498,7 +9565,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     }
     NSMutableArray *taskChips = [NSMutableArray array];
     for (NSDictionary *it in items) {
-        [taskChips addObject:afDailyChip6514(it[@"name"], [it[@"done"] boolValue], YES)];
+        [taskChips addObject:afDailyChipState6543(it[@"name"], [it[@"state"] integerValue])];
     }
     afAddChipGrid6514(host, taskChips, 3);
 }
@@ -11004,14 +11071,23 @@ static void afVpnCollect493(UIView *v, NSMutableString *allText, NSMutableArray<
 // v5.1.86: 插件自有界面(设置/日志/榜单等 AntForest* ViewController)不参与风控弹窗扫描。
 //   此前仅靠文案特征串排除设置面板, 日志面板文案变体(收取日志/切换日志详略)漏网,
 //   面板里历史日志含"拦截/检测到"等词会被误判为风控弹窗并写入3分钟软降温。
+// v6.5.43: 类名白名单补 AF 前缀插件控制器(v6.5.38/41 新增的 AFSettingsDirectoryController6541 /
+//   AFTaskOrderController6538 等), 否则进设置页目录会把自己的「工具与维护 / VPN弹窗」文案
+//   误判为支付宝 VPN 风控弹窗, 刷「命中[VPN] 根类=...」并误写3分钟软降温。
+static BOOL afIsPluginOwnClass493(NSString *name) {
+    if ([name hasPrefix:@"AntForest"]) return YES;
+    if ([name hasPrefix:@"AF"] && ([name containsString:@"SettingsDirectory"] ||
+                                   [name containsString:@"TaskOrder"])) return YES;
+    return NO;
+}
 static BOOL afIsPluginOwnedView493(UIView *v) {
     if (!v) return NO;
     for (UIView *cur = v; cur; cur = cur.superview) {
-        if ([NSStringFromClass(cur.class) hasPrefix:@"AntForest"]) return YES;
+        if (afIsPluginOwnClass493(NSStringFromClass(cur.class))) return YES;
         UIResponder *r = cur.nextResponder;
         for (int i = 0; r && i < 8; i++) {
             if ([r isKindOfClass:UIViewController.class]) {
-                if ([NSStringFromClass(r.class) hasPrefix:@"AntForest"]) return YES;
+                if (afIsPluginOwnClass493(NSStringFromClass(r.class))) return YES;
                 break;
             }
             r = r.nextResponder;
@@ -11034,7 +11110,11 @@ static void afVpnScan493(UIView *root) {
         [txt containsString:@"RPC抓包探针"] || [txt containsString:@"VPN弹窗自动关闭"] ||
         [txt containsString:@"收取日志"] || [txt containsString:@"日志筛选"] || [txt containsString:@"复制日志"] ||
         [txt containsString:@"清空日志"] || [txt containsString:@"切换日志详略"] || [txt containsString:@"当前简洁模式"] ||
-        [txt containsString:@"当前详细模式"]) return;
+        [txt containsString:@"当前详细模式"] ||
+        // v6.5.43: v6.5.41 分组目录页文案排除（root 提升到 window 顶层容器时按类白名单可能查不到控制器）
+        [txt containsString:@"工具与维护"] || [txt containsString:@"VPN弹窗"] ||
+        [txt containsString:@"按功能分组"] || [txt containsString:@"全部设置（原完整列表）"] ||
+        [txt containsString:@"任务执行顺序"]) return;
     NSString *hit = afVpnHitWord493(txt);
     if (!hit) return;  // 未命中风控词, 不碰
     // v4.9.7: "自动点关闭按钮"仍受 afAutoCloseVpnAlert 开关控制(默认关), 不擅自替用户点弹窗。
