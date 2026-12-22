@@ -7,7 +7,7 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.5.38"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.5.39"' "$entry_file"
 grep -Fq '【设置页卡片拖拽排序 · 重做】v6.5.38' "$entry_file"
 grep -Fq '【任务执行顺序页】v6.5.38' "$entry_file"
 grep -Fq '【移除天天赚现金签到】v6.5.37' "$entry_file"
