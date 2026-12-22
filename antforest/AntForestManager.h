@@ -358,6 +358,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSNumber * _Nullable)afManorOwnChickenAtHome6515;
 // v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day;
+- (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day; // v6.5.50: 日常任务模块实时进度(done/total)，按 UID+日期隔离、纯展示
 - (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map;
 - (void)afClearDailyDoneMap6518ForDay:(NSString *)day;
 @end

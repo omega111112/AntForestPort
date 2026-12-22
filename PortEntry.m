@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.49"
+#define AF_VERSION_TAG  @"v6.5.50"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4733,6 +4733,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【看板带实时进度+首页门槛对齐】v6.5.50 两项一起做：① 日常任务状态看板对齐薛宇航 3.4.2 的 x/y 实时进度——AntForestManager 新增按 UID+日期隔离的模块进度字典 afDailyModuleProgress6550（写入点复用任务回包的 sceneDoneCount/sceneTotalCount，经 afModuleKeyForSceneCode6550 映射到 MANOR/FARM/REWARD/MONOPOLY/OCEAN/DODO/AIFISH，DRAW/LOTTERY/LEYUAN 不并入领奖励以免错算），看板 chip 与复制文本对有进度模块显示 done/total（done>=total 显示 ✓），清日志同步清进度，切号天然不串号；② PortEntry 首页启动门槛补 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断）。纯展示记账与门槛对齐，不改任何发包判据、门禁与风控。",
                 @"【独立定时器为首轮链让路】v6.5.49 新增 AntForestManager 只读运行态出口 afSerialRoutineRunning6549，PortEntry 的 5 分钟独立定时器（捐蛋/捐步、小鸡大厨、运动/商家、蚂蚁保障/芝麻会员、会员签到、会员子功能族 5 项）与无纸化阅读 30 分钟定时器，在每日首轮/补漏/侦察串行链运行期间一律跳过本轮注入，链停后下轮 5 分钟自然补上，彻底消除两条线同时发包的理论重叠。纯调度让路，不改任何模块发包判据、门禁、去重与风控口径。",
                 @"【移植原作者 v3.4.1 全部更新】v6.5.48 严格对照 linjianyi1998/AntForest-ZhiYao v3.4.1（提交 e6c9d84 + bd7e3bf）逐处移植，保留本插件自有增强(aiFishBridge/庄园分支/任务顺序等)：① AI摸鱼任务链路修复——effectiveUrlForSceneCode 与 urlForSceneCode:bridge: 把 AIFISH/ANTAIFISH 判定提到 RESCUE/OCEAN 之前，urlAIFish 回退改为 aiFishH5Url→effectiveUrlForSceneCode→bridge，apply/finish/receive 三处 isAIFishScene 优先于 isOceanScene 且保持 source=ANT_OCEAN；② 小游戏任务时序优化——对 appId 以 2021/206017 开头的小游戏把 apply→finish 延迟拉长至 3.2 秒、finish 领奖等待改为 5.0 秒起，并优先复用当前场景 bridge；③ AI摸鱼场景归类统一——scenePrefix/moduleTag/planningPrefix 等日志标签全部让 AIFISH 优先，ANTAIFISH_RESCUE_AND_RESTORE 不再误显示为神奇海洋；④ 移除常用开关重复按钮——删除展开区与顶部四列重复的「自动收取」行与「后台循环」开关，仅留「收取自己能量/自动能量雨/后台循环间隔」并同步帮助文案。纯移植原版修复与 UI 去重，不改本插件发包判据与风控口径。",
                 @"【日志分类归位独立任务模块】v6.5.47 修复后面新增功能的日志没按森林/庄园/海洋/农场/任务分类的问题：日志面板 6 类归类函数 afLogCategoryForText 按正文关键词实时归类，此前光盘/绿色打卡、新版保护地(大富翁)、神奇物种被粗放塞进「农场」，而绿色打卡、阶梯大奖、游戏组件无关键词落进「系统」，导致同一功能日志被拆到两类。现把这些独立日常任务模块一并归位到「任务」：光盘/绿色打卡/绿色行动/绿色生活、保护地/大富翁、物种、阶梯大奖、游戏组件；农场只留芭芭农场与其子玩法(刮刮乐/刮卡/隐藏福利/体检)。纯日志展示归类，不改任何日志正文、发包判据与风控。",
@@ -9265,7 +9266,8 @@ static UIView *afDailyChip6514(NSString *title, BOOL on, BOOL showCheck) {
 }
 // v6.5.43: 对齐薛宇航 3.3.2 四态看板 chip（✓完成 / 部分 / 待跑 / 关闭）
 //   state: 0=关闭 1=待跑 2=部分 3=已完成
-static UIView *afDailyChipState6543(NSString *title, NSInteger state) {
+// v6.5.50: 新增 progress 参数（如 @"2/35"），有值时覆盖「部分」后缀，对齐薛版 3.4.2 的 x/y 实时进度。
+static UIView *afDailyChipState6543(NSString *title, NSInteger state, NSString *progress) {
     UIColor *bg = nil, *fg = nil;
     NSString *suffix = nil;
     if (state == 3) {
@@ -9277,6 +9279,7 @@ static UIView *afDailyChipState6543(NSString *title, NSInteger state) {
     } else {
         bg = afThemeColor(0xF5F6F7, 1.0); fg = afThemeColor(0xAAB2BA, 1.0); suffix = @"关闭";
     }
+    if (state == 2 && progress.length) suffix = progress; // 部分态且拿到实时进度时显示 done/total
     UIView *chip = [[UIView alloc] init];
     chip.backgroundColor = bg;
     chip.layer.cornerRadius = 8;
@@ -9327,24 +9330,25 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
         return [doneMap[kw] boolValue];
     };
-    // v6.5.43: 四态看板（对齐薛宇航 3.3.2）——每项 [显示名, runKw, 开关键]
+    // v6.5.50: 每项 [显示名, runKw, 开关键, 进度模块key(可选)]，对齐薛宇航 3.4.2 的 x/y 实时进度。
     //   state: 0=关闭(模块开关关) 1=待跑(开关开但今日无日志) 2=部分(跑过但未全完成) 3=已完成(出现全部完成标志)
+    NSDictionary<NSString *, NSDictionary *> *progressMap = [mgr afDailyModuleProgress6550ForDay:today];
     NSArray<NSArray<NSString *> *> *defs = @[
-        @[@"能量雨",     @"能量雨",     @"enableAutoRain"],
-        @[@"打地鼠",     @"打地鼠",     @"enableAutoEarn"],
-        @[@"庄园",       @"蚂蚁庄园",   @"enableAutoManor"],
-        @[@"农场",       @"芭芭农场",   @"enableAutoFarmTasks"],
-        @[@"金豆",       @"金豆",       @"enableAutoGoldenBean"],
-        @[@"保护地",     @"保护地",     @"enableAutoPatrolNew"],
-        @[@"海洋",       @"海洋",       @"enableAutoOceanTasks"],
-        @[@"物种",       @"物种",       @"enableAutoDodoTasks"],
-        @[@"领奖励",     @"领奖励",     @"enableAutoRewardTasks"],
-        @[@"摸鱼",       @"摸鱼",       @"enableAutoAIFish"],
-        @[@"光盘",       @"光盘",       @"enableAutoEcoLife"],
-        @[@"新村",       @"蚂蚁新村",   @"enableAutoAntVillage"],
-        @[@"无纸化阅读", @"无纸化阅读", @"enableBookRead"],
-        @[@"捐蛋",       @"捐蛋",       @"afEnableDonate61"],
-        @[@"捐步",       @"捐步",       @"afEnableDonate61"],
+        @[@"能量雨",     @"能量雨",     @"enableAutoRain",      @""],
+        @[@"打地鼠",     @"打地鼠",     @"enableAutoEarn",      @""],
+        @[@"庄园",       @"蚂蚁庄园",   @"enableAutoManor",     @"MANOR"],
+        @[@"农场",       @"芭芭农场",   @"enableAutoFarmTasks", @"FARM"],
+        @[@"金豆",       @"金豆",       @"enableAutoGoldenBean",@""],
+        @[@"保护地",     @"保护地",     @"enableAutoPatrolNew", @"MONOPOLY"],
+        @[@"海洋",       @"海洋",       @"enableAutoOceanTasks",@"OCEAN"],
+        @[@"物种",       @"物种",       @"enableAutoDodoTasks", @"DODO"],
+        @[@"领奖励",     @"领奖励",     @"enableAutoRewardTasks",@"REWARD"],
+        @[@"摸鱼",       @"摸鱼",       @"enableAutoAIFish",    @"AIFISH"],
+        @[@"光盘",       @"光盘",       @"enableAutoEcoLife",   @""],
+        @[@"新村",       @"蚂蚁新村",   @"enableAutoAntVillage",@""],
+        @[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @""],
+        @[@"捐蛋",       @"捐蛋",       @"afEnableDonate61",    @""],
+        @[@"捐步",       @"捐步",       @"afEnableDonate61",    @""],
     ];
     BOOL (^switchOn)(NSString *) = ^BOOL(NSString *k) {
         if ([k isEqualToString:@"enableAutoRain"]) return mgr.enableAutoRain;
@@ -9370,7 +9374,25 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
         BOOL ran = didRun(kw);
         BOOL full = [doneMap[[kw stringByAppendingString:@"#full"]] boolValue];
         NSInteger state = !on ? 0 : (full ? 3 : (ran ? 2 : 1));
-        [items addObject:@{@"name": row[0], @"state": @(state), @"done": @(state == 3)}];
+        // v6.5.50: 有进度模块读 done/total，done>=total→✓；否则部分态带 "done/total" 后缀（对齐薛版 3.4.2）
+        NSString *progress = nil;
+        NSString *modKey = row.count > 3 ? row[3] : nil;
+        if (on && modKey.length) {
+            NSDictionary *p = progressMap[modKey];
+            NSInteger pDone = [p[@"done"] integerValue];
+            NSInteger pTotal = [p[@"total"] integerValue];
+            if (pTotal > 0) {
+                if (pDone >= pTotal) {
+                    state = 3;
+                } else {
+                    state = 2;
+                    progress = [NSString stringWithFormat:@"%ld/%ld", (long)pDone, (long)pTotal];
+                }
+            }
+        }
+        NSMutableDictionary *item = [@{@"name": row[0], @"state": @(state), @"done": @(state == 3)} mutableCopy];
+        if (progress.length) item[@"progress"] = progress;
+        [items addObject:item];
     }
     return items;
 }
@@ -9386,7 +9408,7 @@ static NSString *afDailyTaskStatusText(void) {
         else if (st == 2) partialCount++;
         else if (st == 1) pendingCount++;
         else closedCount++;
-        NSString *mark = st == 3 ? @"✓" : (st == 2 ? @"部分" : (st == 1 ? @"待跑" : @"关闭"));
+        NSString *mark = st == 3 ? @"✓" : (st == 2 ? (it[@"progress"] ?: @"部分") : (st == 1 ? @"待跑" : @"关闭"));
         [taskLines appendFormat:@"  %@ %@\n", it[@"name"], mark];
     }
     NSString * (^onOff)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
@@ -9547,7 +9569,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     NSArray<NSDictionary *> *items = afDailyTaskItems();
     // 用当前完成状态做签名，状态没变就不重绘，避免不必要的 UI 抖动。
     NSMutableString *sig = [NSMutableString string];
-    for (NSDictionary *it in items) [sig appendFormat:@"%@%@", it[@"name"], it[@"state"]];
+    for (NSDictionary *it in items) [sig appendFormat:@"%@%@%@", it[@"name"], it[@"state"], it[@"progress"] ?: @""];
     if ([host.accessibilityIdentifier isEqualToString:sig]) return;
     host.accessibilityIdentifier = sig;
     for (UIView *v in [host.arrangedSubviews copy]) {
@@ -9556,7 +9578,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     }
     NSMutableArray *taskChips = [NSMutableArray array];
     for (NSDictionary *it in items) {
-        [taskChips addObject:afDailyChipState6543(it[@"name"], [it[@"state"] integerValue])];
+        [taskChips addObject:afDailyChipState6543(it[@"name"], [it[@"state"] integerValue], it[@"progress"])];
     }
     afAddChipGrid6514(host, taskChips, 3);
 }
@@ -9895,7 +9917,8 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     }
     BOOL revealLeaf = isSelfHome && shouldRevealLeafOnNextForestAppearance;
     if (revealLeaf) shouldRevealLeafOnNextForestAppearance = NO;
-    if (isSelfHome && (manager.enableWaterOnLaunch || manager.enableAutoCollect)) {
+    // v6.5.50: 门槛补上 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断），消除语义不一致。
+    if (isSelfHome && (manager.enableWaterOnLaunch || manager.enableAutoCollect || manager.enableDailyTasks)) {
         startForestHomeWhenBridgeReady(self);
     } else if (forestHome && !isSelfHome) {
         // 在好友森林页面：严禁运行首页动物收集脉冲，自动扫描并关闭“河姆渡福猪”等动物引导弹窗

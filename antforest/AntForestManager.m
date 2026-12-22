@@ -171,6 +171,40 @@ static NSArray<NSString *> *afDailyDoneKeywords6518(void) {
 static NSString *afDailyDoneKey6518(NSString *day) {
     return afStatsScopedKey([NSString stringWithFormat:@"afDailyDone6518_%@", day.length ? day : @""]);
 }
+// v6.5.50: 日常任务模块实时进度(done/total)，对齐薛宇航 3.4.2 dailyTaskStatusSnapshot 的 x/y 进度。
+//   按 UID+日期隔离存 NSUserDefaults（复用 afStatsScopedKey），切号天然不串号；纯展示记账，不发包、不改判据与风控。
+static NSString *afDailyModuleProgressKey6550(NSString *day) {
+    return afStatsScopedKey([NSString stringWithFormat:@"afDailyModuleProgress6550_%@", day.length ? day : @""]);
+}
+static NSString *afModuleKeyForSceneCode6550(NSString *sceneCode) {
+    if (!sceneCode.length) return nil;
+    if ([sceneCode containsString:@"AIFISH"]) return @"AIFISH";
+    if ([sceneCode containsString:@"RESCUE"] || [sceneCode containsString:@"OCEAN"]) return @"OCEAN";
+    if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) return @"DODO";
+    if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) return @"MONOPOLY";
+    if ([sceneCode containsString:@"FARM"] || [sceneCode containsString:@"ORCHARD"] ||
+        [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] ||
+        [sceneCode hasPrefix:@"BABA_"]) return @"FARM";
+    if ([sceneCode containsString:@"ANTFARM_FOOD"] || [sceneCode containsString:@"MANOR"]) return @"MANOR";
+    // 只认主线活力值/能量任务为 REWARD；DRAW/LOTTERY/LEYUAN 归森林寻宝/绿洲乐园，不并入领奖励以免错算。
+    if ([sceneCode containsString:@"VITALITY"] || [sceneCode containsString:@"ENERGY_TASK"]) return @"REWARD";
+    return nil;
+}
+static void afRecordDailyModuleProgress6550(NSString *moduleKey, NSInteger done, NSInteger total) {
+    if (!moduleKey.length || total <= 0) return;
+    if (done < 0) done = 0;
+    if (done > total) done = total;
+    NSString *key = afDailyModuleProgressKey6550(getCurrentDateString());
+    @synchronized([AntForestManager sharedInstance]) {
+        NSMutableDictionary *all = [[NSUserDefaults.standardUserDefaults dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+        NSDictionary *prev = all[moduleKey];
+        NSInteger prevTotal = [prev[@"total"] integerValue];
+        NSInteger prevDone = [prev[@"done"] integerValue];
+        if (total < prevTotal && done < prevDone) return; // 旧回包不覆盖新进度
+        all[moduleKey] = @{@"done": @(done), @"total": @(total)};
+        [NSUserDefaults.standardUserDefaults setObject:all forKey:key];
+    }
+}
 // v6.5.43: 15 项「全部完成」精确日志标志（对齐薛宇航 3.3.2 四态看板 ✓/部分/待跑/关闭）。
 //   每项 @[runKw, donePhrase...]，命中任一 donePhrase 才在旁路标记里追加 [kw#full]=YES。
 //   纯展示记账：日志正文零改动、不发包、不改任何调度/发包判据与风控。
@@ -9227,6 +9261,13 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             }
         }
         
+        // v6.5.50: 记录各场景任务实时进度(done/total)供看板展示 x/y（对齐薛版 3.4.2，纯展示、不改发包判据）。
+        if (sceneTotalCount > 0 && respSceneCode.length > 0) {
+            NSString *progressKey = afModuleKeyForSceneCode6550(respSceneCode);
+            if (progressKey.length) {
+                afRecordDailyModuleProgress6550(progressKey, sceneDoneCount, sceneTotalCount);
+            }
+        }
         if (shouldStartLoop) {
             sSerialRoutineHadWork = YES;
             NSString *targetScene = newlyParsedTasks.firstObject[@"sceneCode"] ?: (accTasks.firstObject[@"sceneCode"] ?: respSceneCode);
@@ -17762,6 +17803,12 @@ static NSString *sAFLogLoadedScope6545 = nil;
 - (void)afClearDailyDoneMap6518ForDay:(NSString *)day {
     NSString *d = day.length ? day : getCurrentDateString();
     [NSUserDefaults.standardUserDefaults removeObjectForKey:afDailyDoneKey6518(d)];
+    // v6.5.50: 同步清当天模块进度字典（纯展示记账，语义与日志一致）
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:afDailyModuleProgressKey6550(d)];
+}
+// v6.5.50: 供 PortEntry 看板读取当前 UID+日期的模块实时进度（纯展示，按 UID 隔离）。
+- (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:afDailyModuleProgressKey6550(day)] ?: @{};
 }
 
 - (NSString *)quietWindowsDescription {
