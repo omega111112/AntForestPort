@@ -224,8 +224,8 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
             @[@"领奖励", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"],
             @[@"摸鱼", @"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕"],
             @[@"光盘", @"光盘行动：今日已完成光盘打卡"],
-            @[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完"],
-            @[@"无纸化阅读", @"无纸化阅读 · 今日已完成"],
+            @[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"],
+            @[@"无纸化阅读", @"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"],
             @[@"捐蛋", @"捐蛋成功·已核实", @"今日已捐蛋(成功)"],
             @[@"捐步", @"捐步成功", @"今日已捐步(成功)"],
         ];
@@ -19262,6 +19262,30 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
                         });
                     });
                 }
+            }
+            // v6.5.54: 纯展示终态——服务端回包里已无任何「可自动完成但仍 TODO」的有效任务时打完成标志，
+            //   供看板四态区分 ✓ / 部分；判定偏保守(宁可不打也不误报)，不改任何发包判据/领奖逻辑与风控。
+            BOOL villageHasPending6554 = NO;
+            for (id chkObj in taskModels) {
+                if (![chkObj isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *chk = (NSDictionary *)chkObj;
+                NSString *cStatus = [chk[@"taskStatus"] isKindOfClass:NSString.class] ? chk[@"taskStatus"] : @"";
+                NSString *cType = [chk[@"taskType"] isKindOfClass:NSString.class] ? chk[@"taskType"] : @"";
+                if (![cStatus isEqualToString:@"TODO"] || !cType.length) continue;
+                if ([cType isEqualToString:@"ANTSTALL_NORMAL_INVITE_REGISTER"] || [cType isEqualToString:@"ANTSTALL_P2P_DAILY_SHARER"]) continue;
+                if ([sAntVillageDoneTasksToday containsObject:cType]) continue;
+                NSDictionary *cBiz = parseAntVillageBizInfo(chk[@"bizInfo"]);
+                NSString *cTitle = [cBiz[@"title"] isKindOfClass:NSString.class] ? cBiz[@"title"] : cType;
+                NSString *cAction = [cBiz[@"actionType"] isKindOfClass:NSString.class] ? cBiz[@"actionType"] : @"";
+                if (!isAntVillageSafeTaskTitle(cTitle)) continue;
+                BOOL cAuto = [cAction isEqualToString:@"VISIT_AUTO_FINISH"] || [directFinishTypes containsObject:cType] ||
+                             [cType isEqualToString:@"ANTSTALL_NORMAL_DAILY_QA"] || [cType isEqualToString:@"ANTSTALL_TASK_taojinbihuanduan"] ||
+                             [cType isEqualToString:@"ANTSTALL_XLIGHT_VARIABLE_AWARD"] ||
+                             [cTitle containsString:@"逛"] || [cTitle containsString:@"签到"] || [cTitle containsString:@"访问"] || [cTitle containsString:@"看"];
+                if (cAuto) { villageHasPending6554 = YES; break; }
+            }
+            if (!villageHasPending6554) {
+                [self recordStage:@"蚂蚁新村 · 今日加速产币任务已全部完成（服务端无待办，其余需手动交互已跳过）"];
             }
         }
 
