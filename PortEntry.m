@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.41"
+#define AF_VERSION_TAG  @"v6.5.42"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4396,11 +4396,11 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     NSArray *groups = afSettingsGroups6541();
     if (indexPath.row < (NSInteger)groups.count) {
         NSDictionary *g = groups[indexPath.row];
-        cell.textLabel.text = [NSString stringWithFormat:@"%lu. %@", (unsigned long)(indexPath.row + 1), g[@"name"]];
+        cell.textLabel.text = g[@"name"]; // v6.5.42: 去掉数字编号，标题更清爽
         cell.detailTextLabel.text = g[@"sub"];
         cell.imageView.image = [UIImage systemImageNamed:g[@"icon"]];
     } else {
-        cell.textLabel.text = [NSString stringWithFormat:@"%lu. 全部设置（原完整列表）", (unsigned long)(indexPath.row + 1)];
+        cell.textLabel.text = @"全部设置（原完整列表）"; // v6.5.42: 去掉数字编号
         cell.detailTextLabel.text = @"53 项一屏滚动查看，支持长按卡片拖动排序与任务执行顺序页";
         cell.imageView.image = [UIImage systemImageNamed:@"list.bullet"];
     }
@@ -4717,6 +4717,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【设置页去数字编号与分组页拖拽】v6.5.42 按用户反馈调整分组目录：① 去掉 7 个分组入口及「全部设置」前的 1.~8. 数字编号，标题更清爽；② 修复「进分组后开关长按拖不动」——v6.5.41 分组模式直接 return 不挂长按手势，现改为分组页也支持组内长按拖拽排序，复用 v6.5.38/40 的覆盖层手势与冻结槽位机制(allowableMovement=CGFLOAT_MAX、边缘自动滚动、短按弹说明)；③ 严格禁止跨组拖拽、只允许同组内换位：命中目标槽卡片与拖动卡片不同组即忽略换位，全部设置页历史顺序按组块稳定归位，分组页保存时以全局顺序为基准仅替换本组原有槽位、其余 6 组原样保留，重进分组页按已保存全局顺序恢复本组相对顺序；④ 修复 v6.5.39 每次进入设置页无条件清理 AFSettingsOrderKeys 导致上次拖拽顺序丢失的问题，改为仅首次升级清理一次旧顺序。纯 UI 层，不改任何发包判据与风控。",
                 @"【设置页分组目录】v6.5.41 参考安卓仓库 ModelGroup 多级分组设计，把原来 53 项一长条改为分组目录：首页 7 个分组入口（总控与节奏/森林与好友/庄园与农场/海洋与物种/会员与芝麻/公益与扩展/工具与维护）+ 1 个「全部设置（原完整列表）」入口；点进某组只加载该组卡片，运行时失效卡片级约束并按组重建链式约束，原始 53 行约束链源码不动。全部入口保留原有长按拖拽排序与任务执行顺序页。纯 UI 分组，不改任何发包判据与风控。",
                 @"【长按拖不动与顺序页把手修复】v6.5.40 修复两处 UI 问题：① 设置页卡片长按没反应/拖不动——v6.5.38 重写时漏设 UILongPressGestureRecognizer.allowableMovement(默认仅 10pt，手指稍一拖动即 Failed，根本进不了 StateBegan)，补回 CGFLOAT_MAX，并按薛宇航3.3.2补 gestureRecognizerShouldBegin 与 shouldReceiveTouch 精细管控(仅卡片区起手、不干扰开关短按)；② 任务执行顺序页右侧无拖动把手——漏设 tableView.editing=YES(系统原生 reorder 把手只在编辑模式显示)，补上后配合 editingStyle=None 与不缩进，只出右侧三横线把手。均为纯 UI 修复，不改任何发包判据与风控。",
                 @"【设置页进不去 · 崩溃修复】v6.5.39 修复 v6.5.38 新增「任务执行顺序」入口行(taskOrderRow)漏加 [contentView addSubview:taskOrderRow] 的问题：该行已有 topAnchor 等约束但未被加进 contentView，激活约束时因与 dailyTaskRow 无公共父视图直接抛 Unable to activate constraint / no common ancestor，设置页一打开即崩溃。补上 addSubview，并清理 v6.5.16~18 遗留的旧顺序 key(AFSettingsOrderKeys，v6.5.19 删除时未清)。纯 UI 修复，保留拖拽排序与任务执行顺序页，不改任何发包判据与风控。",
@@ -5399,6 +5400,21 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     if (!allow.count) return;
     self.title = self.afGroupTitle6541.length ? self.afGroupTitle6541 : @"功能设置";
     NSSet<UIView *> *allowSet = [NSSet setWithArray:allow];
+    // v6.5.42: 按已保存的全局顺序恢复本组相对顺序（仅排本组，不跨组）
+    NSArray<NSString *> *globalOrder6542 = [[NSUserDefaults standardUserDefaults] arrayForKey:@"AFSettingsOrderKeys"];
+    if (globalOrder6542.count) {
+        NSMutableArray<UIView *> *sorted6542 = [allow mutableCopy];
+        [sorted6542 sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+            NSUInteger ia = [globalOrder6542 indexOfObject:a.accessibilityIdentifier];
+            NSUInteger ib = [globalOrder6542 indexOfObject:b.accessibilityIdentifier];
+            if (ia == NSNotFound) ia = 100000;
+            if (ib == NSNotFound) ib = 100000;
+            if (ia < ib) return NSOrderedAscending;
+            if (ia > ib) return NSOrderedDescending;
+            return NSOrderedSame;
+        }];
+        allow = sorted6542;
+    }
     // 1) 失效 contentView 上所有「卡片级」约束（Top/Bottom/Leading/Trailing），
     //    保留 Height 约束（无 secondItem，卡片自身定值）与 contentView↔scrollView 的 5 条约束。
     for (NSLayoutConstraint *c in [cv.constraints copy]) {
@@ -5436,10 +5452,18 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 
 - (void)setupSettingsCardInteractions6538 {
     if (!self.settingsContentView) return;
-    // v6.5.41: 分组目录页为静态分组，不启用拖拽排序（避免跨组保存覆盖全局顺序）
-    if (self.afGroupFilter6541 > 0) return;
+    // v6.5.42: 分组页也挂长按手势，支持同组内拖拽排序（禁止跨组，见 handleSettingsCardPress6538）
     // v6.5.39: 清理 v6.5.16~18 遗留的旧顺序（v6.5.19 删除时未清），避免旧标题干扰首次打开
-    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"AFSettingsOrderKeys"];
+    // v6.5.42: 改为「仅首次清理一次」——原实现每次进入设置页都清 key，会把用户上次拖拽保存的顺序抹掉；
+    //   且分组页(g>0)绝不清理，否则会破坏已存的全量组内顺序。
+    if (self.afGroupFilter6541 <= 0) {
+        NSUserDefaults *ud6542 = [NSUserDefaults standardUserDefaults];
+        if (![ud6542 boolForKey:@"AFSettingsOrderLegacyCleaned6542"]) {
+            [ud6542 removeObjectForKey:@"AFSettingsOrderKeys"];
+            [ud6542 setBool:YES forKey:@"AFSettingsOrderLegacyCleaned6542"];
+            [ud6542 synchronize];
+        }
+    }
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress6538:)];
     lp.minimumPressDuration = 0.5;
     // v6.5.40: 关键修复——UILongPressGestureRecognizer.allowableMovement 默认仅 10pt，
@@ -5475,6 +5499,29 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     return YES;
 }
 
+// v6.5.42: 卡片所属组号（1..7，基于视图对象引用映射，0=未知）
+- (NSInteger)afGroupOfCard6542:(UIView *)card {
+    for (NSNumber *g in self.afGroupViews6541) {
+        if ([self.afGroupViews6541[g] containsObject:card]) return g.integerValue;
+    }
+    return 0;
+}
+
+// v6.5.42: 按组块稳定排序（同组相对顺序保留、组间先后固定），杜绝跨组混排
+- (NSArray<UIView *> *)afSortCardsByGroup6542:(NSArray<UIView *> *)cards {
+    NSMutableArray<UIView *> *out = [NSMutableArray array];
+    for (NSInteger g = 1; g <= 7; g++) {
+        NSArray<UIView *> *grp = self.afGroupViews6541[@(g)];
+        if (!grp.count) continue;
+        NSSet<UIView *> *grpSet = [NSSet setWithArray:grp];
+        for (UIView *c in cards) if ([grpSet containsObject:c]) [out addObject:c];
+    }
+    NSMutableSet<UIView *> *known = [NSMutableSet set];
+    for (NSArray<UIView *> *grp in self.afGroupViews6541.allValues) [known addObjectsFromArray:grp];
+    for (UIView *c in cards) if (![known containsObject:c]) [out addObject:c];
+    return out;
+}
+
 // viewDidLayoutSubviews 里按 saved 顺序重建（薛宇航 afApplySettingsOrder 等价）
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -5506,7 +5553,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             if (ia > ib) return NSOrderedDescending;
             return NSOrderedSame;
         }];
-        self.settingsCards = ordered;
+        // v6.5.42: 按组块稳定归位，禁止跨组混排（同组内已保存的相对顺序保留）
+        self.settingsCards = [[self afSortCardsByGroup6542:ordered] mutableCopy];
         [self rebuildSettingsOrderConstraints6538Animated:NO];
     }
 }
@@ -5540,13 +5588,51 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     }
 }
 
+// v6.5.42: 全局顺序基准——已保存的全量顺序优先（须覆盖全部卡片），否则用 7 组拼接的默认顺序
+- (NSMutableArray<NSString *> *)afSettingsGlobalOrderBaseline6542 {
+    NSMutableArray<NSString *> *def = [NSMutableArray array];
+    for (NSInteger g = 1; g <= 7; g++) {
+        for (UIView *card in self.afGroupViews6541[@(g)] ?: @[]) {
+            if (card.accessibilityIdentifier.length) [def addObject:card.accessibilityIdentifier];
+        }
+    }
+    NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:@"AFSettingsOrderKeys"];
+    if (saved.count == def.count) {
+        NSMutableSet<NSString *> *defSet = [NSSet setWithArray:def];
+        NSMutableArray<NSString *> *merged = [NSMutableArray array];
+        for (id k in saved) {
+            if ([k isKindOfClass:NSString.class] && [defSet containsObject:k] && ![merged containsObject:k]) {
+                [merged addObject:k];
+            }
+        }
+        if (merged.count == def.count) return merged;
+    }
+    return def;
+}
+
 // 保存顺序（薛宇航 afSaveSettingsOrderFromStack 等价）
+// v6.5.42: 分组模式下仅把本组新顺序替换回全局顺序中本组原有槽位，其余 6 组原样保留，禁止跨组覆盖
 - (void)saveSettingsCardOrder6538 {
     NSMutableArray<NSString *> *keys = [NSMutableArray array];
     for (UIView *card in self.settingsCards) {
         if (card.accessibilityIdentifier.length) [keys addObject:card.accessibilityIdentifier];
     }
     if (!keys.count) return;
+    if (self.afGroupFilter6541 > 0) {
+        NSMutableArray<NSString *> *global = [self afSettingsGlobalOrderBaseline6542];
+        NSSet<NSString *> *groupSet = [NSSet setWithArray:keys];
+        NSMutableArray<NSString *> *merged = [NSMutableArray array];
+        NSUInteger gi = 0;
+        for (NSString *k in global) {
+            if ([groupSet containsObject:k]) {
+                if (gi < keys.count) [merged addObject:keys[gi++]];
+            } else {
+                [merged addObject:k];
+            }
+        }
+        while (gi < keys.count) [merged addObject:keys[gi++]];
+        keys = merged;
+    }
     [[NSUserDefaults standardUserDefaults] setObject:keys forKey:@"AFSettingsOrderKeys"];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
@@ -5635,6 +5721,13 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             if (contentPt.y >= CGRectGetMinY(fr) && contentPt.y <= CGRectGetMaxY(fr)) {
                 targetSlot = i;
                 break;
+            }
+        }
+        // v6.5.42: 禁止跨组拖拽——目标槽卡片与拖动卡片必须同组，否则忽略本次换位
+        if (targetSlot != fromSlot && targetSlot < self.settingsCards.count) {
+            UIView *targetCard = self.settingsCards[targetSlot];
+            if ([self afGroupOfCard6542:targetCard] != [self afGroupOfCard6542:moving]) {
+                targetSlot = fromSlot;
             }
         }
         if (targetSlot != fromSlot && targetSlot < self.settingsCards.count) {
