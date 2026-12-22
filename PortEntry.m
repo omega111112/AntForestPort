@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.46"
+#define AF_VERSION_TAG  @"v6.5.47"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4727,6 +4727,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【日志分类归位独立任务模块】v6.5.47 修复后面新增功能的日志没按森林/庄园/海洋/农场/任务分类的问题：日志面板 6 类归类函数 afLogCategoryForText 按正文关键词实时归类，此前光盘/绿色打卡、新版保护地(大富翁)、神奇物种被粗放塞进「农场」，而绿色打卡、阶梯大奖、游戏组件无关键词落进「系统」，导致同一功能日志被拆到两类。现把这些独立日常任务模块一并归位到「任务」：光盘/绿色打卡/绿色行动/绿色生活、保护地/大富翁、物种、阶梯大奖、游戏组件；农场只留芭芭农场与其子玩法(刮刮乐/刮卡/隐藏福利/体检)。纯日志展示归类，不改任何日志正文、发包判据与风控。",
                 @"【切号识别对齐安卓放宽本人来源】v6.5.46 修复切号后统计数字与日志[账号N]仍停在旧号(前后都显示账号1)的问题：根因是 v6.5.44 把 myUserId 识别收窄为仅认 loginUserBaseInfo 回包，而蚂蚁森林首页回包不带该字段，且「自动收取=关」时 matchFriendIdAndBubbles 在 enableAutoCollect 门禁处提前 return，导致后面两处本人识别走不到、myUserId 永不更新。参照安卓 UserIdMap.initUser / ApplicationHook.getUserId(从登录账号模型直接反射当前登录 uid，与业务回包解耦)的思路，将门禁之前的本人识别改为分级提取明确属于当前登录用户的来源：① loginUserBaseInfo.userId；② myself 本人首页回包；③ 本人首页载荷(combineHandlerVOMap/userBaseInfo/userEnergy)且排除好友页/榜单(friendId/friendRanking/totalDatas/PK)防污染；命中新 uid 走 setter 触发完整切号重置与新号日志重载，账号标签与统计随之切换。纯账号识别与展示层，不改任何发包判据与风控。",
                 @"【账号隔离对齐安卓加固】v6.5.45 参照本地安卓 Sesame 仓库的账号隔离体系(按UID分目录+归属校验+集中重载+账号序号)，对现有 v6.5.44 方案做四项低风险加固(A/B/C/D，不改发包判据与风控)：A 读写归属对齐——仿安卓 ensureLoadedForCurrentUid，日志内存态记录归属 scope，addLog/落盘前校验，切号瞬间旧线程排队的日志也不会写进新号内存态或文件；B 切号每日去重内存态补清——把此前未纳入切号清单的新村/能量雨/多多/游戏中心额外等每日去重缓存集中清零，刻意不动任何风控节流/软降温/进行中并发标记，避免放宽风控或切号瞬间重复发包；C uid 文件名白名单——仿安卓 USER_ID_PATTERN，拼 AntForestPort_<uid>.log 前校验 uid 仅含 [0-9A-Za-z_-]，挡住路径穿越；D 日志账号标签——仿安卓 accountIndex 只增不改序号(账号N)，日志正文加「[账号N]」前缀，不写 uid/昵称，导出分享可辨归属且不泄漏账号信息，时间行仍在前兼容「时间\\n正文」解析。",
                 @"【切号日志与统计隔离】v6.5.44 修复切号后上一个账号的日志和统计数字显示到新账号的问题：① 日志按 UID 分文件存储（AntForestPort_<uid>.log），切号前先把旧号内存日志落盘到旧号文件、切号后按新号文件重载并发出 LogUpdated 刷新面板，不再共用单文件 AntForestPort.log 与裸 key 回退；② 根因修正 myUserId 识别：旧代码在回包里仅在 _myUserId 为空时赋值、却无条件把 curUid 写入 lastKnownUserId，切号后 _myUserId 仍停在上号且好友页回包的 curUid 可能是好友 uid 污染 lastKnownUserId；现仅以 loginUserBaseInfo(当前登录用户)驱动 setter 触发完整切号重置(统计重载 + 调度 static 清理 + 日志重载)。纯本地存储与展示层隔离，不改任何发包判据与风控。",
@@ -6380,11 +6381,14 @@ static NSInteger afLogCategoryForText(NSString *text) {
     if ([text containsString:@"海洋"] || [text containsString:@"海域"] || [text containsString:@"拼图"] || [text containsString:@"垃圾"]) return 3; // 海洋
     // v6.5.1: 刮刮乐/隐藏福利/体检是芭芭农场下的玩法，归农场；放在"任务"之前避免被抢。
     if ([text containsString:@"刮刮乐"] || [text containsString:@"刮卡"] || [text containsString:@"隐藏福利"] || [text containsString:@"体检"]) return 4;
-    if ([text containsString:@"芭芭"] || [text containsString:@"农场"] || [text containsString:@"肥料"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"光盘"]) return 4; // 农场/保护地/物种
+    if ([text containsString:@"芭芭"] || [text containsString:@"农场"] || [text containsString:@"肥料"]) return 4; // 芭芭农场（含刮刮乐/隐藏福利/体检子玩法）
+    // v6.5.47: 光盘/绿色打卡、保护地(大富翁)、物种、阶梯大奖、游戏组件均为独立日常任务模块，
+    //   此前光盘/保护地/物种被塞进「农场」行、绿色打卡/阶梯大奖/游戏组件无关键词落「系统」，一并归位到「任务」。
+    //   放在「农场」行之后，避免被「肥料/农场」等宽泛词抢先命中。
     // v6.5.1: 金豆夺宝（金猫矿工/求签/浮豆/金豆苗/砸蛋/抽抽乐）与1V1能量挑战，属日常任务域，归任务。
     if ([text containsString:@"金豆夺宝"] || [text containsString:@"金豆"] || [text containsString:@"金猫"] || [text containsString:@"矿工"] || [text containsString:@"下钩"] || [text containsString:@"求签"] || [text containsString:@"浮豆"] || [text containsString:@"金豆苗"] || [text containsString:@"砸蛋"] || [text containsString:@"抽抽乐"] || [text containsString:@"1V1"] || [text containsString:@"能量挑战"]) return 5;
     // v6.5.2: 运动/商家/蚂蚁保障/芝麻会员日志此前全落“系统”类（日志写“领奖N”不含“领奖励”），补专属关键词归“任务”。
-    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"] || [text containsString:@"无纸化阅读"] || [text containsString:@"阅读网关"] || [text containsString:@"阅读小程序"]) return 5; // 任务/运动商家/保障/芝麻会员/无纸化阅读
+    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"] || [text containsString:@"无纸化阅读"] || [text containsString:@"阅读网关"] || [text containsString:@"阅读小程序"] || [text containsString:@"光盘"] || [text containsString:@"绿色打卡"] || [text containsString:@"绿色行动"] || [text containsString:@"绿色生活"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"阶梯大奖"] || [text containsString:@"游戏组件"]) return 5; // 任务/运动商家/保障/芝麻会员/无纸化阅读/光盘绿色打卡/保护地/物种/阶梯大奖/游戏组件
     if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"]) return 1; // 森林
     return 6; // 系统（含步数模拟、内存警告、风控、后台循环等系统级）
 }
