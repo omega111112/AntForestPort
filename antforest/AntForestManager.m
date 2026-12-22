@@ -3893,6 +3893,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
 }
 
 -(void)queryVitalityTaskListWithForce:(BOOL)force {
+    if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，收口全部活力值/领奖查询发包入口
     BOOL isWithinActive = isWithinTaskActiveHours();
     BOOL isSignedToday = NO;
     initDailyTaskCache();
@@ -6882,6 +6883,15 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
 - (void)executeNextVitalityTask {
     dispatch_async(dispatch_get_main_queue(), ^{
         @try {
+            if (!self.enableGlobalAutomation) { // v6.5.53: 总开关关闭时清空遗留队列并停跑，防止关总开关后残任务继续发包
+                @synchronized(self) {
+                    [vitalityTaskQueue removeAllObjects];
+                    vitalityTaskRunning = NO;
+                    gCurrentExecutingTaskKey = nil;
+                    gCurrentExecutingTaskIsMultiStage = NO;
+                }
+                return;
+            }
             if (!isWithinTaskActiveHours()) {
                 // 凌晨 00:00 ~ 07:00 期间：仅允许执行每日签到（action == sign），常规做任务坚决挂起等待早7点
                 NSDictionary *headItem = nil;
@@ -7753,6 +7763,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 }
 
 -(void)handleVitalityTaskListResponse:(id)args {
+    if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，避免总关关闭时被动回包仍刷领奖日志/规划发包
     if ((!self.enableAutoRewardTasks && !self.enableAutoOceanTasks && !self.enableAutoAIFish && !self.enableAutoDodoTasks && !self.enableAutoFarmTasks && !self.enableAutoPatrolNew) || ![args isKindOfClass:NSDictionary.class]) return;
     if ([AntForestManager isManorResponse:args]) return;
     @try {

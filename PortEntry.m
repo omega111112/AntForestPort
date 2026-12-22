@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.52"
+#define AF_VERSION_TAG  @"v6.5.53"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -838,6 +838,7 @@ static void probeAndRestoreForestBridge(void) {
 
 static void startSilentRewardContext(id forestController) {
     AntForestManager *manager = AntForestManager.sharedInstance;
+    if (!manager.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，堵住后台探针路径的领奖发包/日志
     if (!manager.enableAutoRewardTasks) return;
     if (manager.rewardTaskBridge) return;
     id session = nil;
@@ -4733,6 +4734,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【全局总开关补齐首页领奖事件链门禁】v6.5.53 修复「全局自动化总开关已关闭、进蚂蚁森林首页仍刷领奖励日志并发包」的问题：总开关 setGlobalAutomationEnabled:NO 只停了定时器与带 afAutomationBaseGateOpen 的入口，但「进首页 → Bridge 就绪 → startSilentRewardContext → queryVitalityTaskList → 回包执行能量签到/领奖」这条首页事件链只判断分项开关 enableAutoRewardTasks，漏接总开关，导致总关关闭后每次进首页仍跑领奖励签到。现五处补 enableGlobalAutomation 门禁：① PortEntry 首页触发门槛；② startSilentRewardContext（堵后台探针路径）；③ 领奖页 URL 入口；④ queryVitalityTaskListWithForce（收口全部查询发包）；⑤ handleVitalityTaskListResponse 与 executeNextVitalityTask（被动回包不刷日志/规划，关总开关时清空遗留队列）。纯收紧门禁，不改任何发包判据、成功判据与风控，首页跳转 hook 全部先调原实现、不拦截导航，门禁加在触发条件处不写 ForestHomeStartKey，不会锁死首页跳转。",
                 @"【庄园喂养/雇佣识别与防死刷优化（严格核对移植 v3.3.3 确定有用项）】v6.5.52 对照 walt-chenp v3.3.3 逐项核对当前源码后，只移植确定有用、零风控影响或收紧发包的部分：① isManorResponse 把庄园专属结构(subFarmVO/farmVO/ownAnimal/farmTaskList/antfarmP2POfflineTime)提到 lotteryPlusInfo 等共享字段之前放行，修 enterFarm 回包带 lotteryPlusInfo 被误判芭芭农场丢弃；② 投喂/同步/收肥/雇佣排行榜回包改用专用 callbackId + 时间窗精确识别，防串线；③ 封顶式进食休眠（睡眠≤30分/清醒满编按档位 5·9·18 分），修雇佣鸡加速进食后按单鸡5小时倒计时睡死，巡检 minGap 与风控冷却一律不动；④ 余粮 hasBowlFood/饲料缓存回退/投喂拒收退避15分/90秒防连刷，杜绝空盆死刷（睡觉暂停沿用本插件 v6.5.13 更准的 SLEEPY 真值判据，不重复）；⑤ isSelfFarmId 判定防 syncAnimalStatus 把自家雇佣鸡误判为他人庄园丢弃，雇佣优先匹配好友自家小鸡；⑥ 雇佣成功清旧休眠锁 + 2.5s 主动同步 3 鸡状态；⑦ 森林寻宝/AI摸鱼回包加 isForestDrawResp/isManorPayloadEarly 隔离，防被芭芭农场与金豆处理器截胡；⑧「在院 X/3 只」日志。另把「今日首轮已结束」文案改为准确表达「首轮调度已派发完，部分模块超时/刷新触顶，15 分钟后静默补漏未完成任务（并非全部完成）」。按红线未移植：活性看门狗放宽、雇佣冷却与巡检 minGap 缩短、离屏自愈（已有等价实现）、签到判据（不改已成功判据）。",
                 @"【看板进度按任务自身场景分模块记账】v6.5.51 修复 v6.5.50 大部分模块仍显示「部分」无具体进度的问题：原写入点只按回包级单个 respSceneCode 记账、一次回包只写一个模块，且农场场景被 sceneTotalCount 排除导致永不显示 x/y；改为在 allTaskList 循环内按每条任务自身 sceneCode 经 afModuleKeyForSceneCode6550 独立累计各模块 done/total，循环后批量写入所有命中模块，一次回包可同时刷新庄园/农场/保护地/海洋/物种/摸鱼/领奖励多模块。纯展示记账，不改任何发包判据、门禁与风控。",
                 @"【看板带实时进度+首页门槛对齐】v6.5.50 两项一起做：① 日常任务状态看板对齐薛宇航 3.4.2 的 x/y 实时进度——AntForestManager 新增按 UID+日期隔离的模块进度字典 afDailyModuleProgress6550（写入点复用任务回包的 sceneDoneCount/sceneTotalCount，经 afModuleKeyForSceneCode6550 映射到 MANOR/FARM/REWARD/MONOPOLY/OCEAN/DODO/AIFISH，DRAW/LOTTERY/LEYUAN 不并入领奖励以免错算），看板 chip 与复制文本对有进度模块显示 done/total（done>=total 显示 ✓），清日志同步清进度，切号天然不串号；② PortEntry 首页启动门槛补 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断）。纯展示记账与门槛对齐，不改任何发包判据、门禁与风控。",
@@ -9920,7 +9922,10 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     BOOL revealLeaf = isSelfHome && shouldRevealLeafOnNextForestAppearance;
     if (revealLeaf) shouldRevealLeafOnNextForestAppearance = NO;
     // v6.5.50: 门槛补上 enableDailyTasks，任务总闸单独开时也能走首页就绪链（领奖励探针/真爱树/诊断），消除语义不一致。
-    if (isSelfHome && (manager.enableWaterOnLaunch || manager.enableAutoCollect || manager.enableDailyTasks)) {
+    // v6.5.53: 门槛补上全局总开关 enableGlobalAutomation——总开关关闭时不启动首页就绪链，
+    //   因此不会触发领奖励静默探针/发包/日志。门禁加在触发条件处（而非 startForestHomeWhenBridgeReady 内部），
+    //   ForestHomeStartKey 根本不会被设置，零残留、不锁死首页跳转；总开关重开后下次进首页自动恢复。
+    if (isSelfHome && manager.enableGlobalAutomation && (manager.enableWaterOnLaunch || manager.enableAutoCollect || manager.enableDailyTasks)) {
         startForestHomeWhenBridgeReady(self);
     } else if (forestHome && !isSelfHome) {
         // 在好友森林页面：严禁运行首页动物收集脉冲，自动扫描并关闭“河姆渡福猪”等动物引导弹窗
@@ -9995,7 +10000,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             });
         }
     }
-    if (isRewardTaskURL(url) && manager.enableAutoRewardTasks) {
+    if (isRewardTaskURL(url) && manager.enableGlobalAutomation && manager.enableAutoRewardTasks) {
         id bridge = rewardBridgeFromController(self) ?: forestBridgeFromController(self);
         if (bridge && [bridge respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
             manager.rewardTaskBridge = bridge;
