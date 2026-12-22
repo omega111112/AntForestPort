@@ -16866,8 +16866,9 @@ static BOOL sAFLogFlushScheduled = NO;
             //   旧代码只在 myUserId 为空时赋值、却无条件把 curUid 写进 lastKnownUserId：
             //   ① 切号后 _myUserId 仍留旧号, afStatsScope() 优先读它 → 统计/日志继续读上号作用域；
             //   ② 好友页回包 curUid 可能是好友 uid, 污染 lastKnownUserId → 重启后统计串到好友。
-            NSString *loginUid6544 = (resLoginBase[@"userId"] isKindOfClass:NSString.class) ? resLoginBase[@"userId"] :
-                                     ((dictLoginBase[@"userId"] isKindOfClass:NSString.class) ? dictLoginBase[@"userId"] : nil);
+            id rawLoginUid6544 = resLoginBase[@"userId"];
+            if (![rawLoginUid6544 isKindOfClass:NSString.class]) rawLoginUid6544 = dictLoginBase[@"userId"];
+            NSString *loginUid6544 = [rawLoginUid6544 isKindOfClass:NSString.class] ? (NSString *)rawLoginUid6544 : nil;
             if ([loginUid6544 isKindOfClass:NSString.class] && loginUid6544.length) {
                 if (![self.myUserId isEqualToString:loginUid6544]) {
                     self.myUserId = loginUid6544;
