@@ -18381,21 +18381,6 @@ static void AFRunForestHomeScript(NSString *js, void (^completion)(NSString *res
     [self checkLoveTreeDailyDonate];
 }
 
-// v6.5.45 B: 切号时补齐清零「每日去重/任务结果缓存」内存态（对齐安卓 ConfigPreload 集中重载）。
-//   仅清与账号当日进度强相关的去重缓存，刻意不清任何风控节流 / 软降温 / 进行中并发标记，
-//   避免放宽风控或造成切号瞬间重复发包；下列变量均声明在本方法之前。
-- (void)afResetDailyDedupCachesOnAccountSwitch6545 {
-    sAntVillageDailyCacheDate = nil;
-    sAntVillageTicketDoneDate = nil;
-    sAntVillageDoneTasksToday = nil;
-    sAntVillageAwardedTasksToday = nil;
-    sEnergyRainDoneDate = nil;
-    sEnergyRainGrantCheckedDate = nil;
-    sEnergyRainCanGrantToday = NO;
-    sDodoCollectDoneDate = nil;
-    sGameCenterExtrasDoneDate = nil;
-}
-
 @end
 
 
@@ -19375,6 +19360,22 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
         [self recordStage:@"手动操作 · 立即刷新能量扫描"];
         [self autoCollectBubblesWithRush:YES];
     }
+}
+
+// v6.5.45 B: 切号时补齐清零「每日去重/任务结果缓存」内存态（对齐安卓 ConfigPreload 集中重载）。
+//   放在 AutomationControl 分类末尾：所有待清 static 均已在此前声明。
+//   仅清与账号当日进度强相关的去重缓存，刻意不清任何风控节流 / 软降温 / 进行中并发标记，
+//   避免放宽风控或造成切号瞬间重复发包。
+- (void)afResetDailyDedupCachesOnAccountSwitch6545 {
+    sAntVillageDailyCacheDate = nil;
+    sAntVillageTicketDoneDate = nil;
+    sAntVillageDoneTasksToday = nil;
+    sAntVillageAwardedTasksToday = nil;
+    sEnergyRainDoneDate = nil;
+    sEnergyRainGrantCheckedDate = nil;
+    sEnergyRainCanGrantToday = NO;
+    sDodoCollectDoneDate = nil;
+    sGameCenterExtrasDoneDate = nil;
 }
 
 @end

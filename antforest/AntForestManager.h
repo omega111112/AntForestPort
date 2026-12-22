@@ -334,6 +334,9 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, assign) BOOL enableAntVillageKickTimeout; // 是否自动请走自己家已超时的好友小摊（默认开启）
 @property (nonatomic, weak, nullable) id villageBridge;
 
+// v6.5.45 B: 切号时补齐清零每日去重内存态（实现在 AutomationControl 分类末尾）
+- (void)afResetDailyDedupCachesOnAccountSwitch6545;
+
 @end
 
 // v6.0.3 新增能力（实现在 PortEntry.m）
