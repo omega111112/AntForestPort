@@ -17730,6 +17730,12 @@ static NSString *sAFLogLoadedScope6545 = nil;
     return YES;
 }
 
+// v6.5.49: 串行链运行态只读出口（PortEntry 的独立 300s 定时器在链跑时让路，彻底零重叠）。
+//   纯只读 sSerialRoutineRunning，不写、不改任何调度与风控判据；链停后 5 分钟下轮自然补上。
+- (BOOL)afSerialRoutineRunning6549 {
+    return sSerialRoutineRunning;
+}
+
 // v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
 //   nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME / @(NO)=外出。纯只读、不发包。
 - (NSNumber *)afManorOwnChickenAtHome6515 {

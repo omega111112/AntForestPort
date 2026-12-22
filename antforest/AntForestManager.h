@@ -352,6 +352,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)resetQuietWindowsToDefault;
 - (BOOL)afEnergyPriorityQuietWindow639; // v6.3.9: 供 PortEntry 跨文件复用静默期判据（内部即 isEnergyPriorityQuietWindow）
 - (BOOL)afAutomationBaseGateOpen; // v6.5.8 P1: 全局总开关+任务总闸+静默期三件套统一门禁，链与领奖timer单一出口
+- (BOOL)afSerialRoutineRunning6549; // v6.5.49: 首轮/补漏/侦察串行链是否正在运行（供 PortEntry 独立定时器让路，零重叠、不改判据）
 // v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
 //   返回 nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME在家 / @(NO)=外出不在家。
 - (NSNumber * _Nullable)afManorOwnChickenAtHome6515;

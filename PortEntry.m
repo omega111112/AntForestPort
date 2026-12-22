@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.48"
+#define AF_VERSION_TAG  @"v6.5.49"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1384,6 +1384,7 @@ static void afAiKitchenMarkDone620(void) {
 // v6.2.0 小鸡大厨注入：复用森林首页 H5 bridge（antfarm 场景），与捐蛋同容器。
 static void afRunAiKitchen620(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     if (!afAiKitchenOn620()) return;
     // 软风控降温期不注入（跨文件 static 依赖，用偏好键）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -1466,6 +1467,7 @@ static void afSportsBundleMarkDone630(NSString *mid) {
 }
 static void afRunSportsBundle630(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     if (!afSportsBundleOn630()) return;
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
     id controller = findAnyForestController();
@@ -1564,6 +1566,7 @@ static NSString *afExtLabel640(NSString *mid) {
 }
 static void afRunExtClaim640(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     id controller = findAnyForestController();
     if (!controller) return;
     id webView = findWebViewInController(controller);
@@ -1668,6 +1671,7 @@ static NSString *AFMemberSignInScript6524(void) {
 static void afRunMemberSignIn6524(void) {
     if (!afMemberSignInOn6524()) return; // 独立开关，默认关
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
     if (afMemberSignInRanToday6524()) return; // UID+日期去重（成功才写，失败留待下轮）
     id controller = findAnyForestController();
@@ -1914,6 +1918,7 @@ static void afRunMemberSubTask6527(NSString *feature, NSString *flag, NSString *
                                    NSString *script, NSString *key, NSString *logPrefix) {
     if (!afMemberSubOn6527(flag)) return; // 独立开关，默认关
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // 三件套门禁
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return; // 软风控冷却
     if (afMemberSubRanToday6527(feature)) return; // UID+日期去重
     id controller = findAnyForestController();
@@ -1962,6 +1967,7 @@ static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareT
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 static void afRunDonate61(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
+    if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路，彻底零重叠，链停后下轮 5 分钟自然补上
     if (!afDonateOn61()) return;
     // 联动阶段1软降温：读同一个 key，限流期不注入（避免跨文件 static 依赖）
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
@@ -4727,6 +4733,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【独立定时器为首轮链让路】v6.5.49 新增 AntForestManager 只读运行态出口 afSerialRoutineRunning6549，PortEntry 的 5 分钟独立定时器（捐蛋/捐步、小鸡大厨、运动/商家、蚂蚁保障/芝麻会员、会员签到、会员子功能族 5 项）与无纸化阅读 30 分钟定时器，在每日首轮/补漏/侦察串行链运行期间一律跳过本轮注入，链停后下轮 5 分钟自然补上，彻底消除两条线同时发包的理论重叠。纯调度让路，不改任何模块发包判据、门禁、去重与风控口径。",
                 @"【移植原作者 v3.4.1 全部更新】v6.5.48 严格对照 linjianyi1998/AntForest-ZhiYao v3.4.1（提交 e6c9d84 + bd7e3bf）逐处移植，保留本插件自有增强(aiFishBridge/庄园分支/任务顺序等)：① AI摸鱼任务链路修复——effectiveUrlForSceneCode 与 urlForSceneCode:bridge: 把 AIFISH/ANTAIFISH 判定提到 RESCUE/OCEAN 之前，urlAIFish 回退改为 aiFishH5Url→effectiveUrlForSceneCode→bridge，apply/finish/receive 三处 isAIFishScene 优先于 isOceanScene 且保持 source=ANT_OCEAN；② 小游戏任务时序优化——对 appId 以 2021/206017 开头的小游戏把 apply→finish 延迟拉长至 3.2 秒、finish 领奖等待改为 5.0 秒起，并优先复用当前场景 bridge；③ AI摸鱼场景归类统一——scenePrefix/moduleTag/planningPrefix 等日志标签全部让 AIFISH 优先，ANTAIFISH_RESCUE_AND_RESTORE 不再误显示为神奇海洋；④ 移除常用开关重复按钮——删除展开区与顶部四列重复的「自动收取」行与「后台循环」开关，仅留「收取自己能量/自动能量雨/后台循环间隔」并同步帮助文案。纯移植原版修复与 UI 去重，不改本插件发包判据与风控口径。",
                 @"【日志分类归位独立任务模块】v6.5.47 修复后面新增功能的日志没按森林/庄园/海洋/农场/任务分类的问题：日志面板 6 类归类函数 afLogCategoryForText 按正文关键词实时归类，此前光盘/绿色打卡、新版保护地(大富翁)、神奇物种被粗放塞进「农场」，而绿色打卡、阶梯大奖、游戏组件无关键词落进「系统」，导致同一功能日志被拆到两类。现把这些独立日常任务模块一并归位到「任务」：光盘/绿色打卡/绿色行动/绿色生活、保护地/大富翁、物种、阶梯大奖、游戏组件；农场只留芭芭农场与其子玩法(刮刮乐/刮卡/隐藏福利/体检)。纯日志展示归类，不改任何日志正文、发包判据与风控。",
                 @"【切号识别对齐安卓放宽本人来源】v6.5.46 修复切号后统计数字与日志[账号N]仍停在旧号(前后都显示账号1)的问题：根因是 v6.5.44 把 myUserId 识别收窄为仅认 loginUserBaseInfo 回包，而蚂蚁森林首页回包不带该字段，且「自动收取=关」时 matchFriendIdAndBubbles 在 enableAutoCollect 门禁处提前 return，导致后面两处本人识别走不到、myUserId 永不更新。参照安卓 UserIdMap.initUser / ApplicationHook.getUserId(从登录账号模型直接反射当前登录 uid，与业务回包解耦)的思路，将门禁之前的本人识别改为分级提取明确属于当前登录用户的来源：① loginUserBaseInfo.userId；② myself 本人首页回包；③ 本人首页载荷(combineHandlerVOMap/userBaseInfo/userEnergy)且排除好友页/榜单(friendId/friendRanking/totalDatas/PK)防污染；命中新 uid 走 setter 触发完整切号重置与新号日志重载，账号标签与统计随之切换。纯账号识别与展示层，不改任何发包判据与风控。",
@@ -11320,9 +11327,11 @@ static void installHooks(void) {
         // v6.5.3: 无纸化阅读——每30分钟检查一次，用缓存登录态直接上报；首轮延后40秒与前批错峰。
         //   只有开关开+有缓存登录态+未达满额才真正发包，否则低频提示后返回。
         [NSTimer scheduledTimerWithTimeInterval:1800 repeats:YES block:^(__unused NSTimer *timer) {
+            if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路
             [[AFBookRead shared] runFromHomeLoop];
         }];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([[AntForestManager sharedInstance] afSerialRoutineRunning6549]) return; // v6.5.49: 串行链运行中让路
             [[AFBookRead shared] runFromHomeLoop];
         });
 
