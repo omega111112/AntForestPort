@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.43"
+#define AF_VERSION_TAG  @"v6.5.44"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -473,21 +473,17 @@ static void afCaptureResponse(id value) {
     afCaptureAdd(@"收", operation, afCaptureTrim([NSString stringWithFormat:@"%@ %@", code, memo], 120));
 }
 
-// ---- 日志文件读取（写入在 AntForestManager 里，按 \x1e 分隔） ----
+// ---- 日志文件读取（写入在 AntForestManager 里，按 \x1e 分隔；v6.5.44 按 UID 分文件） ----
 static NSMutableArray<NSString *> *afLoadLogRecords(NSArray *legacyRecords) {
+    (void)legacyRecords; // v6.5.44: 旧 NSUserDefaults 裸 key 日志归属不明, 不再回退以免串到当前号
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *path = docs ? [docs stringByAppendingPathComponent:@"AntForestPort.log"] : nil;
+    NSString *path = docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afPortStatsScope()]] : nil;
     NSMutableArray<NSString *> *records = [NSMutableArray array];
     NSString *text = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
     if (text.length) {
         for (NSString *part in [text componentsSeparatedByString:@"\n\x1e"]) {
             NSString *entry = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
             if (entry.length) [records addObject:entry];
-        }
-    } else if ([legacyRecords isKindOfClass:NSArray.class]) {
-        // 升级后第一次启动：把旧版存在 NSUserDefaults 里的日志搬进文件
-        for (id entry in legacyRecords) {
-            if ([entry isKindOfClass:NSString.class] && [(NSString *)entry length]) [records addObject:entry];
         }
     }
     while (records.count > 100) [records removeObjectAtIndex:0];
@@ -4717,6 +4713,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【切号日志与统计隔离】v6.5.44 修复切号后上一个账号的日志和统计数字显示到新账号的问题：① 日志按 UID 分文件存储（AntForestPort_<uid>.log），切号前先把旧号内存日志落盘到旧号文件、切号后按新号文件重载并发出 LogUpdated 刷新面板，不再共用单文件 AntForestPort.log 与裸 key 回退；② 根因修正 myUserId 识别：旧代码在回包里仅在 _myUserId 为空时赋值、却无条件把 curUid 写入 lastKnownUserId，切号后 _myUserId 仍停在上号且好友页回包的 curUid 可能是好友 uid 污染 lastKnownUserId；现仅以 loginUserBaseInfo(当前登录用户)驱动 setter 触发完整切号重置(统计重载 + 调度 static 清理 + 日志重载)。纯本地存储与展示层隔离，不改任何发包判据与风控。",
                 @"【日常任务看板对齐薛版四态】v6.5.43 按薛宇航 3.3.2 的 AFRoutineStatusPanel 四态语义重做看板：原来 addLog 只要日志正文出现模块名即打钩（如农场出现「正在拉取肥料任务」就显示已完成，导致实际未跑完却 15/15 全满）。现改为四态：✓完成(出现该项精确「全部完成」日志标志，如农场「当前有效肥料任务已全部完成」/「当前所有任务奖励已全部领取完毕」)、部分(今日有执行日志但未出现完成标志)、待跑(开关开但今日无日志)、关闭(对应模块开关关)。15 项逐项核对完成标志与开关映射（农场以 enableAutoFarmTasks+三件套门禁为准，金豆仅联动），旁路标记按 UID+日期隔离追加 [kw#full]，纯展示记账、日志正文零改动、不发包、不改任何调度/发包判据与风控。",
                 @"【修复设置页误命中VPN根类日志】v6.5.43 修复进入设置页后日志出现「命中[VPN] 根类=...」的误报：根因是 v5.1.86 的插件自有界面白名单只认 AntForest 前缀，而 v6.5.38/41 新增的 AFSettingsDirectoryController6541 / AFTaskOrderController6538 是 AF 前缀，导致分组目录页「工具与维护 / VPN弹窗」文案穿透进支付宝 VPN 风控弹窗扫描，误记日志并写入 3 分钟软降温(若开启自动关闭还可能误点按钮)。双层修复：① 类白名单补 AF 前缀插件控制器；② 文案排除串补「工具与维护/VPN弹窗/按功能分组/全部设置（原完整列表）/任务执行顺序」，覆盖视图提升到 window 顶层容器的场景。真实 VPN/代理/风控拦截页识别与软降温口径零改动，不改任何发包判据与风控。",
                 @"【设置页去数字编号与分组页拖拽】v6.5.42 按用户反馈调整分组目录：① 去掉 7 个分组入口及「全部设置」前的 1.~8. 数字编号，标题更清爽；② 修复「进分组后开关长按拖不动」——v6.5.41 分组模式直接 return 不挂长按手势，现改为分组页也支持组内长按拖拽排序，复用 v6.5.38/40 的覆盖层手势与冻结槽位机制(allowableMovement=CGFLOAT_MAX、边缘自动滚动、短按弹说明)；③ 严格禁止跨组拖拽、只允许同组内换位：命中目标槽卡片与拖动卡片不同组即忽略换位，全部设置页历史顺序按组块稳定归位，分组页保存时以全局顺序为基准仅替换本组原有槽位、其余 6 组原样保留，重进分组页按已保存全局顺序恢复本组相对顺序；④ 修复 v6.5.39 每次进入设置页无条件清理 AFSettingsOrderKeys 导致上次拖拽顺序丢失的问题，改为仅首次升级清理一次旧顺序。纯 UI 层，不改任何发包判据与风控。",

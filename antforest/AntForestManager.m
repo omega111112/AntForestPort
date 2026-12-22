@@ -10437,11 +10437,17 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     if (![myUserId isKindOfClass:NSString.class] || !myUserId.length) return;
     NSString *oldUid = [self myUserId];
     BOOL changed = oldUid.length && ![oldUid isEqualToString:myUserId];
-    if (changed) [self saveFriendCacheSnapshotForUid:oldUid];
+    if (changed) {
+        [self saveFriendCacheSnapshotForUid:oldUid];
+        // v6.5.44: 切号前先把旧号内存日志落盘到旧号文件(此时 _myUserId 仍是旧号, afStatsScope 指向旧号)
+        [self afFlushLogBeforeAccountSwitch6544];
+    }
     _myUserId = [myUserId copy];
     [[NSUserDefaults standardUserDefaults] setObject:_myUserId forKey:@"lastKnownUserId"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     if (changed) {
+        // v6.5.44: 新号已生效, 从新号文件重载日志并通知日志面板刷新(切号不再沿用上号日志)
+        [self afReloadLogAfterAccountSwitch6544];
         [self loadFriendCacheSnapshotForUid:_myUserId];
         // v6.0.0: 切号后立即按新uid重载统计, 避免沿用上一个号的今日/累计数字。
         [self checkAndResetTodayEnergyIfNeeded];
@@ -15834,10 +15840,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
     }
 }
 
-// ---- 日志文件 ----
+// ---- 日志文件（v6.5.44: 按账号UID分文件，切号后各号日志互不串）----
 static NSString *afLogFilePath(void) {
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    return docs ? [docs stringByAppendingPathComponent:@"AntForestPort.log"] : nil;
+    return docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afStatsScope()]] : nil;
 }
 
 static BOOL sAFLogDirty = NO;
@@ -15883,6 +15889,29 @@ static BOOL sAFLogFlushScheduled = NO;
             [data writeToFile:path atomically:YES];
         } @catch (NSException *e) {}
     });
+}
+
+// v6.5.44: 切号前强制把当前(旧)账号内存日志落盘到旧号文件；须在 _myUserId 变更之前调用。
+- (void)afFlushLogBeforeAccountSwitch6544 {
+    sAFLogDirty = YES;
+    [self flushLogToFileNow];
+}
+
+// v6.5.44: 切号后按新号 scope 从文件重载日志并通知面板刷新；须在 _myUserId 变更之后调用。
+- (void)afReloadLogAfterAccountSwitch6544 {
+    NSString *path = afLogFilePath();
+    NSMutableArray<NSString *> *records = [NSMutableArray array];
+    NSString *text = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
+    if (text.length) {
+        for (NSString *part in [text componentsSeparatedByString:@"\n\x1e"]) {
+            NSString *entry = [part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (entry.length) [records addObject:entry];
+        }
+    }
+    while (records.count > 200) [records removeObjectAtIndex:0];
+    self.logRecord = records;
+    sAFLogDirty = NO;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LogUpdated" object:nil];
 }
 
 // 每 10 分钟或收到内存警告时整理一次：落盘日志、清理过大的临时缓存
@@ -16833,12 +16862,21 @@ static BOOL sAFLogFlushScheduled = NO;
             NSDictionary *resCombineUserBase = ([resData[@"combineHandlerVOMap"] isKindOfClass:NSDictionary.class] && [resData[@"combineHandlerVOMap"][@"userInfo"] isKindOfClass:NSDictionary.class] && [resData[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] isKindOfClass:NSDictionary.class]) ? resData[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] : nil;
             NSDictionary *dictCombineUserBase = ([dict[@"combineHandlerVOMap"] isKindOfClass:NSDictionary.class] && [dict[@"combineHandlerVOMap"][@"userInfo"] isKindOfClass:NSDictionary.class] && [dict[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] isKindOfClass:NSDictionary.class]) ? dict[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] : nil;
             NSString *curUid = resUserBase[@"userId"] ?: dictUserBase[@"userId"] ?: resUserEnergy[@"userId"] ?: dictUserEnergy[@"userId"] ?: resLoginBase[@"userId"] ?: dictLoginBase[@"userId"] ?: resCombineUserBase[@"userId"] ?: dictCombineUserBase[@"userId"];
-            if ([curUid isKindOfClass:NSString.class] && curUid.length) {
-                if (!self.myUserId.length) {
-                    self.myUserId = curUid;
+            // v6.5.44 切号串号根治：仅以 loginUserBaseInfo(当前登录用户)驱动切号, 走 setter 触发完整切号重置与日志重载。
+            //   旧代码只在 myUserId 为空时赋值、却无条件把 curUid 写进 lastKnownUserId：
+            //   ① 切号后 _myUserId 仍留旧号, afStatsScope() 优先读它 → 统计/日志继续读上号作用域；
+            //   ② 好友页回包 curUid 可能是好友 uid, 污染 lastKnownUserId → 重启后统计串到好友。
+            NSString *loginUid6544 = (resLoginBase[@"userId"] isKindOfClass:NSString.class) ? resLoginBase[@"userId"] :
+                                     ((dictLoginBase[@"userId"] isKindOfClass:NSString.class) ? dictLoginBase[@"userId"] : nil);
+            if ([loginUid6544 isKindOfClass:NSString.class] && loginUid6544.length) {
+                if (![self.myUserId isEqualToString:loginUid6544]) {
+                    self.myUserId = loginUid6544;
                     [self recordStage:@"本人账户已识别"];
                 }
-                [[NSUserDefaults standardUserDefaults] setObject:curUid forKey:@"lastKnownUserId"];
+            } else if (!self.myUserId.length && [curUid isKindOfClass:NSString.class] && curUid.length) {
+                // loginUserBaseInfo 缺席时的首次兜底：仅本人 uid 尚未识别过才用 curUid 初始化一次
+                self.myUserId = curUid;
+                [self recordStage:@"本人账户已识别"];
             }
             
             // 巡护动物能量球成功回包校验 (支持新版 collectMonopolyCreatureEnergy 与经典 collectAnimalRobEnergy)

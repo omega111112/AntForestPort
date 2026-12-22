@@ -6,7 +6,7 @@ header_file="$root/antforest/AntForestManager.h"
 entry_file="$root/PortEntry.m"
 
 echo "[1/3] Checking logs are written to a rolling file instead of NSUserDefaults..."
-grep -Fq 'stringByAppendingPathComponent:@"AntForestPort.log"' "$source_file"
+grep -Fq 'stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afStatsScope()]' "$source_file"
 grep -Fq 'sAFLogDirty = YES;' "$source_file"
 grep -Fq '[self scheduleLogFlushIfNeeded];' "$source_file"
 grep -Fq 'stringByAppendingString:@".1"' "$source_file"
