@@ -7,7 +7,7 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.5.45"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.5.46"' "$entry_file"
 grep -Fq '【切号日志与统计隔离】v6.5.44' "$entry_file"
 grep -Fq '【日常任务看板对齐薛版四态】v6.5.43' "$entry_file"
 grep -Fq '【修复设置页误命中VPN根类日志】v6.5.43' "$entry_file"

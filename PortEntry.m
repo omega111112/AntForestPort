@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.45"
+#define AF_VERSION_TAG  @"v6.5.46"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4727,6 +4727,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【切号识别对齐安卓放宽本人来源】v6.5.46 修复切号后统计数字与日志[账号N]仍停在旧号(前后都显示账号1)的问题：根因是 v6.5.44 把 myUserId 识别收窄为仅认 loginUserBaseInfo 回包，而蚂蚁森林首页回包不带该字段，且「自动收取=关」时 matchFriendIdAndBubbles 在 enableAutoCollect 门禁处提前 return，导致后面两处本人识别走不到、myUserId 永不更新。参照安卓 UserIdMap.initUser / ApplicationHook.getUserId(从登录账号模型直接反射当前登录 uid，与业务回包解耦)的思路，将门禁之前的本人识别改为分级提取明确属于当前登录用户的来源：① loginUserBaseInfo.userId；② myself 本人首页回包；③ 本人首页载荷(combineHandlerVOMap/userBaseInfo/userEnergy)且排除好友页/榜单(friendId/friendRanking/totalDatas/PK)防污染；命中新 uid 走 setter 触发完整切号重置与新号日志重载，账号标签与统计随之切换。纯账号识别与展示层，不改任何发包判据与风控。",
                 @"【账号隔离对齐安卓加固】v6.5.45 参照本地安卓 Sesame 仓库的账号隔离体系(按UID分目录+归属校验+集中重载+账号序号)，对现有 v6.5.44 方案做四项低风险加固(A/B/C/D，不改发包判据与风控)：A 读写归属对齐——仿安卓 ensureLoadedForCurrentUid，日志内存态记录归属 scope，addLog/落盘前校验，切号瞬间旧线程排队的日志也不会写进新号内存态或文件；B 切号每日去重内存态补清——把此前未纳入切号清单的新村/能量雨/多多/游戏中心额外等每日去重缓存集中清零，刻意不动任何风控节流/软降温/进行中并发标记，避免放宽风控或切号瞬间重复发包；C uid 文件名白名单——仿安卓 USER_ID_PATTERN，拼 AntForestPort_<uid>.log 前校验 uid 仅含 [0-9A-Za-z_-]，挡住路径穿越；D 日志账号标签——仿安卓 accountIndex 只增不改序号(账号N)，日志正文加「[账号N]」前缀，不写 uid/昵称，导出分享可辨归属且不泄漏账号信息，时间行仍在前兼容「时间\\n正文」解析。",
                 @"【切号日志与统计隔离】v6.5.44 修复切号后上一个账号的日志和统计数字显示到新账号的问题：① 日志按 UID 分文件存储（AntForestPort_<uid>.log），切号前先把旧号内存日志落盘到旧号文件、切号后按新号文件重载并发出 LogUpdated 刷新面板，不再共用单文件 AntForestPort.log 与裸 key 回退；② 根因修正 myUserId 识别：旧代码在回包里仅在 _myUserId 为空时赋值、却无条件把 curUid 写入 lastKnownUserId，切号后 _myUserId 仍停在上号且好友页回包的 curUid 可能是好友 uid 污染 lastKnownUserId；现仅以 loginUserBaseInfo(当前登录用户)驱动 setter 触发完整切号重置(统计重载 + 调度 static 清理 + 日志重载)。纯本地存储与展示层隔离，不改任何发包判据与风控。",
                 @"【日常任务看板对齐薛版四态】v6.5.43 按薛宇航 3.3.2 的 AFRoutineStatusPanel 四态语义重做看板：原来 addLog 只要日志正文出现模块名即打钩（如农场出现「正在拉取肥料任务」就显示已完成，导致实际未跑完却 15/15 全满）。现改为四态：✓完成(出现该项精确「全部完成」日志标志，如农场「当前有效肥料任务已全部完成」/「当前所有任务奖励已全部领取完毕」)、部分(今日有执行日志但未出现完成标志)、待跑(开关开但今日无日志)、关闭(对应模块开关关)。15 项逐项核对完成标志与开关映射（农场以 enableAutoFarmTasks+三件套门禁为准，金豆仅联动），旁路标记按 UID+日期隔离追加 [kw#full]，纯展示记账、日志正文零改动、不发包、不改任何调度/发包判据与风控。",

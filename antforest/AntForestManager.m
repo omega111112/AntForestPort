@@ -16926,21 +16926,41 @@ static NSString *sAFLogLoadedScope6545 = nil;
             NSDictionary *resCombineUserBase = ([resData[@"combineHandlerVOMap"] isKindOfClass:NSDictionary.class] && [resData[@"combineHandlerVOMap"][@"userInfo"] isKindOfClass:NSDictionary.class] && [resData[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] isKindOfClass:NSDictionary.class]) ? resData[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] : nil;
             NSDictionary *dictCombineUserBase = ([dict[@"combineHandlerVOMap"] isKindOfClass:NSDictionary.class] && [dict[@"combineHandlerVOMap"][@"userInfo"] isKindOfClass:NSDictionary.class] && [dict[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] isKindOfClass:NSDictionary.class]) ? dict[@"combineHandlerVOMap"][@"userInfo"][@"userBaseInfo"] : nil;
             NSString *curUid = resUserBase[@"userId"] ?: dictUserBase[@"userId"] ?: resUserEnergy[@"userId"] ?: dictUserEnergy[@"userId"] ?: resLoginBase[@"userId"] ?: dictLoginBase[@"userId"] ?: resCombineUserBase[@"userId"] ?: dictCombineUserBase[@"userId"];
-            // v6.5.44 切号串号根治：仅以 loginUserBaseInfo(当前登录用户)驱动切号, 走 setter 触发完整切号重置与日志重载。
-            //   旧代码只在 myUserId 为空时赋值、却无条件把 curUid 写进 lastKnownUserId：
-            //   ① 切号后 _myUserId 仍留旧号, afStatsScope() 优先读它 → 统计/日志继续读上号作用域；
-            //   ② 好友页回包 curUid 可能是好友 uid, 污染 lastKnownUserId → 重启后统计串到好友。
-            id rawLoginUid6544 = resLoginBase[@"userId"];
-            if (![rawLoginUid6544 isKindOfClass:NSString.class]) rawLoginUid6544 = dictLoginBase[@"userId"];
-            NSString *loginUid6544 = [rawLoginUid6544 isKindOfClass:NSString.class] ? (NSString *)rawLoginUid6544 : nil;
-            if ([loginUid6544 isKindOfClass:NSString.class] && loginUid6544.length) {
-                if (![self.myUserId isEqualToString:loginUid6544]) {
-                    self.myUserId = loginUid6544;
-                    [self recordStage:@"本人账户已识别"];
-                }
-            } else if (!self.myUserId.length && [curUid isKindOfClass:NSString.class] && curUid.length) {
-                // loginUserBaseInfo 缺席时的首次兜底：仅本人 uid 尚未识别过才用 curUid 初始化一次
-                self.myUserId = curUid;
+            // v6.5.46 切号识别对齐安卓 UserIdMap：只以「明确属于当前登录用户」的字段驱动切号，
+            //   放宽 v6.5.44 仅认 loginUserBaseInfo 单一来源导致的切号漏识别，同时防好友页 curUid 污染。
+            //   安卓参考：ApplicationHook.getUserId() 从登录账号模型(SocialSdkContactService.getMyAccountInfoModelByLocal)
+            //   直接反射当前登录 uid，与业务回包解耦；iOS 无等价登录模型 hook，故从回包分级提取恒等本人的来源：
+            //   ① loginUserBaseInfo.userId（登录态恒等本人）
+            //   ② resData/dict 的 myself（本人首页回包）
+            //   ③ 本人首页载荷(isHomePagePayload 且非好友页/榜单)的 combineHandlerVOMap/userBaseInfo/userEnergy
+            //   防污染：好友页/榜单回包(带 friendId / friendRanking / totalDatas / PK)一律不用于切号。
+            //   本段位于 enableAutoCollect 门禁之前，故「自动收取=关」时切号识别依然生效。
+            NSString *selfUid6546 = nil;
+            id rawLoginUid6546 = resLoginBase[@"userId"];
+            if (![rawLoginUid6546 isKindOfClass:NSString.class]) rawLoginUid6546 = dictLoginBase[@"userId"];
+            if ([rawLoginUid6546 isKindOfClass:NSString.class] && [(NSString *)rawLoginUid6546 length]) {
+                selfUid6546 = (NSString *)rawLoginUid6546;
+            }
+            if (!selfUid6546.length) {
+                NSDictionary *resMyself6546 = [resData[@"myself"] isKindOfClass:NSDictionary.class] ? resData[@"myself"] : nil;
+                NSDictionary *dictMyself6546 = [dict[@"myself"] isKindOfClass:NSDictionary.class] ? dict[@"myself"] : nil;
+                selfUid6546 = [AntForestManager extractUserIdFromDictionary:resMyself6546]
+                           ?: [AntForestManager extractUserIdFromDictionary:dictMyself6546];
+            }
+            BOOL isFriendOrRankPayload6546 = (resData[@"friendId"] != nil || dict[@"friendId"] != nil ||
+                                              resData[@"friendRanking"] != nil || dict[@"friendRanking"] != nil ||
+                                              resData[@"totalDatas"] != nil || dict[@"totalDatas"] != nil ||
+                                              isManualRankRpc || hasPureRankData || isPkOrPvp);
+            if (!selfUid6546.length && isHomePagePayload && !isFriendOrRankPayload6546) {
+                selfUid6546 = [AntForestManager extractUserIdFromDictionary:resCombineUserBase]
+                           ?: [AntForestManager extractUserIdFromDictionary:dictCombineUserBase]
+                           ?: [AntForestManager extractUserIdFromDictionary:resUserBase]
+                           ?: [AntForestManager extractUserIdFromDictionary:dictUserBase]
+                           ?: [AntForestManager extractUserIdFromDictionary:resUserEnergy]
+                           ?: [AntForestManager extractUserIdFromDictionary:dictUserEnergy];
+            }
+            if (selfUid6546.length && ![self.myUserId isEqualToString:selfUid6546]) {
+                self.myUserId = selfUid6546;  // 走 setter 触发完整切号重置 + 日志重载 + 账号标签重算
                 [self recordStage:@"本人账户已识别"];
             }
             
