@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.44"
+#define AF_VERSION_TAG  @"v6.5.45"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -24,6 +24,20 @@ static NSString *afPortStatsScope(void) {
 }
 static NSString *afPortStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afPortStatsScope()];
+}
+// v6.5.45 C: 与 AntForestManager.afSafeLogScope6545 同口径的 uid 文件名白名单，挡住 ".." 与路径分隔符
+static NSString *afPortSafeLogScope6545(void) {
+    NSString *scope = afPortStatsScope();
+    static NSCharacterSet *allowed6545 = nil;
+    static dispatch_once_t onceToken6545;
+    dispatch_once(&onceToken6545, ^{
+        allowed6545 = [NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-"];
+    });
+    if (!scope.length || scope.length > 64) return @"__unknown__";
+    for (NSUInteger i = 0; i < scope.length; i++) {
+        if (![allowed6545 characterIsMember:[scope characterAtIndex:i]]) return @"__unknown__";
+    }
+    return scope;
 }
 
 
@@ -477,7 +491,7 @@ static void afCaptureResponse(id value) {
 static NSMutableArray<NSString *> *afLoadLogRecords(NSArray *legacyRecords) {
     (void)legacyRecords; // v6.5.44: 旧 NSUserDefaults 裸 key 日志归属不明, 不再回退以免串到当前号
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    NSString *path = docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afPortStatsScope()]] : nil;
+    NSString *path = docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afPortSafeLogScope6545()]] : nil;
     NSMutableArray<NSString *> *records = [NSMutableArray array];
     NSString *text = path ? [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] : nil;
     if (text.length) {
@@ -4713,6 +4727,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【账号隔离对齐安卓加固】v6.5.45 参照本地安卓 Sesame 仓库的账号隔离体系(按UID分目录+归属校验+集中重载+账号序号)，对现有 v6.5.44 方案做四项低风险加固(A/B/C/D，不改发包判据与风控)：A 读写归属对齐——仿安卓 ensureLoadedForCurrentUid，日志内存态记录归属 scope，addLog/落盘前校验，切号瞬间旧线程排队的日志也不会写进新号内存态或文件；B 切号每日去重内存态补清——把此前未纳入切号清单的新村/能量雨/多多/游戏中心额外等每日去重缓存集中清零，刻意不动任何风控节流/软降温/进行中并发标记，避免放宽风控或切号瞬间重复发包；C uid 文件名白名单——仿安卓 USER_ID_PATTERN，拼 AntForestPort_<uid>.log 前校验 uid 仅含 [0-9A-Za-z_-]，挡住路径穿越；D 日志账号标签——仿安卓 accountIndex 只增不改序号(账号N)，日志正文加「[账号N]」前缀，不写 uid/昵称，导出分享可辨归属且不泄漏账号信息，时间行仍在前兼容「时间\\n正文」解析。",
                 @"【切号日志与统计隔离】v6.5.44 修复切号后上一个账号的日志和统计数字显示到新账号的问题：① 日志按 UID 分文件存储（AntForestPort_<uid>.log），切号前先把旧号内存日志落盘到旧号文件、切号后按新号文件重载并发出 LogUpdated 刷新面板，不再共用单文件 AntForestPort.log 与裸 key 回退；② 根因修正 myUserId 识别：旧代码在回包里仅在 _myUserId 为空时赋值、却无条件把 curUid 写入 lastKnownUserId，切号后 _myUserId 仍停在上号且好友页回包的 curUid 可能是好友 uid 污染 lastKnownUserId；现仅以 loginUserBaseInfo(当前登录用户)驱动 setter 触发完整切号重置(统计重载 + 调度 static 清理 + 日志重载)。纯本地存储与展示层隔离，不改任何发包判据与风控。",
                 @"【日常任务看板对齐薛版四态】v6.5.43 按薛宇航 3.3.2 的 AFRoutineStatusPanel 四态语义重做看板：原来 addLog 只要日志正文出现模块名即打钩（如农场出现「正在拉取肥料任务」就显示已完成，导致实际未跑完却 15/15 全满）。现改为四态：✓完成(出现该项精确「全部完成」日志标志，如农场「当前有效肥料任务已全部完成」/「当前所有任务奖励已全部领取完毕」)、部分(今日有执行日志但未出现完成标志)、待跑(开关开但今日无日志)、关闭(对应模块开关关)。15 项逐项核对完成标志与开关映射（农场以 enableAutoFarmTasks+三件套门禁为准，金豆仅联动），旁路标记按 UID+日期隔离追加 [kw#full]，纯展示记账、日志正文零改动、不发包、不改任何调度/发包判据与风控。",
                 @"【修复设置页误命中VPN根类日志】v6.5.43 修复进入设置页后日志出现「命中[VPN] 根类=...」的误报：根因是 v5.1.86 的插件自有界面白名单只认 AntForest 前缀，而 v6.5.38/41 新增的 AFSettingsDirectoryController6541 / AFTaskOrderController6538 是 AF 前缀，导致分组目录页「工具与维护 / VPN弹窗」文案穿透进支付宝 VPN 风控弹窗扫描，误记日志并写入 3 分钟软降温(若开启自动关闭还可能误点按钮)。双层修复：① 类白名单补 AF 前缀插件控制器；② 文案排除串补「工具与维护/VPN弹窗/按功能分组/全部设置（原完整列表）/任务执行顺序」，覆盖视图提升到 window 顶层容器的场景。真实 VPN/代理/风控拦截页识别与软降温口径零改动，不改任何发包判据与风控。",

@@ -26,6 +26,37 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// v6.5.45 C: uid 路径白名单（对齐安卓 FileUtil.USER_ID_PATTERN，挡住 ".." 与路径分隔符，防止拼进文件名越界）
+static NSString *afSafeLogScope6545(void) {
+    NSString *scope = afStatsScope();
+    static NSCharacterSet *allowed6545 = nil;
+    static dispatch_once_t onceToken6545;
+    dispatch_once(&onceToken6545, ^{
+        allowed6545 = [NSCharacterSet characterSetWithCharactersInString:@"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-"];
+    });
+    if (!scope.length || scope.length > 64) return @"__unknown__";
+    for (NSUInteger i = 0; i < scope.length; i++) {
+        if (![allowed6545 characterIsMember:[scope characterAtIndex:i]]) return @"__unknown__";
+    }
+    return scope;
+}
+
+// v6.5.45 D: uid -> 只增不改的「账号N」序号（对齐安卓 UserIdMap.accountIndex，日志不写 uid/昵称防导出泄漏）
+static NSString *afAccountLabel6545(NSString *uid) {
+    if (!uid.length) return nil;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary<NSString *, NSNumber *> *idx = [[d dictionaryForKey:@"afAccountIndex6545"] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSNumber *n = idx[uid];
+    if (!n) {
+        NSInteger maxN = 0;
+        for (NSNumber *v in idx.allValues) if (v.integerValue > maxN) maxN = v.integerValue;
+        n = @(maxN + 1);
+        idx[uid] = n;
+        [d setObject:idx forKey:@"afAccountIndex6545"]; // 只增不改：账号删除后序号不回收，历史日志「账号N」不串号
+    }
+    return [NSString stringWithFormat:@"账号%ld", (long)n.integerValue];
+}
+
 // ===== v6.5.38: 任务执行顺序（严格对照薛宇航3.3.2 AFTaskOrderController/AFApplyTaskOrderToSteps）=====
 // 用户可在设置页拖动调整 12 个日常模块的先后，顺序存本机，下一轮串行链生效。
 // 只读排序：仅改变 steps 执行先后，绝不改任何模块的发包判据、门禁、风控、去重。
@@ -10485,6 +10516,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         self.lastManorFoodStock = 0;
         self.lastManorFoodStockLimit = 0;
         sLastFeedRefillAt6519 = 0;            // v6.5.19: 清领粮回补节流，避免新号继承旧号节流窗口
+        [self afResetDailyDedupCachesOnAccountSwitch6545]; // v6.5.45 B: 补齐每日去重内存态清零（不清风控节流）
         // 好友能量榜同样有 static 延迟变量，切号后丢弃旧号的待扫描队列。
         rankScanPending = NO;
         [deferredFriendRankIds removeAllObjects];
@@ -15840,14 +15872,16 @@ static BOOL oceanPlanLoggedThisRound = NO;
     }
 }
 
-// ---- 日志文件（v6.5.44: 按账号UID分文件，切号后各号日志互不串）----
+// ---- 日志文件（v6.5.44: 按账号UID分文件，切号后各号日志互不串；v6.5.45: uid 路径白名单）----
 static NSString *afLogFilePath(void) {
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    return docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afStatsScope()]] : nil;
+    return docs ? [docs stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort_%@.log", afSafeLogScope6545()]] : nil;
 }
 
 static BOOL sAFLogDirty = NO;
 static BOOL sAFLogFlushScheduled = NO;
+// v6.5.45 A: logRecord 内存态归属的 scope（对齐安卓 Status/Statistics.loadedUid）
+static NSString *sAFLogLoadedScope6545 = nil;
 
 - (void)scheduleLogFlushIfNeeded {
     if (sAFLogFlushScheduled) return;
@@ -15858,8 +15892,19 @@ static BOOL sAFLogFlushScheduled = NO;
     });
 }
 
+// v6.5.45 A: 写盘前校验内存日志归属——若切号导致 logRecord 归属与当前 scope 不一致，
+//   先按当前号重载再写，杜绝「A 号内存日志写进 B 号文件」（对齐安卓 ensureLoadedForCurrentUid）。
+- (NSString *)afEnsureLogScopeAligned6545 {
+    NSString *cur = afSafeLogScope6545();
+    if (![sAFLogLoadedScope6545 isEqualToString:cur]) {
+        [self afReloadLogAfterAccountSwitch6544];
+    }
+    return cur;
+}
+
 - (void)flushLogToFileNow {
     if (!sAFLogDirty) return;
+    [self afEnsureLogScopeAligned6545];
     sAFLogDirty = NO;
     NSString *path = afLogFilePath();
     if (!path) return;
@@ -15910,6 +15955,7 @@ static BOOL sAFLogFlushScheduled = NO;
     }
     while (records.count > 200) [records removeObjectAtIndex:0];
     self.logRecord = records;
+    sAFLogLoadedScope6545 = [afSafeLogScope6545() copy];
     sAFLogDirty = NO;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LogUpdated" object:nil];
 }
@@ -15946,7 +15992,22 @@ static BOOL sAFLogFlushScheduled = NO;
     // v6.5.18: 旁路记账——按日志正文关键词给"当前 UID + 今天"的任务打已跑标记。
     //   只写独立的 scoped key，绝不改动 cleanMessage（日志正文零改动、导出照旧干净）。
     afMarkDailyDone6518FromLog(cleanMessage);
-    
+
+    // v6.5.45 A: 写内存前校验 logRecord 归属，切号瞬间即便有旧线程排队的日志也不会写进新号内存态
+    [self afEnsureLogScopeAligned6545];
+    // v6.5.45 D: 正文加只增不改的「[账号N]」标签（对齐安卓 withUser；不写 uid/昵称，导出分享不泄漏账号信息）
+    NSString *logToStore6545 = cleanMessage;
+    NSString *label6545 = afAccountLabel6545(afSafeLogScope6545());
+    if (label6545.length) {
+        NSRange nl6545 = [cleanMessage rangeOfString:@"\n"];
+        if (nl6545.location != NSNotFound) {
+            // 时间行保留在最前，仅给正文加标签，兼容「时间\n正文」导出解析
+            logToStore6545 = [NSString stringWithFormat:@"%@\n[%@] %@", [cleanMessage substringToIndex:nl6545.location], label6545, [cleanMessage substringFromIndex:nl6545.location + 1]];
+        } else {
+            logToStore6545 = [NSString stringWithFormat:@"[%@] %@", label6545, cleanMessage];
+        }
+    }
+
     //日志持久化
     @try {
         // 保留足够的一轮扫描记录，面板仍只显示最近几条。
@@ -15957,8 +16018,8 @@ static BOOL sAFLogFlushScheduled = NO;
         while(arrLog.count > (NSUInteger)(retention - 1)) {
             [arrLog removeObjectAtIndex:0];
         }
-        // 添加日志信息到数组中
-        [arrLog addObject:cleanMessage];
+        // 添加日志信息到数组中（v6.5.45: 带 [账号N] 标签）
+        [arrLog addObject:logToStore6545];
         
         // 发送通知通知更新文本视图
         [[NSNotificationCenter defaultCenter] postNotificationName:@"LogUpdated" object:nil];
@@ -18315,6 +18376,21 @@ static void AFRunForestHomeScript(NSString *js, void (^completion)(NSString *res
     sLoveTreeLastCheckAt = 0;
     sLoveTreeProbeRunning = NO;
     [self checkLoveTreeDailyDonate];
+}
+
+// v6.5.45 B: 切号时补齐清零「每日去重/任务结果缓存」内存态（对齐安卓 ConfigPreload 集中重载）。
+//   仅清与账号当日进度强相关的去重缓存，刻意不清任何风控节流 / 软降温 / 进行中并发标记，
+//   避免放宽风控或造成切号瞬间重复发包；下列变量均声明在本方法之前。
+- (void)afResetDailyDedupCachesOnAccountSwitch6545 {
+    sAntVillageDailyCacheDate = nil;
+    sAntVillageTicketDoneDate = nil;
+    sAntVillageDoneTasksToday = nil;
+    sAntVillageAwardedTasksToday = nil;
+    sEnergyRainDoneDate = nil;
+    sEnergyRainGrantCheckedDate = nil;
+    sEnergyRainCanGrantToday = NO;
+    sDodoCollectDoneDate = nil;
+    sGameCenterExtrasDoneDate = nil;
 }
 
 @end
