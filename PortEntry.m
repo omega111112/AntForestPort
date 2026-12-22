@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.39"
+#define AF_VERSION_TAG  @"v6.5.40"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3102,7 +3102,7 @@ static void installEarnEnergyCollector(id controller) {
 @interface AntForestChangelogPanel : UIViewController
 @end
 
-@interface AntForestSettingsPanel : UIViewController
+@interface AntForestSettingsPanel : UIViewController <UIGestureRecognizerDelegate>
 @property (nonatomic, strong) UILabel *quietTipLabel;
 @property (nonatomic, strong) UIButton *quietWindowButton;
 @property (nonatomic, strong) UIButton *loveTreeButton;
@@ -4280,6 +4280,10 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     afThemeApply(self);
     self.orderKeys = [[AntForestManager afTaskOrderKeys6538] mutableCopy];
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    // v6.5.40: 系统原生 reorder 把手只在 editing 模式显示（薛宇航 setEditing: 等价）；
+    // 配合 editingStyleForRowAtIndexPath=None 与 shouldIndentWhileEditingRowAtIndexPath=NO，
+    // 只出右侧三横线把手，不出现删除按钮与缩进。
+    self.tableView.editing = YES;
     self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"返回" style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"恢复默认" style:UIBarButtonItemStylePlain target:self action:@selector(resetOrder)];
 }
@@ -4633,6 +4637,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【长按拖不动与顺序页把手修复】v6.5.40 修复两处 UI 问题：① 设置页卡片长按没反应/拖不动——v6.5.38 重写时漏设 UILongPressGestureRecognizer.allowableMovement(默认仅 10pt，手指稍一拖动即 Failed，根本进不了 StateBegan)，补回 CGFLOAT_MAX，并按薛宇航3.3.2补 gestureRecognizerShouldBegin 与 shouldReceiveTouch 精细管控(仅卡片区起手、不干扰开关短按)；② 任务执行顺序页右侧无拖动把手——漏设 tableView.editing=YES(系统原生 reorder 把手只在编辑模式显示)，补上后配合 editingStyle=None 与不缩进，只出右侧三横线把手。均为纯 UI 修复，不改任何发包判据与风控。",
                 @"【设置页进不去 · 崩溃修复】v6.5.39 修复 v6.5.38 新增「任务执行顺序」入口行(taskOrderRow)漏加 [contentView addSubview:taskOrderRow] 的问题：该行已有 topAnchor 等约束但未被加进 contentView，激活约束时因与 dailyTaskRow 无公共父视图直接抛 Unable to activate constraint / no common ancestor，设置页一打开即崩溃。补上 addSubview，并清理 v6.5.16~18 遗留的旧顺序 key(AFSettingsOrderKeys，v6.5.19 删除时未清)。纯 UI 修复，保留拖拽排序与任务执行顺序页，不改任何发包判据与风控。",
                 @"【设置页卡片拖拽排序 · 重做】v6.5.38 严格对照薛宇航3.3.2机制重新移植设置页卡片长按拖动排序：手势挂在内容覆盖层(不再挂单个按钮，根治“长按变开关”)、抓点偏移+冻结槽位快照+槽位判定+独立边缘自动滚动timer(根治“换位拉锯/松手回原位”)；短按弹说明、单击照常触发、真正换位才保存并提示。顺序存本机按UID隔离，覆盖更新不丢。纯UI层，不发包、不碰任何功能判据与风控。",
                 @"【任务执行顺序页】v6.5.38 严格对照薛宇航3.3.2 AFTaskOrderController：设置页新增「任务执行顺序」入口，独立页面用系统原生把手拖动13个日常模块(能量雨/打地鼠/光盘/庄园/金豆/芭芭农场/蚂蚁新村/领奖励/保护地/海洋清理/海洋任务/海洋摸鱼/物种)先后，越靠上越先跑，下一轮串行链生效，支持一键恢复默认；依赖强制(芭芭农场在金豆之后)自动纠正。串行链steps按模块组整体重排、绝不拆散模块内部步骤，补漏/侦察轮保持原顺序。仅调整执行先后，不加快频率、不改任何发包判据与风控。",
@@ -5296,8 +5301,32 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"AFSettingsOrderKeys"];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress6538:)];
     lp.minimumPressDuration = 0.5;
+    // v6.5.40: 关键修复——UILongPressGestureRecognizer.allowableMovement 默认仅 10pt，
+    // 手指稍一拖动就 Failed，导致"长按没反应/卡片不动"（v6.5.16 当年就踩过此坑并放大到 CGFLOAT_MAX，
+    // v6.5.38 重写时漏掉）。放大后长按期间手指可自由移动，配合 StateBegan 禁用 scrollView pan 完成拖拽。
+    lp.allowableMovement = CGFLOAT_MAX;
     lp.delegate = (id< UIGestureRecognizerDelegate >)self; // 与 scrollView pan 共存判定
     [self.settingsContentView addGestureRecognizer:lp];
+}
+
+// v6.5.40: 薛宇航 shouldReceiveTouch / gestureRecognizerShouldBegin 等价——
+// 只让长按在真实卡片区域内起手，落在卡片间隙/空白处不接收，也不干扰子控件短按点击
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    if (![gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
+    CGPoint pt = [touch locationInView:self.settingsContentView];
+    for (UIView *card in self.settingsCards) {
+        if (CGRectContainsPoint(card.frame, pt)) return YES;
+    }
+    return NO;
+}
+
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
+    if (![gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]) return YES;
+    CGPoint pt = [gestureRecognizer locationInView:self.settingsContentView];
+    for (UIView *card in self.settingsCards) {
+        if (CGRectContainsPoint(card.frame, pt)) return YES;
+    }
+    return NO;
 }
 
 // 允许长按手势与 contentView 上其它手势共存（不与子控件 tap 互斥，短按仍走 button 点击）
