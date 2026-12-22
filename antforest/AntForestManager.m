@@ -10781,6 +10781,20 @@ static BOOL afManorSleepPauseFeed61(void) {
     return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
 }
 
+// ---- v6.5.55 庄园喂养/召回只读诊断（临时版，验证后整块删除）----
+// 严格只读：仅按 60 秒节流记录体检门禁、回包判据分量与投喂回包结果，
+// 不改任何判据、门禁、去重、节流、风控，不额外发包；用于定位“小鸡饿着不喂/不召回”根因。
+static void afManorFeedDiag6555(AntForestManager *mgr, NSString *tag, NSString *detail) {
+    static NSMutableDictionary<NSString *, NSNumber *> *lastDiagAt6555 = nil;
+    static dispatch_once_t onceDiag6555;
+    dispatch_once(&onceDiag6555, ^{ lastDiagAt6555 = [NSMutableDictionary dictionary]; });
+    NSTimeInterval now6555 = [[NSDate date] timeIntervalSince1970];
+    NSNumber *prev = lastDiagAt6555[tag];
+    if (prev && now6555 - prev.doubleValue < 60.0) return;
+    lastDiagAt6555[tag] = @(now6555);
+    [mgr recordStage:[NSString stringWithFormat:@"🔍庄园喂养诊断6555 [%@] %@", tag, detail]];
+}
+
 // v6.5.19: 领粮成功后回补投喂（不改任何发包判据，仅把“下一次体检进包”提前到领粮这一确切时刻）。
 //   根因：背包 0g 时 Step3 走“空盆但无粮”分支只记日志并 return；随后签到 / 任务领粮回包
 //   只更新 lastManorFoodStock 与日志，没有再触发投喂检查 → 小鸡一直空盆直到用户手动喂 / 手动进庄园。
@@ -11475,6 +11489,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 }
 
 - (void)checkAndRunManorAutomations {
+    // v6.5.55 只读诊断：记录体检入口各门禁真值（不改任何判据）
+    afManorFeedDiag6555(self, @"体检入口", [NSString stringWithFormat:@"全局=%d 任务闸=%d 静默窗=%d 庄园=%d 风控=%d 距上次=%.0fs",
+        self.enableGlobalAutomation, self.enableDailyTasks, isEnergyPriorityQuietWindow(), self.enableAutoManor, isManorRiskRestricted(),
+        sLastManorRoutineAt > 0 ? ([[NSDate date] timeIntervalSince1970] - sLastManorRoutineAt) : -1]);
     if (!self.enableGlobalAutomation || !self.enableDailyTasks || isEnergyPriorityQuietWindow()) return;
     if (!self.enableAutoManor || isManorRiskRestricted()) return;
     
@@ -11981,6 +11999,12 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             BOOL hasBowlFood = (foodInTrough > 0);
             // 真实判定：睡觉中、盆内仍有余粮、状态明确 EATING、或倒计时 > 0，均严禁重复投喂
             BOOL isEating = isSleeping || isFeedStatusEating || hasBowlFood || (countdown > 0);
+            // v6.5.55 只读诊断：记录回包判据全分量（不改任何判据/发包）
+            afManorFeedDiag6555(self, @"回包判据", [NSString stringWithFormat:@"farmId=%@ 盆内=%ld/%ld 倒计时=%ld 背包=%ld 睡=%d 进食态=%d 余粮=%d isEating=%d 睡眠暂停=%d 投喂间隔=%.0fs 退避=%.0fs",
+                farmId.length ? farmId : @"空", (long)foodInTrough, (long)foodLimit, (long)countdown, (long)foodStock,
+                isSleeping, isFeedStatusEating, hasBowlFood, isEating, afManorSleepPauseFeed61(),
+                sManorLastFeedAttemptAt > 0 ? ([[NSDate date] timeIntervalSince1970] - sManorLastFeedAttemptAt) : -1,
+                sManorFeedBackoffUntil > 0 ? (sManorFeedBackoffUntil - [[NSDate date] timeIntervalSince1970]) : 0]);
             self.isManorChickenEating = isEating;
             sManorLastChickenSleeping = isSleeping;
             NSTimeInterval nowSubFarm = [[NSDate date] timeIntervalSince1970];
@@ -12284,6 +12308,12 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             sManorFeedPendingAt = 0;
             // 成功判据与本插件原有口径完全一致（不改已成功判据）；仅当明确无成功标志时走拒收退避分支
             BOOL feedSucceeded = [resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] || [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"] || ([resData[@"success"] boolValue] && resData[@"foodStock"] != nil) || resData[@"foodStock"] != nil;
+            // v6.5.55 只读诊断：记录投喂回包成功/拒收与原始字段（不改判据）
+            afManorFeedDiag6555(self, @"投喂回包", [NSString stringWithFormat:@"成功=%d op=%@ id=%@ memo=%@ code=%@ foodStock=%@",
+                feedSucceeded, opType, manorRespId,
+                [NSString stringWithFormat:@"%@", resData[@"memo"] ?: (dict[@"memo"] ?: @"")],
+                [NSString stringWithFormat:@"%@", resData[@"resultCode"] ?: (dict[@"resultCode"] ?: @"")],
+                [NSString stringWithFormat:@"%@", resData[@"foodStock"] ?: @""]]);
             if (feedSucceeded) {
                 self.isManorChickenEating = YES;
                 sManorFeedBackoffUntil = 0;
@@ -17953,12 +17983,6 @@ static NSString *sAFLogLoadedScope6545 = nil;
     if (!self.enableDailyTasks) return NO;
     if (isEnergyPriorityQuietWindow()) return NO;
     return YES;
-}
-
-// v6.5.49: 串行链运行态只读出口（PortEntry 的独立 300s 定时器在链跑时让路，彻底零重叠）。
-//   纯只读 sSerialRoutineRunning，不写、不改任何调度与风控判据；链停后 5 分钟下轮自然补上。
-- (BOOL)afSerialRoutineRunning6549 {
-    return sSerialRoutineRunning;
 }
 
 // v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
