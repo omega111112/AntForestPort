@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.40"
+#define AF_VERSION_TAG  @"v6.5.41"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3134,6 +3134,10 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) NSTimer *afDragAutoScrollTimer;            // 边缘自动滚动timer
 @property (nonatomic, assign) CGPoint afDragAutoScrollTouchPoint;        // 当前触点(tick读取)
 @property (nonatomic, assign) BOOL settingsOrderInitialized6538;
+// v6.5.41: 分组目录页过滤（0=全部原完整列表，1..7=只显示对应分组）
+@property (nonatomic, assign) NSInteger afGroupFilter6541;
+@property (nonatomic, copy) NSString *afGroupTitle6541;
+@property (nonatomic, strong) NSDictionary<NSNumber *, NSArray<UIView *> *> *afGroupViews6541;
 @end
 
 @interface AntForestQuietWindowPanel : UIViewController <UITableViewDataSource, UITableViewDelegate>
@@ -3147,6 +3151,11 @@ static void installEarnEnergyCollector(id controller) {
 // 系统原生 reorder 把手拖动，越靠上越先跑，下一轮串行链生效。纯调度顺序，不碰判据/风控。
 @interface AFTaskOrderController6538 : UITableViewController
 @property (nonatomic, strong) NSMutableArray<NSString *> *orderKeys;
+@end
+
+// v6.5.41: 设置页分组目录（参考安卓 ModelGroup 多级分组设计）
+// 首页只显示分组入口，点进某组仅加载该组卡片；纯 UI 分组，不改任何发包判据与风控。
+@interface AFSettingsDirectoryController6541 : UITableViewController
 @end
 
 @interface AntForestRainGrantPanel : UIViewController <UITableViewDataSource, UITableViewDelegate, UISearchResultsUpdating>
@@ -4350,6 +4359,77 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 }
 @end
 
+// v6.5.41: 设置页分组目录元数据（参考安卓 ModelGroup 分组思路，7 组 + 全部）
+static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(void) {
+    return @[
+        @{@"name": @"总控与节奏", @"sub": @"静默期、收取节奏、风控冷却、真爱树、日常总闸、任务顺序、夜间降频、定时关闭", @"icon": @"slider.horizontal.3"},
+        @{@"name": @"森林与好友", @"sub": @"定时收取、步数模拟、好友浇水、能量雨赠送、好友黑名单、自动复活、打地鼠、领奖励、保护地、光盘", @"icon": @"leaf.fill"},
+        @{@"name": @"庄园与农场", @"sub": @"芭芭农场、金豆夺宝、蚂蚁庄园及设置、蚂蚁新村3项、小鸡睡觉、小鸡大厨", @"icon": @"oval.portrait.fill"},
+        @{@"name": @"海洋与物种", @"sub": @"神奇海洋清理与任务、AI摸鱼、神奇物种抽卡", @"icon": @"fish.fill"},
+        @{@"name": @"会员与芝麻", @"sub": @"芝麻会员炼金、会员签到/积分、芝麻粒一键收取、网商福利金签到/任务", @"icon": @"crown.fill"},
+        @{@"name": @"公益与扩展", @"sub": @"公益捐赠、运动/商家领奖、蚂蚁保障领奖、无纸化阅读", @"icon": @"hands.sparkles.fill"},
+        @{@"name": @"工具与维护", @"sub": @"抓包与记录、常驻后台、使用说明、手动面板、导出风控、好友缓存、日志上限、内存守护、VPN弹窗", @"icon": @"wrench.and.screwdriver.fill"},
+    ];
+}
+
+@implementation AFSettingsDirectoryController6541
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"功能设置";
+    afThemeApply(self);
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"返回" style:UIBarButtonItemStylePlain target:self action:@selector(close6541)];
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleSingleLine;
+    self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 24)];
+}
+
+- (void)close6541 {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return afSettingsGroups6541().count + 1; }
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath { return 62; }
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section { return @"按功能分组，点进一组只看相关开关；也可查看全部（保留原完整列表与拖拽排序）"; }
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"settingsDir6541"] ?: [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"settingsDir6541"];
+    NSArray *groups = afSettingsGroups6541();
+    if (indexPath.row < (NSInteger)groups.count) {
+        NSDictionary *g = groups[indexPath.row];
+        cell.textLabel.text = [NSString stringWithFormat:@"%lu. %@", (unsigned long)(indexPath.row + 1), g[@"name"]];
+        cell.detailTextLabel.text = g[@"sub"];
+        cell.imageView.image = [UIImage systemImageNamed:g[@"icon"]];
+    } else {
+        cell.textLabel.text = [NSString stringWithFormat:@"%lu. 全部设置（原完整列表）", (unsigned long)(indexPath.row + 1)];
+        cell.detailTextLabel.text = @"53 项一屏滚动查看，支持长按卡片拖动排序与任务执行顺序页";
+        cell.imageView.image = [UIImage systemImageNamed:@"list.bullet"];
+    }
+    cell.textLabel.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
+    cell.textLabel.textColor = afInkColor();
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+    cell.detailTextLabel.numberOfLines = 2;
+    cell.imageView.tintColor = afDeepTeal();
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    NSArray *groups = afSettingsGroups6541();
+    AntForestSettingsPanel *panel = [[AntForestSettingsPanel alloc] init];
+    if (indexPath.row < (NSInteger)groups.count) {
+        panel.afGroupFilter6541 = indexPath.row + 1;
+        panel.afGroupTitle6541 = groups[indexPath.row][@"name"];
+    } else {
+        panel.afGroupFilter6541 = 0; // 全部：原完整列表 + 拖拽排序
+        panel.afGroupTitle6541 = @"全部设置";
+    }
+    [self.navigationController pushViewController:panel animated:YES];
+}
+@end
+
 @implementation AntForestQuietWindowPanel
 
 - (void)viewDidLoad {
@@ -4637,6 +4717,7 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【设置页分组目录】v6.5.41 参考安卓仓库 ModelGroup 多级分组设计，把原来 53 项一长条改为分组目录：首页 7 个分组入口（总控与节奏/森林与好友/庄园与农场/海洋与物种/会员与芝麻/公益与扩展/工具与维护）+ 1 个「全部设置（原完整列表）」入口；点进某组只加载该组卡片，运行时失效卡片级约束并按组重建链式约束，原始 53 行约束链源码不动。全部入口保留原有长按拖拽排序与任务执行顺序页。纯 UI 分组，不改任何发包判据与风控。",
                 @"【长按拖不动与顺序页把手修复】v6.5.40 修复两处 UI 问题：① 设置页卡片长按没反应/拖不动——v6.5.38 重写时漏设 UILongPressGestureRecognizer.allowableMovement(默认仅 10pt，手指稍一拖动即 Failed，根本进不了 StateBegan)，补回 CGFLOAT_MAX，并按薛宇航3.3.2补 gestureRecognizerShouldBegin 与 shouldReceiveTouch 精细管控(仅卡片区起手、不干扰开关短按)；② 任务执行顺序页右侧无拖动把手——漏设 tableView.editing=YES(系统原生 reorder 把手只在编辑模式显示)，补上后配合 editingStyle=None 与不缩进，只出右侧三横线把手。均为纯 UI 修复，不改任何发包判据与风控。",
                 @"【设置页进不去 · 崩溃修复】v6.5.39 修复 v6.5.38 新增「任务执行顺序」入口行(taskOrderRow)漏加 [contentView addSubview:taskOrderRow] 的问题：该行已有 topAnchor 等约束但未被加进 contentView，激活约束时因与 dailyTaskRow 无公共父视图直接抛 Unable to activate constraint / no common ancestor，设置页一打开即崩溃。补上 addSubview，并清理 v6.5.16~18 遗留的旧顺序 key(AFSettingsOrderKeys，v6.5.19 删除时未清)。纯 UI 修复，保留拖拽排序与任务执行顺序页，不改任何发包判据与风控。",
                 @"【设置页卡片拖拽排序 · 重做】v6.5.38 严格对照薛宇航3.3.2机制重新移植设置页卡片长按拖动排序：手势挂在内容覆盖层(不再挂单个按钮，根治“长按变开关”)、抓点偏移+冻结槽位快照+槽位判定+独立边缘自动滚动timer(根治“换位拉锯/松手回原位”)；短按弹说明、单击照常触发、真正换位才保存并提示。顺序存本机按UID隔离，覆盖更新不丢。纯UI层，不发包、不碰任何功能判据与风控。",
@@ -5286,6 +5367,18 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
         [ecoLifeSwitch.trailingAnchor constraintEqualToAnchor:ecoLife.trailingAnchor constant:-18], [ecoLifeSwitch.centerYAnchor constraintEqualToAnchor:ecoLife.centerYAnchor],
     ]];
     afTintSwitches(contentView);
+    // v6.5.41: 分组目录——用视图对象直接引用建立 7 组映射（编译器校验变量名，零字符串错配风险）
+    // 53 张卡片全覆盖、无遗漏无重复；分组顺序沿用原始约束链顺序。
+    self.afGroupViews6541 = @{
+        @1: @[quietTipCard, speedCard, riskCooldown, quietWindow, loveTree, dailyTaskRow, taskOrderRow, nightRow, shutdownRow],
+        @2: @[schedule, step, water, rainGrant, blacklist, reviveSettingsRow, earn, reward, patrolNew, ecoLife],
+        @3: @[farmTasks, goldenBean, manorTasks, manorSettingsRow, antVillage, villageStallHours, villageKick, aikitchenRow620, sleepRow61],
+        @4: @[ocean, oceanTasks, aiFish, dodoTasks],
+        @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
+        @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653],
+        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, memGuardRow, vpnRow],
+    };
+    [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
     [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
     [self updateSettingsTopTip];
 }
@@ -5295,8 +5388,56 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 //       （老版 v6.5.16~18 把长按挂在 button 上，长按后 button 的 touchUpInside 仍触发 = "长按变开关"）。
 //       用「抓点偏移 + 冻结槽位快照 + 槽位判定 + 独立自动滚动」替代老版的实时 frame + exchange，
 //       根治"换位拉锯/松手回原位"。纯 UI 层，不发包、不碰任何功能判据与风控。
+// v6.5.41: 按分组裁剪卡片并重建本组链式约束（全部模式 g=0 时不动原链，零回归）
+// 关键：不动原始 53 行约束链源码；运行时先失效卡片级约束，再移除非本组卡片，
+//       最后按本组顺序重建 leading/trailing/top 链与链尾 bottom（height 约束保留原样）。
+- (void)afApplyGroupFilter6541 {
+    NSInteger g = self.afGroupFilter6541;
+    UIView *cv = self.settingsContentView;
+    if (g <= 0 || !cv) return;
+    NSArray<UIView *> *allow = self.afGroupViews6541[@(g)];
+    if (!allow.count) return;
+    self.title = self.afGroupTitle6541.length ? self.afGroupTitle6541 : @"功能设置";
+    NSSet<UIView *> *allowSet = [NSSet setWithArray:allow];
+    // 1) 失效 contentView 上所有「卡片级」约束（Top/Bottom/Leading/Trailing），
+    //    保留 Height 约束（无 secondItem，卡片自身定值）与 contentView↔scrollView 的 5 条约束。
+    for (NSLayoutConstraint *c in [cv.constraints copy]) {
+        UIView *first = [c.firstItem isKindOfClass:UIView.class] ? (UIView *)c.firstItem : nil;
+        if (!first || ![first.accessibilityIdentifier length]) continue;
+        NSLayoutAttribute attr = c.firstAttribute;
+        if (attr == NSLayoutAttributeTop || attr == NSLayoutAttributeBottom ||
+            attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing) {
+            [c setActive:NO];
+        }
+    }
+    // 2) 移除不属于本组的卡片，并失效其上残留的 height 约束
+    for (UIView *sub in [cv.subviews copy]) {
+        if (!sub.accessibilityIdentifier.length) continue;
+        if ([allowSet containsObject:sub]) continue;
+        for (NSLayoutConstraint *c in [cv.constraints copy]) {
+            if (c.firstItem == sub || c.secondItem == sub) [c setActive:NO];
+        }
+        [sub removeFromSuperview];
+    }
+    // 3) 按本组顺序重建：leading/trailing 锚定 contentView（解耦对 schedule 的依赖）+ top 链 + 链尾 bottom
+    NSMutableArray<NSLayoutConstraint *> *cons = [NSMutableArray array];
+    UIView *prev = nil;
+    for (UIView *card in allow) {
+        [cons addObject:[card.leadingAnchor constraintEqualToAnchor:cv.leadingAnchor constant:16]];
+        [cons addObject:[card.trailingAnchor constraintEqualToAnchor:cv.trailingAnchor constant:-16]];
+        [cons addObject:[card.topAnchor constraintEqualToAnchor:(prev ? prev.bottomAnchor : cv.topAnchor) constant:(prev ? 12 : 14)]];
+        prev = card;
+    }
+    if (prev) [cons addObject:[prev.bottomAnchor constraintEqualToAnchor:cv.bottomAnchor constant:-24]];
+    [NSLayoutConstraint activateConstraints:cons];
+    [cv layoutIfNeeded];
+    self.settingsCards = [allow mutableCopy];
+}
+
 - (void)setupSettingsCardInteractions6538 {
     if (!self.settingsContentView) return;
+    // v6.5.41: 分组目录页为静态分组，不启用拖拽排序（避免跨组保存覆盖全局顺序）
+    if (self.afGroupFilter6541 > 0) return;
     // v6.5.39: 清理 v6.5.16~18 遗留的旧顺序（v6.5.19 删除时未清），避免旧标题干扰首次打开
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"AFSettingsOrderKeys"];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSettingsCardPress6538:)];
@@ -5337,6 +5478,8 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 // viewDidLayoutSubviews 里按 saved 顺序重建（薛宇航 afApplySettingsOrder 等价）
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    // v6.5.41: 分组目录页跳过全局顺序重建，避免与裁剪后的分组链冲突
+    if (self.afGroupFilter6541 > 0) return;
     if (!self.settingsContentView || self.settingsOrderInitialized6538) return;
     if (self.settingsContentView.bounds.size.height <= 1) return;
     NSMutableArray<UIView *> *cards = [NSMutableArray array];
@@ -6099,7 +6242,14 @@ static void portLayoutTableHeaderTip(UITableView *tableView) {
 - (void)showChangelog {
     afPushCard(self, [[AntForestChangelogPanel alloc] init]);
 }
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+// v6.5.41: 设置页现在由分组目录 push 进来，返回应 pop 回目录页；若仍是栈底则 dismiss
+- (void)close {
+    if (self.navigationController && self.navigationController.viewControllers.count > 1) {
+        [self.navigationController popViewControllerAnimated:YES];
+    } else {
+        [self dismissViewControllerAnimated:YES completion:nil];
+    }
+}
 
 @end
 
@@ -6880,8 +7030,9 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 
 
 - (void)showSettings {
-    AntForestSettingsPanel *settings = [[AntForestSettingsPanel alloc] init];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:settings];
+    // v6.5.41: 先进入分组目录页（7 组 + 全部），点进某组才构建对应卡片
+    AFSettingsDirectoryController6541 *directory = [[AFSettingsDirectoryController6541 alloc] init];
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:directory];
     navigation.modalPresentationStyle = UIModalPresentationPageSheet;
     [self presentViewController:navigation animated:YES completion:nil];
 }
