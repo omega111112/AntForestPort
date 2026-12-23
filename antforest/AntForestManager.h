@@ -358,6 +358,8 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day;
 - (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day; // v6.5.50: 日常任务模块实时进度(done/total)，按 UID+日期隔离、纯展示
+// v6.5.63: 外部流程（无纸化阅读）写入看板模块进度（如 BOOKREAD 5/150），纯展示记账、按 UID+日期隔离、不发包
+- (void)afRecordModuleProgress6550:(NSString *)moduleKey done:(NSInteger)done total:(NSInteger)total;
 - (void)afSetDailyDoneMap6518ForDay:(NSString *)day map:(NSDictionary<NSString *, NSNumber *> *)map;
 - (void)afClearDailyDoneMap6518ForDay:(NSString *)day;
 // v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读调度/轨迹/完成态单一出口，

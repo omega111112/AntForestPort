@@ -57,6 +57,8 @@ static NSTimeInterval gBRPageSeenAt = 0;
 static NSString *gBRPageBase = nil;
 // token 是不是“页面这次给的”（而不是缓存里翻出来的旧 token）
 static BOOL gBRTokenFromPage = NO;
+// v6.5.63: 页面/网关刚交来并已信任的那张 token，供 runLoop 跳过重复的 tokenValid 探测（只对指纹一致的同一张生效）
+static NSString *gBRTrustedToken = nil;
 static NSTimeInterval gBRWatchStartedAt = 0;
 static BOOL gBRStartedForPage = NO;
 static NSInteger gBRAuthMissCount = 0;
@@ -263,6 +265,15 @@ static id BRJSON(NSString *text) {
     if (!text.length) return nil;
     NSData *d = [text dataUsingEncoding:NSUTF8StringEncoding];
     return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+}
+
+// v6.5.63: 把无纸化阅读的 0~150g 进度写入看板进度字典（纯展示记账，按 UID+日期隔离，不发包、不改任何判据与风控）
+static void BRRecordProgressToBoard(NSInteger current, NSInteger total) {
+    if (total <= 0) return;
+    AntForestManager *m = [AntForestManager sharedInstance];
+    if ([m respondsToSelector:@selector(afRecordModuleProgress6550:done:total:)]) {
+        [m afRecordModuleProgress6550:@"BOOKREAD" done:current total:total];
+    }
 }
 
 #pragma mark - 主流程
@@ -477,6 +488,7 @@ static id BRJSON(NSString *text) {
     if (!token.length) return;
     [self saveToken:token];
     gBRTokenFromPage = YES;
+    gBRTrustedToken = [token copy];   // v6.5.63: 标记为已信任 token，runLoop 不再重复探测
     [self startWithAuthCode:nil];
 }
 
@@ -765,7 +777,15 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
 - (void)runLoopWithAuthCode:(NSString *)authCode {
     AntForestManager *m = [AntForestManager sharedInstance];
     NSString *token = [self cachedToken];
-    if (![self tokenValid:token]) {
+    // v6.5.63: 页面/网关刚交来并已信任的同一张 token，跳过重复的 tokenValid 探测。
+    //   那轮探测会串行打 /authorization + /user/forestPro + /user/info，网络慢时白等 20~40 秒
+    //   （日志表现为「页面自带 token…直接接管」到「用上次抓到的 token 继续」之间长时间空档）。
+    //   仅当缓存 token 与信任的那张完全一致时跳过；缓存里翻出来的旧 token 仍照常校验。
+    BOOL pageTrusted = (gBRTokenFromPage && token.length > 0 && gBRTrustedToken.length > 0 &&
+                        [token isEqualToString:gBRTrustedToken]);
+    if (pageTrusted) {
+        BRLog(@"无纸化阅读 · 页面 token 已信任，跳过重复登录探测，直接开读");
+    } else if (![self tokenValid:token]) {
         if ([self cookieValid]) {
             BRLog(@"无纸化阅读 · 这个网关不用 token，页面 Cookie 就是登录态，直接开读");
             token = nil;
@@ -806,6 +826,11 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     }
 
     NSDictionary *pro0 = [self probeForestPro:token];
+    if (pro0) {
+        NSInteger c0 = [pro0[@"current"] integerValue];
+        NSInteger t0 = [pro0[@"total"] integerValue];
+        if (t0 > 0) BRRecordProgressToBoard(c0, t0);
+    }
     if (!pro0) {
         if (!gBRTokenFromPage) {
             // 缓存里的 token 已经过期：这一轮一张书也别试（试了就是 0 收益 + 刷一串书名）。
@@ -955,6 +980,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                 if ([pjo isKindOfClass:NSDictionary.class] && [pjo[@"data"] isKindOfClass:NSDictionary.class]) {
                     current = [pjo[@"data"][@"current"] integerValue];
                     total = [pjo[@"data"][@"total"] integerValue] ?: 150;
+                    BRRecordProgressToBoard(current, total);   // v6.5.63: 看板显示无纸化阅读 x/150
                 }
                 if (current >= total) {
                     BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
@@ -985,6 +1011,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                 if ([pjo2 isKindOfClass:NSDictionary.class] && [pjo2[@"data"] isKindOfClass:NSDictionary.class]) {
                     now = [pjo2[@"data"][@"current"] integerValue];
                     total = [pjo2[@"data"][@"total"] integerValue] ?: total;
+                    BRRecordProgressToBoard(now, total);   // v6.5.63: 看板显示无纸化阅读 x/150
                 }
                 NSInteger gain = (lastEnergy >= 0 && now > lastEnergy) ? (now - lastEnergy) : 0;
                 if (gain > 0) {

@@ -18120,6 +18120,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
 - (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day {
     return [NSUserDefaults.standardUserDefaults dictionaryForKey:afDailyModuleProgressKey6550(day)] ?: @{};
 }
+// v6.5.63: 供外部流程（无纸化阅读）把 0~150g 进度写入看板进度字典（纯展示记账，按 UID+日期隔离、不发包）。
+- (void)afRecordModuleProgress6550:(NSString *)moduleKey done:(NSInteger)done total:(NSInteger)total {
+    afRecordDailyModuleProgress6550(moduleKey, done, total);
+}
 
 // ===== v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读快照出口（纯展示，不发包、不改判据）=====
 //   汇总现有只读调度状态 + 三件套门禁 + 完成态单一集合 + B档轨迹，供 AFRoutineStatusPanel 重度面板
