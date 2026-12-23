@@ -10,7 +10,11 @@ permissions:
 
 jobs:
   build-ios-dylib:
-    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, xcode-27, macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -35,13 +39,14 @@ jobs:
       - name: Upload built dylibs
         uses: actions/upload-artifact@v4
         with:
-          name: AntForestPort-v3.4.0-ZhiYao
+          name: AntForestPort-v3.4.0-ZhiYao-${{ matrix.runner }}
           path: |
             build/AntForestPort-v3.4.0-ZhiYao-universal.dylib
             build/AntForestPort-v3.4.0-ZhiYao-arm64e.dylib
             build/AntForestPort-v3.4.0.dylib
 
       - name: Commit built dylibs to dist-zhiyao
+        if: matrix.runner == 'macos-26'
         run: |
           mkdir -p dist-zhiyao
           cp build/AntForestPort-v3.4.0-ZhiYao-universal.dylib dist-zhiyao/
@@ -52,5 +57,6 @@ jobs:
           git add dist-zhiyao/
           if ! git diff --cached --quiet; then
             git commit -m "CI: publish built dylibs to dist-zhiyao [skip ci]"
+            git pull --rebase origin HEAD:main || true
             git push origin HEAD:main
           fi
