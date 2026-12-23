@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.58"
+#define AF_VERSION_TAG  @"v6.5.59"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1368,8 +1368,19 @@ static BOOL afDonateDoneToday658(NSString *mid) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afDonateDoneKey658(mid)] isEqualToString:afDonateDay658()];
 }
 static void afDonateMarkDone658(NSString *mid) {
-    [[NSUserDefaults standardUserDefaults] setObject:afDonateDay658() forKey:afDonateDoneKey658(mid)];
+    NSString *day = afDonateDay658();
+    [[NSUserDefaults standardUserDefaults] setObject:day forKey:afDonateDoneKey658(mid)];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:afDonateRetryKey658(mid)];
+    // v6.5.59: 同步置看板「捐蛋/捐步」#full 完成态（纯展示记账，按 UID+北京日隔离），
+    //   让原生成功判据直接作为看板完成态单一数据源，不再受日志 memo 被 JS done() 清空影响。
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    NSMutableDictionary *marks = [[mgr afDailyDoneMap6518ForDay:day] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSString *kw = [mid isEqualToString:@"eggsdonate"] ? @"捐蛋" : @"捐步";
+    if (![marks[[kw stringByAppendingString:@"#full"]] boolValue]) {
+        marks[kw] = @(YES);
+        marks[[kw stringByAppendingString:@"#full"]] = @(YES);
+        [mgr afSetDailyDoneMap6518ForDay:day map:marks];
+    }
 }
 static BOOL afDonateRetryWait658(NSString *mid) {
     return [[NSUserDefaults standardUserDefaults] doubleForKey:afDonateRetryKey658(mid)] > [[NSDate date] timeIntervalSince1970];
@@ -2068,7 +2079,13 @@ static void afRunDonate61(void) {
                     BOOL ok = parsed && afDonateReadSuccess658(mid, memo, claim);
                     if (ok) afDonateMarkDone658(mid);
                     else afDonateNoteRetry658(mid);
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · %@：领奖%ld · %@%@", label, (long)claim, memo.length ? memo : @"无明细", ok ? @"" : @" · 30分钟后重试"]];
+                    // v6.5.59: JS 的 done() 会用空 MEMO 覆盖成功回调写入的 memo，导致成功日志只剩「无明细」，
+                    //   看板 afDailyFullPhrases6543 的 #full 判据（「捐蛋成功·已核实」/「捐步成功」）匹配不到、
+                    //   捐步明明成功却显示「待跑」。成功时此处统一输出与 #full 判据对齐的明确成功短语；
+                    //   纯展示日志文案，不改任何成功判据、发包判据与风控。
+                    NSString *successPhrase = [mid isEqualToString:@"eggsdonate"] ? @"捐蛋成功·已核实" : @"捐步成功";
+                    NSString *detail = ok ? successPhrase : (memo.length ? memo : @"无明细");
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · %@：领奖%ld · %@%@", label, (long)claim, detail, ok ? @"" : @" · 30分钟后重试"]];
                 });
             } @catch (NSException *e) {}
         }
@@ -4815,6 +4832,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【修复捐步成功看板不更新+公益捐赠与会员积分日志分类归位】v6.5.59：① 捐步成功但日常任务状态仍显示待跑——根因是 JS 的 done() 用空 MEMO 覆盖了成功回调写入的 memo，回读日志只剩「领奖1 · 无明细」，而看板 #full 判据只认「捐步成功」/「今日已捐步(成功)」，匹配不到；现成功回读日志统一输出与 #full 判据对齐的明确成功短语（捐蛋成功·已核实/捐步成功），并在 afDonateMarkDone658 成功时同步置看板「捐蛋/捐步」#full 完成态、打开看板时按原生成功标记回填升级前已成功的记录，纯展示记账；② 日志分类归位——afLogCategoryForText 补「公益捐赠/捐蛋/捐步/捐赠/会员积分」归「任务」类（此前捐蛋捐步全落「系统」，与日常任务看板 15 项不一致）、补「排行榜」归「森林」类（「排行榜：已切换到森友榜」此前落「系统」）；仅改日志文案与日志归类，不动任何发包判据、成功判据、门禁、去重与风控。",
                 @"【公益捐赠去重与失败重试修复】v6.5.58：修复「今日捐步没跑」的原生层缺陷——旧 afDonateRanToday61 是「检查并立即写入」且捐蛋/捐步共用的当天标记，注入前就吃掉当天唯一一次机会，一旦注入失败或回读未确认成功，之后整天静默早退、连日志都不再写，且捐蛋会占用捐步机会。①【分开记标记】捐蛋/捐步改为按 mid 各自独立的「北京时间日期 + UID」完成标记（新 key 让旧的错误标记自然失效，当天可重新尝试），互不占用；②【成功才写标记】注入前不再写任何当天标记，14 秒回读只认明确的正向成功文案（捐蛋成功/今日已捐蛋、捐步成功/今日已捐步或领奖数大于0，排除未确认/未核实）才写对应子项完成标记；③【失败冷却重试】失败不写完成标记，按 mid 独立 30 分钟冷却后重试，仍受全局门禁、公益捐赠开关与软风控冷却约束，不改任何 JS 发包判据、成功判据与风控。",
                 @"【右上角实时进度一比一还原图二+长按进轻量看板+修闪退+部分态带x/y】v6.5.57：按真机图二（薛版3.3.2）逐项修正 v6.5.56 的四处偏差，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【位置与显示方式】右上角实时进度 routineHit5656 从版本行下方移到顶栏右上角（与「今日」统计行齐平、圆钮下移至「累计」行），样式改为图二低调小字（透明底、无胶囊边框、右对齐），保留长按热区；②【文案与动态刷新】afRoutineProgressText 改为薛版「日常任务 %@」逐字格式（「日常任务 侦察完成 / 日常任务 <步骤> · <N>s / 日常任务 <步骤> · 等<前序> <N>s / 日常任务 总闸关 / 静默至 / 任务闸关 / 冷却中 / 循环关 / 空闲 · 下一轮 N 分钟 / 空闲 · 待手动」），移除把「收自己关」当主文案的门禁前置（收自己属能量线、且用户配置收取自己=关会永远定格不刷新），5 秒刷新可见真实运行/完成/空闲态；③【长按进图二轻量看板+修闪退】routineProgressLongPressed: 改为打开 AFDailyTaskStatusPanel（与右侧 checklist 圆钮同一图二轻量看板：今日任务完成情况 + chip + 能量 + 定时收取 + 复制），并修复 AFRoutineStatusPanel 的 rebuildRoutinePanel 里 %@ 格式化 NSUInteger（sections 数组 count）导致的 EXC_BAD_ACCESS 长按闪退隐患；④【部分态带具体 x/y】afDailyTaskItems 取消「仅凭日志关键词 ran 即判部分」的宽松映射，部分态只在拿到实时 done/total 时置位并显示 x/y（如庄园 2/35、领奖励 36/42），无进度来源的模块按 ✓完成/待跑/关闭判定，消除裸「部分」；轻量看板小标题对齐图二「今日任务完成情况」。",
                 @"【日常任务状态一比一还原薛版3.3.2beta1+删庄园临时诊断】v6.5.56：严格核对薛宇航 3.3.2 beta1 编译产物后按「方案2 + AB 都做」一比一还原日常任务状态并删除 v6.5.55 临时庄园诊断，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【方案2·完成态单一数据源】落地薛版 afMarkRoutineModuleDoneFromStage / afBackfillRoutineModuleDoneFromLogs / donePhrases 口径——日志阶段文案 → 单一持久化完成集合（afDailyDoneKey6518），addLog 旁路唯一入口收口转调，看板四态与进度文案只读这一份集合，进度字典仅作「部分」态 x/y 展示补充、绝不反向降级已完成态；②【重度面板 AFRoutineStatusPanel】移植薛版 AFRoutineStatusPanel / Section / Row 三类和 headline / conclusion / sections / taskChips / topChips / score / tone 数据模型，分区与结论文案逐字对齐（今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序；全局自动化关着，所有自动化都不会跑。/ 处在静默时段内（%@），时段结束自动恢复。/ 日常任务总闸关着，日常模块不会自动跑。/ 账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。/ 后台循环关着，只能靠定时收取或手动触发。/ 今天已经跑完一轮，之后按后台心跳间隔查漏。/ 等下一轮后台心跳自动开始。）；③【A档·右上角实时进度可视化】日志面板右上角新增 routineProgressLabel / routineProgressHitArea / routineProgressTimer / routineProgressText / routineProgressSince 与 updateRoutineProgressLabel / routineProgressLongPressed: / routineProgressDidChange:、AFRoutineProgressChanged 通知，5 秒只读刷新，文案逐字对齐薛版常量表（总闸关 / 静默至 %@ / 任务闸关 / 冷却中 / 循环关 / 收自己关 / 巡检 %@ · %lds / 今日 %ld/%ld 项 · 已完成 / 空闲 · 下一轮 %ld 分钟 / 空闲 · 待手动 / %ld 分钟后补漏），长按进度进入 AFRoutineStatusPanel 日常任务状态；④【B档·只读实时轨迹】串行链步骤派发/等待/收尾处加 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex / afResumeStepIndexForMode 只读轨迹埋点（UID+日期隔离，绝不参与调度判断），供「巡检 %@ · %lds」逐字显示当前步骤/等待模块；⑤【删临时诊断】删除 v6.5.55 afManorFeedDiag6555 函数与 3 处调用点（真机 19:28 回包已确认满盆进食中、判据正常）。",
@@ -6488,8 +6506,10 @@ static NSInteger afLogCategoryForText(NSString *text) {
     // v6.5.1: 金豆夺宝（金猫矿工/求签/浮豆/金豆苗/砸蛋/抽抽乐）与1V1能量挑战，属日常任务域，归任务。
     if ([text containsString:@"金豆夺宝"] || [text containsString:@"金豆"] || [text containsString:@"金猫"] || [text containsString:@"矿工"] || [text containsString:@"下钩"] || [text containsString:@"求签"] || [text containsString:@"浮豆"] || [text containsString:@"金豆苗"] || [text containsString:@"砸蛋"] || [text containsString:@"抽抽乐"] || [text containsString:@"1V1"] || [text containsString:@"能量挑战"]) return 5;
     // v6.5.2: 运动/商家/蚂蚁保障/芝麻会员日志此前全落“系统”类（日志写“领奖N”不含“领奖励”），补专属关键词归“任务”。
-    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"] || [text containsString:@"无纸化阅读"] || [text containsString:@"阅读网关"] || [text containsString:@"阅读小程序"] || [text containsString:@"光盘"] || [text containsString:@"绿色打卡"] || [text containsString:@"绿色行动"] || [text containsString:@"绿色生活"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"阶梯大奖"] || [text containsString:@"游戏组件"]) return 5; // 任务/运动商家/保障/芝麻会员/无纸化阅读/光盘绿色打卡/保护地/物种/阶梯大奖/游戏组件
-    if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"]) return 1; // 森林
+    // v6.5.59: 公益捐赠(捐蛋+捐步)与会员积分领取此前无关键词、全部落「系统」，补齐归「任务」（与日常任务看板 15 项一致）。
+    if ([text containsString:@"领奖励"] || [text containsString:@"寻宝"] || [text containsString:@"绿洲"] || [text containsString:@"摸鱼"] || [text containsString:@"签到"] || [text containsString:@"任务"] || [text containsString:@"运动"] || [text containsString:@"商家"] || [text containsString:@"运动币"] || [text containsString:@"积分球"] || [text containsString:@"保障"] || [text containsString:@"安心豆"] || [text containsString:@"芝麻"] || [text containsString:@"炼金"] || [text containsString:@"无纸化阅读"] || [text containsString:@"阅读网关"] || [text containsString:@"阅读小程序"] || [text containsString:@"光盘"] || [text containsString:@"绿色打卡"] || [text containsString:@"绿色行动"] || [text containsString:@"绿色生活"] || [text containsString:@"保护地"] || [text containsString:@"大富翁"] || [text containsString:@"物种"] || [text containsString:@"阶梯大奖"] || [text containsString:@"游戏组件"] || [text containsString:@"公益捐赠"] || [text containsString:@"捐蛋"] || [text containsString:@"捐步"] || [text containsString:@"捐赠"] || [text containsString:@"会员积分"]) return 5; // 任务/运动商家/保障/芝麻会员/无纸化阅读/光盘绿色打卡/保护地/物种/阶梯大奖/游戏组件/公益捐赠/会员积分
+    // v6.5.59: 「排行榜：已切换到森友榜」此前不含「好友」落「系统」，好友榜/森友榜同属森林排行榜，补「排行榜」统一归森林。
+    if ([text containsString:@"能量球"] || [text containsString:@"收取"] || [text containsString:@"能量雨"] || [text containsString:@"复活"] || [text containsString:@"浇水"] || [text containsString:@"真爱树"] || [text containsString:@"打地鼠"] || [text containsString:@"赠能"] || [text containsString:@"好友"] || [text containsString:@"排行榜"]) return 1; // 森林
     return 6; // 系统（含步数模拟、内存警告、风控、后台循环等系统级）
 }
 
@@ -9471,6 +9491,20 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
                                       @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"无纸化阅读", @"捐蛋", @"捐步"];
     // 读当前 UID + 今天的标记字典。
     NSMutableDictionary *doneMap = [[mgr afDailyDoneMap6518ForDay:today] mutableCopy] ?: [NSMutableDictionary dictionary];
+    // v6.5.59 升级回填：v6.5.58 原生已确认成功并写了 afDonateDoneDay658_*，但当时未同步看板 #full；
+    //   这里按原生成功标记补置「捐蛋/捐步」#full，避免今天已成功捐步仍显示「待跑」。纯展示记账。
+    {
+        BOOL changed = NO;
+        for (NSArray *pair in @[@[@"eggsdonate", @"捐蛋"], @[@"walkdonate", @"捐步"]]) {
+            NSString *kw = pair[1];
+            if (afDonateDoneToday658(pair[0]) && ![doneMap[[kw stringByAppendingString:@"#full"]] boolValue]) {
+                doneMap[kw] = @(YES);
+                doneMap[[kw stringByAppendingString:@"#full"]] = @(YES);
+                changed = YES;
+            }
+        }
+        if (changed) [mgr afSetDailyDoneMap6518ForDay:today map:doneMap];
+    }
     // 历史兼容：若该 UID 今天尚无标记（升级前的旧日志没经过旁路打标），首次用旧逻辑扫一次日志补标，
     //   避免当前已完成任务突然全变灰。补完写入该 UID 的 scoped key，下次直接走旁路标记。
     if (doneMap.count == 0) {
