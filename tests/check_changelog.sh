@@ -132,4 +132,20 @@ grep -Fq 'VERSION := v3.4.0' "$makefile"
 grep -Fq 'build/AntForestPort-v3.4.0.dylib' "$workflow"
 grep -Fq 'name: AntForestPort-v3.4.0-ZhiYao' "$workflow"
 
+echo "[3.5/3] Checking changelog string literals have no unescaped double quotes (v6.5.57 compile error lesson)..."
+python3 - "$entry_file" <<'PY'
+import re,sys
+pat=re.compile(r'(?<!\\)"')
+bad=[]
+for i,line in enumerate(open(sys.argv[1],encoding='utf-8'),1):
+    s=line.strip()
+    if not (s.startswith('@"') and s.endswith('",') and len(s)>=200): continue
+    body=s[2:-2]
+    if re.match(r'^[^"]+":\s*@"', body): continue
+    if pat.search(body): bad.append(i)
+if bad:
+    print("Unescaped quote in changelog string literal at lines: %s" % bad, file=sys.stderr)
+    sys.exit(1)
+PY
+
 echo "All changelog checks passed successfully!"
