@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.57"
+#define AF_VERSION_TAG  @"v6.5.58"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1338,19 +1338,55 @@ static BOOL afDonateOn61(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"];
 }
 
-// 按“北京时间日期 + UID”去重；与 JS 内 DK 双重保险（JS 只在真捐成功后写 DK）
-static BOOL afDonateRanToday61(void) {
-    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
-    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
-    if (!uid.length) uid = @"__unknown__";
+// ===== v6.5.58 公益捐赠去重与失败重试修复 =====
+// 旧实现 afDonateRanToday61 是「检查并立即写入」且捐蛋/捐步共用一个当天标记：
+//   只要某次脉冲走到这一步就把当天标记写死，哪怕注入失败/回读未确认成功，
+//   之后整天静默早退，且捐蛋会吃掉捐步的唯一一次机会。
+// 现改为：①捐蛋/捐步按 mid 各自独立的「北京时间日期 + UID」完成标记；
+//         ②只在 14 秒回读确认成功时才写完成标记；
+//         ③失败不写完成标记，按 mid 独立 30 分钟冷却后重试（仍受全局门禁/软风控冷却约束）。
+static NSString *afDonateDay658(void) {
     NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
     fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
     fmt.dateFormat = @"yyyy-MM-dd";
-    NSString *day = [fmt stringFromDate:[NSDate date]];
-    NSString *key = [NSString stringWithFormat:@"afDonateLastDay61_%@", uid];
-    NSString *prev = [[NSUserDefaults standardUserDefaults] stringForKey:key];
-    if ([prev isEqualToString:day]) return YES;
-    [[NSUserDefaults standardUserDefaults] setObject:day forKey:key];
+    return [fmt stringFromDate:[NSDate date]];
+}
+static NSString *afDonateUid658(void) {
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"__unknown__";
+    return uid;
+}
+static NSString *afDonateDoneKey658(NSString *mid) {
+    NSString *tag = [mid isEqualToString:@"eggsdonate"] ? @"egg" : @"walk";
+    return [NSString stringWithFormat:@"afDonateDoneDay658_%@_%@", tag, afDonateUid658()];
+}
+static NSString *afDonateRetryKey658(NSString *mid) {
+    return [NSString stringWithFormat:@"afDonateRetryAfter658_%@_%@", mid, afDonateUid658()];
+}
+static BOOL afDonateDoneToday658(NSString *mid) {
+    return [[[NSUserDefaults standardUserDefaults] stringForKey:afDonateDoneKey658(mid)] isEqualToString:afDonateDay658()];
+}
+static void afDonateMarkDone658(NSString *mid) {
+    [[NSUserDefaults standardUserDefaults] setObject:afDonateDay658() forKey:afDonateDoneKey658(mid)];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afDonateRetryKey658(mid)];
+}
+static BOOL afDonateRetryWait658(NSString *mid) {
+    return [[NSUserDefaults standardUserDefaults] doubleForKey:afDonateRetryKey658(mid)] > [[NSDate date] timeIntervalSince1970];
+}
+static void afDonateNoteRetry658(NSString *mid) {
+    [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 1800.0) forKey:afDonateRetryKey658(mid)];
+}
+// 回读成功判据：与 JS 内 DK 写入条件对齐，只认明确的正向成功文案或领奖计数，
+//   排除「未确认成功」「未核实」等否定文案，避免失败被误判成完成。
+static BOOL afDonateReadSuccess658(NSString *mid, NSString *memo, NSInteger claim) {
+    if ([memo containsString:@"未确认"] || [memo containsString:@"未核实"]) return NO;
+    if ([mid isEqualToString:@"eggsdonate"]) {
+        return [memo containsString:@"捐蛋成功"] || [memo containsString:@"今日已捐蛋"] || claim > 0;
+    }
+    if ([mid isEqualToString:@"walkdonate"]) {
+        return [memo containsString:@"捐步成功"] || [memo containsString:@"今日已捐步"] || claim > 0;
+    }
     return NO;
 }
 
@@ -1961,6 +1997,8 @@ static void afRunMemberSesameTask6527(void)  { afRunMemberSubTask6527(@"SesameTa
 static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareTask", @"afEnableMemberWelfareTask6527", @"福利金任务",   AFMemberWelfareTaskScript6527(),  @"__afMemberWelfareTask6527",  @"福利金任务"); }
 
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
+// v6.5.58：按 mid 独立判断「今日已完成 / 失败冷却中」，只注入待跑子项；
+//   注入前不写任何当天标记，14 秒回读确认成功才写对应子项的完成标记，失败记 30 分钟冷却。
 static void afRunDonate61(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afDonateOn61()) return;
@@ -1971,13 +2009,21 @@ static void afRunDonate61(void) {
     id webView = findWebViewInController(controller);
     SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
     if (!webView || ![webView respondsToSelector:evalSel]) return;
-    if (afDonateRanToday61()) return;
 
     NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
 
     NSArray *mods = @[@[@"eggsdonate", @"antfarm"], @[@"walkdonate", @"antsports"]];
+    NSMutableArray *todo = [NSMutableArray array];
     for (NSArray *pair in mods) {
+        NSString *mid = pair[0];
+        if (afDonateDoneToday658(mid)) continue;  // 该子项今日已确认成功
+        if (afDonateRetryWait658(mid)) continue;  // 该子项失败冷却中
+        [todo addObject:pair];
+    }
+    if (!todo.count) return;
+
+    for (NSArray *pair in todo) {
         NSString *mid = pair[0], *app = pair[1];
         NSString *js = AFDonateScript61(mid, uid, app);
         if (!js.length) continue;
@@ -1990,13 +2036,15 @@ static void afRunDonate61(void) {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
         } @catch (NSException *e) {}
     }
-    [[AntForestManager sharedInstance] recordStage:@"公益捐赠 · 已注入捐蛋/捐步脚本（前端自闭环发包，约12秒后回读）"];
+    NSMutableArray *labels = [NSMutableArray array];
+    for (NSArray *pair in todo) [labels addObject:[pair[0] isEqualToString:@"eggsdonate"] ? @"捐蛋" : @"捐步"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · 已注入%@脚本（前端自闭环发包，约12秒后回读）", [labels componentsJoinedByString:@"/"]]];
 
     __weak id weakWV = webView;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
-        for (NSArray *pair in mods) {
+        for (NSArray *pair in todo) {
             NSString *mid = pair[0];
             NSString *label = [mid isEqualToString:@"eggsdonate"] ? @"捐蛋" : @"捐步";
             NSString *rk = [NSString stringWithFormat:@"__afextActions_%@", mid];
@@ -2006,16 +2054,21 @@ static void afRunDonate61(void) {
                     NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                     NSString *memo = @"";
                     NSInteger claim = 0;
+                    BOOL parsed = NO;
                     if ([raw hasPrefix:@"{"]) {
                         NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
                         if ([jo isKindOfClass:NSDictionary.class]) {
+                            parsed = YES;
                             claim = [jo[@"claim"] integerValue];
                             memo = jo[@"memo"] ?: @"";
                         }
                     } else {
                         memo = @"页面上下文不可用（未进入对应 H5 容器），本轮跳过";
                     }
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · %@：领奖%ld · %@", label, (long)claim, memo.length ? memo : @"无明细"]];
+                    BOOL ok = parsed && afDonateReadSuccess658(mid, memo, claim);
+                    if (ok) afDonateMarkDone658(mid);
+                    else afDonateNoteRetry658(mid);
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"公益捐赠 · %@：领奖%ld · %@%@", label, (long)claim, memo.length ? memo : @"无明细", ok ? @"" : @" · 30分钟后重试"]];
                 });
             } @catch (NSException *e) {}
         }
@@ -4762,6 +4815,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【公益捐赠去重与失败重试修复】v6.5.58：修复「今日捐步没跑」的原生层缺陷——旧 afDonateRanToday61 是「检查并立即写入」且捐蛋/捐步共用的当天标记，注入前就吃掉当天唯一一次机会，一旦注入失败或回读未确认成功，之后整天静默早退、连日志都不再写，且捐蛋会占用捐步机会。①【分开记标记】捐蛋/捐步改为按 mid 各自独立的「北京时间日期 + UID」完成标记（新 key 让旧的错误标记自然失效，当天可重新尝试），互不占用；②【成功才写标记】注入前不再写任何当天标记，14 秒回读只认明确的正向成功文案（捐蛋成功/今日已捐蛋、捐步成功/今日已捐步或领奖数大于0，排除未确认/未核实）才写对应子项完成标记；③【失败冷却重试】失败不写完成标记，按 mid 独立 30 分钟冷却后重试，仍受全局门禁、公益捐赠开关与软风控冷却约束，不改任何 JS 发包判据、成功判据与风控。",
                 @"【右上角实时进度一比一还原图二+长按进轻量看板+修闪退+部分态带x/y】v6.5.57：按真机图二（薛版3.3.2）逐项修正 v6.5.56 的四处偏差，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【位置与显示方式】右上角实时进度 routineHit5656 从版本行下方移到顶栏右上角（与「今日」统计行齐平、圆钮下移至「累计」行），样式改为图二低调小字（透明底、无胶囊边框、右对齐），保留长按热区；②【文案与动态刷新】afRoutineProgressText 改为薛版「日常任务 %@」逐字格式（「日常任务 侦察完成 / 日常任务 <步骤> · <N>s / 日常任务 <步骤> · 等<前序> <N>s / 日常任务 总闸关 / 静默至 / 任务闸关 / 冷却中 / 循环关 / 空闲 · 下一轮 N 分钟 / 空闲 · 待手动」），移除把「收自己关」当主文案的门禁前置（收自己属能量线、且用户配置收取自己=关会永远定格不刷新），5 秒刷新可见真实运行/完成/空闲态；③【长按进图二轻量看板+修闪退】routineProgressLongPressed: 改为打开 AFDailyTaskStatusPanel（与右侧 checklist 圆钮同一图二轻量看板：今日任务完成情况 + chip + 能量 + 定时收取 + 复制），并修复 AFRoutineStatusPanel 的 rebuildRoutinePanel 里 %@ 格式化 NSUInteger（sections 数组 count）导致的 EXC_BAD_ACCESS 长按闪退隐患；④【部分态带具体 x/y】afDailyTaskItems 取消「仅凭日志关键词 ran 即判部分」的宽松映射，部分态只在拿到实时 done/total 时置位并显示 x/y（如庄园 2/35、领奖励 36/42），无进度来源的模块按 ✓完成/待跑/关闭判定，消除裸「部分」；轻量看板小标题对齐图二「今日任务完成情况」。",
                 @"【日常任务状态一比一还原薛版3.3.2beta1+删庄园临时诊断】v6.5.56：严格核对薛宇航 3.3.2 beta1 编译产物后按「方案2 + AB 都做」一比一还原日常任务状态并删除 v6.5.55 临时庄园诊断，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【方案2·完成态单一数据源】落地薛版 afMarkRoutineModuleDoneFromStage / afBackfillRoutineModuleDoneFromLogs / donePhrases 口径——日志阶段文案 → 单一持久化完成集合（afDailyDoneKey6518），addLog 旁路唯一入口收口转调，看板四态与进度文案只读这一份集合，进度字典仅作「部分」态 x/y 展示补充、绝不反向降级已完成态；②【重度面板 AFRoutineStatusPanel】移植薛版 AFRoutineStatusPanel / Section / Row 三类和 headline / conclusion / sections / taskChips / topChips / score / tone 数据模型，分区与结论文案逐字对齐（今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序；全局自动化关着，所有自动化都不会跑。/ 处在静默时段内（%@），时段结束自动恢复。/ 日常任务总闸关着，日常模块不会自动跑。/ 账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。/ 后台循环关着，只能靠定时收取或手动触发。/ 今天已经跑完一轮，之后按后台心跳间隔查漏。/ 等下一轮后台心跳自动开始。）；③【A档·右上角实时进度可视化】日志面板右上角新增 routineProgressLabel / routineProgressHitArea / routineProgressTimer / routineProgressText / routineProgressSince 与 updateRoutineProgressLabel / routineProgressLongPressed: / routineProgressDidChange:、AFRoutineProgressChanged 通知，5 秒只读刷新，文案逐字对齐薛版常量表（总闸关 / 静默至 %@ / 任务闸关 / 冷却中 / 循环关 / 收自己关 / 巡检 %@ · %lds / 今日 %ld/%ld 项 · 已完成 / 空闲 · 下一轮 %ld 分钟 / 空闲 · 待手动 / %ld 分钟后补漏），长按进度进入 AFRoutineStatusPanel 日常任务状态；④【B档·只读实时轨迹】串行链步骤派发/等待/收尾处加 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex / afResumeStepIndexForMode 只读轨迹埋点（UID+日期隔离，绝不参与调度判断），供「巡检 %@ · %lds」逐字显示当前步骤/等待模块；⑤【删临时诊断】删除 v6.5.55 afManorFeedDiag6555 函数与 3 处调用点（真机 19:28 回包已确认满盆进食中、判据正常）。",
                 @"【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55：① 按用户要求回退 v6.5.49「轻量加固」——删除 afSerialRoutineRunning6549 只读运行态出口及其在 PortEntry 6 个 afRun* 独立定时器、2 个无纸化阅读定时器共 8 处串行链让路判断，独立定时器恢复各自错峰+三件套门禁+软风控冷却+UID 日期去重原设计（纯回退调度让路，不改任何发包判据/风控）；② 福利金签到只读诊断完成并整块删除：真机回包确认 signCalendarQuery 返回服务端 BizError 20004301「签到异常,小程序无可用奖品或预算不足」（success=false），非插件判据问题、属活动预算不可用，按约定删除临时诊断代码与 52s/300s 调度；③ 看板 #full 完成标志优先于回包进度计数——修「AI摸鱼已全部摸完但状态仍显示部分」：allTaskList 中需手动交互的任务未被计为 done 时进度字典 done<total 会把已置位 #full 的模块降级为部分，现仅在无 #full 标志时才用进度判部分态，已 ✓ 的不再降级（纯展示记账，不改发包判据/风控）；④ 针对真机反馈「首页小鸡喂养与召回没成功、小鸡仍饿着」，加一段严格只读的庄园喂养诊断（临时版，验证后删）：按 tag 独立 60 秒节流记录体检入口门禁、enterFarm 回包判据全分量（盆内/倒计时/背包/睡眠/进食态/余粮/isEating/睡眠暂停/投喂间隔/退避）与投喂回包成功拒收，不额外发包、不改任何判据/门禁/去重/风控，用于据真机回包定位根因后再精准修判据。",

@@ -7,7 +7,8 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.5.57"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.5.58"' "$entry_file"
+grep -Fq '【公益捐赠去重与失败重试修复】v6.5.58' "$entry_file"
 grep -Fq '【右上角实时进度一比一还原图二+长按进轻量看板+修闪退+部分态带x/y】v6.5.57' "$entry_file"
 grep -Fq '【福利金签到只读诊断·临时版】' "$entry_file"
 grep -Fq '【全局总开关补齐首页领奖事件链门禁】' "$entry_file"
@@ -132,7 +133,7 @@ grep -Fq 'VERSION := v3.4.0' "$makefile"
 grep -Fq 'build/AntForestPort-v3.4.0.dylib' "$workflow"
 grep -Fq 'name: AntForestPort-v3.4.0-ZhiYao' "$workflow"
 
-echo "[3.5/3] Checking changelog string literals have no unescaped double quotes (v6.5.57 compile error lesson)..."
+echo "[3.5/3] Checking changelog string literals have no unescaped double quotes (v6.5.57/v6.5.58 compile error lesson)..."
 python3 - "$entry_file" <<'PY'
 import re,sys
 pat=re.compile(r'(?<!\\)"')
