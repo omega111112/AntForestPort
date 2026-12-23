@@ -265,6 +265,32 @@ static id BRJSON(NSString *text) {
     return d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
 }
 
+// v6.5.61 临时只读诊断（验证后删除）：把关键回包的 code/msg/进度与原文摘要打进导出日志。
+// 只观测、不改任何发包判据、成功判据、门禁、风控与记账入口；每类最多 6 条，防止刷屏。
+static void BRDiag661(NSString *tag, id respOrJson) {
+    static NSMutableDictionary<NSString *, NSNumber *> *counts = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ counts = [NSMutableDictionary dictionary]; });
+    NSInteger n = [counts[tag] integerValue];
+    if (n >= 6) return;
+    counts[tag] = @(n + 1);
+    id jo = [respOrJson isKindOfClass:NSString.class] ? BRJSON((NSString *)respOrJson) : respOrJson;
+    NSString *brief = [respOrJson isKindOfClass:NSString.class] ? (NSString *)respOrJson : @"";
+    if (brief.length > 220) brief = [brief substringToIndex:220];
+    if (!brief.length) brief = [respOrJson isKindOfClass:NSDictionary.class] ? @"<已解析data>" : @"<空回包/超时>";
+    NSString *code = @"-", *msg = @"-", *prog = @"";
+    if ([jo isKindOfClass:NSDictionary.class]) {
+        id c = jo[@"code"] ?: jo[@"errcode"];
+        if (c != nil) code = [NSString stringWithFormat:@"%@", c];
+        id m = jo[@"msg"] ?: jo[@"message"] ?: jo[@"errmsg"];
+        if (m != nil) msg = [NSString stringWithFormat:@"%@", m];
+        NSDictionary *data = [jo[@"data"] isKindOfClass:NSDictionary.class] ? jo[@"data"] : nil;
+        id cur = data[@"current"], tot = data[@"total"];
+        if (cur != nil || tot != nil) prog = [NSString stringWithFormat:@" current=%@ total=%@", cur ?: @"?", tot ?: @"?"];
+    }
+    BRLog([NSString stringWithFormat:@"🔍[诊断661] %@ · code=%@ msg=%@%@ · raw=%@", tag, code, msg, prog, brief]);
+}
+
 #pragma mark - 主流程
 
 - (void)startWithAuthCode:(NSString *)authCode {
@@ -789,6 +815,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         NSString *resp = BRRequest(@"POST", @"/authorization",
                                    @{@"auth_code": authCode, @"app_id": kBRAppId, @"cid": @"7001"},
                                    nil, BRReferer(nil, nil));
+        BRDiag661(@"authorization", resp);
         id jo = BRJSON(resp);
         NSInteger code = [jo isKindOfClass:NSDictionary.class] ? [jo[@"code"] integerValue] : -1;
         NSString *tk = [jo isKindOfClass:NSDictionary.class] ? ([jo[@"data"] isKindOfClass:NSDictionary.class] ? jo[@"data"][@"token"] : nil) : nil;
@@ -806,6 +833,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     }
 
     NSDictionary *pro0 = [self probeForestPro:token];
+    BRDiag661(@"probeForestPro", pro0 ?: @"<nil>");
     if (!pro0) {
         if (!gBRTokenFromPage) {
             // 缓存里的 token 已经过期：这一轮一张书也别试（试了就是 0 收益 + 刷一串书名）。
@@ -834,6 +862,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         }
         NSString *idx = BRRequest(@"GET", @"/index/index?type=1", nil, token, BRReferer(nil, nil));
         id jo = BRJSON(idx);
+        BRDiag661(@"index/index", idx);
         if (![jo isKindOfClass:NSDictionary.class]) {
             idxFail++;
             if (idxFail >= 3) {
@@ -911,6 +940,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         NSDictionary *chapter = nil;
         if (resumeCid.length) {
             NSString *rr = BRRequest(@"GET", [NSString stringWithFormat:@"/book/chapter?book_id=%@&chapter_id=%@", bookId, resumeCid], nil, token, BRReferer(bookId, resumeCid));
+            BRDiag661(@"chapter_resume", rr);
             id rjo = BRJSON(rr);
             chapter = [rjo isKindOfClass:NSDictionary.class] && [rjo[@"data"] isKindOfClass:NSDictionary.class] ? rjo[@"data"] : nil;
             if (chapter) {
@@ -921,6 +951,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         }
         if (!chapter) {
             NSString *chapterResp = BRRequest(@"GET", [NSString stringWithFormat:@"/book/chapter?book_id=%@", bookId], nil, token, BRReferer(bookId, nil));
+            BRDiag661(@"chapter_first", chapterResp);
             id cjo = BRJSON(chapterResp);
             chapter = [cjo isKindOfClass:NSDictionary.class] && [cjo[@"data"] isKindOfClass:NSDictionary.class] ? cjo[@"data"] : nil;
         }
@@ -951,6 +982,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             NSInteger chaptersCovered = sinceCheck + 1;  // 本次查询覆盖的章节数（首章=1）
             if (didCheck) {
                 NSString *progResp = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
+                BRDiag661(@"forestPro_before", progResp);
                 id pjo = BRJSON(progResp);
                 if ([pjo isKindOfClass:NSDictionary.class] && [pjo[@"data"] isKindOfClass:NSDictionary.class]) {
                     current = [pjo[@"data"][@"current"] integerValue];
@@ -968,18 +1000,21 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             }
 
             NSInteger secs = 333 + arc4random_uniform(668);
-            BRRequest(@"POST", @"/user/updateWel",
+            NSString *welResp = BRRequest(@"POST", @"/user/updateWel",
                       @{@"time": @(secs), @"chapter_id": @([cid longLongValue]), @"book_id": bookId},
                       token, BRReferer(bookId, cid));
-            BRRequest(@"POST", @"/book/set_read_recently",
+            BRDiag661(@"updateWel", welResp);
+            NSString *recentResp = BRRequest(@"POST", @"/book/set_read_recently",
                       @{@"book_id": bookId, @"chapter_id": cid, @"chapter_name": cname ?: @""},
                       token, BRReferer(bookId, cid));
+            BRDiag661(@"set_read_recently", recentResp);
             [NSThread sleepForTimeInterval:1.1];
 
             // v6.5.7 对齐上游：只在查询章结算能量差。中间跳过的 4 章照常上报，
             //   其能量在本次查询时按 (now - lastEnergy) 差值一次性补记，总量不丢、记账入口不变。
             if (didCheck) {
                 NSString *p2 = BRRequest(@"GET", @"/user/forestPro", nil, token, BRReferer(bookId, cid));
+                BRDiag661(@"forestPro_after", p2);
                 id pjo2 = BRJSON(p2);
                 NSInteger now = current;
                 if ([pjo2 isKindOfClass:NSDictionary.class] && [pjo2[@"data"] isKindOfClass:NSDictionary.class]) {
@@ -997,6 +1032,8 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                     stall++;
                     if (stall >= 8) {
                         BRLog([NSString stringWithFormat:@"无纸化阅读 · 连续 %ld 次查询进度没涨（%ld/%ld g），可能是重读老章节或 token 被卡，本轮先停（下次从记住的章节接着读）", (long)stall, (long)now, (long)total]);
+                        BRLog([NSString stringWithFormat:@"🔍[诊断661] stall上下文 · tokenLen=%lu fromPage=%d 书=%@ cid=%@ 上报时长=%ld秒 基线=%ld 当前=%ld",
+                               (unsigned long)(token.length), (int)gBRTokenFromPage, bookName, cid, (long)secs, (long)lastEnergy, (long)now]);
                         return;
                     }
                 }
