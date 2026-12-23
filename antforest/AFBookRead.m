@@ -9,6 +9,8 @@
 #import <objc/message.h>
 #import <WebKit/WebKit.h>
 
+static void BRLog(NSString *text); // v6.5.62: 供 +shared 内切号通知回调调用的前向声明
+
 static NSString *const kBRAppId   = @"2021003114652763";
 static NSString *const kBRVersion = @"0.2.2410251510.53";
 static NSString *const kBRHost    = @"https://m.zhangwenwh.com/api";
@@ -73,8 +75,29 @@ static NSTimeInterval gBRAuthMissLoggedAt = 0;
 
 + (instancetype)shared {
     static AFBookRead *s; static dispatch_once_t once;
-    dispatch_once(&once, ^{ s = [AFBookRead new]; });
+    dispatch_once(&once, ^{
+        s = [AFBookRead new];
+        // v6.5.62: 切号/换号后重置阅读模块的跨号静态态与登录态缓存，
+        //   避免旧号 gBRStartedForPage=YES 挡住新号启动、旧号 token/Cookie 与新号 JWT 混发。
+        [[NSNotificationCenter defaultCenter] addObserver:s selector:@selector(afHandleAccountSwitch662) name:@"AFAccountChanged" object:nil];
+    });
     return s;
+}
+
+// v6.5.62: 纯状态隔离——不改任何发包判据、成功判据、门禁、去重与风控。
+//   通知发出时 _myUserId 已是新号，BRScopedKey 指向新号作用域，旧号缓存天然不串；
+//   这里清掉进程内跨号 static，并清当前(新)号作用域可能残留的旧登录态，等页面重新抓新号登录态。
+- (void)afHandleAccountSwitch662 {
+    gBRStartedForPage = NO;
+    gBRTokenFromPage = NO;
+    gBRAuthMissCount = 0;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d removeObjectForKey:kBRTokenKey];
+    [d removeObjectForKey:BRScopedKey(@"afBookReadCookie")];
+    [d removeObjectForKey:BRScopedKey(@"afBookReadAuthCode")];
+    [d removeObjectForKey:BRScopedKey(@"afBookProgress")];
+    [d synchronize];
+    BRLog(@"无纸化阅读 · 检测到账号切换，已重置启动标志与登录态缓存，等待新号页面重新抓登录态");
 }
 
 - (BOOL)enabled {
@@ -648,11 +671,21 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         // 页面自己带出来的 token 一般是活的 JWT：这种直接信，不再用探针否决。
         // 老逻辑死在"探针三个接口都不通"上，页面明明登录着也被判无效，只能干等。
         BOOL jwt = token.length > 60 && [[token componentsSeparatedByString:@"."] count] >= 3;
+        // v6.5.62: 页面登录态指纹变化时给一次只读引导（纯展示，不发包、不改判据）。
+        //   账号标签[账号N]只由支付宝森林回包的 loginUserBaseInfo.userId 驱动，
+        //   换号/换软件后若没进森林首页，uid 识别不到就会停在旧账号标签。
+        static NSString *sLastTokenFp662 = nil;
+        NSString *fp662 = [token substringToIndex:MIN((NSUInteger)16, token.length)];
+        BOOL fpChanged662 = jwt && ![fp662 isEqualToString:sLastTokenFp662];
+        sLastTokenFp662 = fp662;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             if (jwt || [self_ tokenValid:token]) {
                 [self_ saveToken:token];
                 BRLog(jwt ? @"无纸化阅读 · 页面自带 token（JWT 形态），直接接管，不再等探针"
                           : @"无纸化阅读 · 请求头 token 校验通过，已接管（不用 authCode 了）");
+                if (fpChanged662) {
+                    BRLog(@"无纸化阅读 · 页面登录态已更新；若刚切换支付宝账号，请进一次蚂蚁森林首页停留几秒让插件识别新账号标签");
+                }
                 if (![self_ doneToday]) [self_ startWithToken:token];
             }
         });

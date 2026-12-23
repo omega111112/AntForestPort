@@ -17339,7 +17339,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
             }
             if (selfUid6546.length && ![self.myUserId isEqualToString:selfUid6546]) {
                 self.myUserId = selfUid6546;  // 走 setter 触发完整切号重置 + 日志重载 + 账号标签重算
-                [self recordStage:@"本人账户已识别"];
+                [self recordStage:[NSString stringWithFormat:@"本人账户已识别 · 当前 %@", afAccountLabel6545(afSafeLogScope6545()) ?: @"账号?"]];
             }
             
             // 巡护动物能量球成功回包校验 (支持新版 collectMonopolyCreatureEnergy 与经典 collectAnimalRobEnergy)
