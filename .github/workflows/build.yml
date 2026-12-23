@@ -5,6 +5,9 @@ on:
   push:
     branches: [ main, master ]
 
+permissions:
+  contents: write
+
 jobs:
   build-ios-dylib:
     runs-on: macos-15
@@ -37,3 +40,17 @@ jobs:
             build/AntForestPort-v3.4.0-ZhiYao-universal.dylib
             build/AntForestPort-v3.4.0-ZhiYao-arm64e.dylib
             build/AntForestPort-v3.4.0.dylib
+
+      - name: Commit built dylibs to dist-zhiyao
+        run: |
+          mkdir -p dist-zhiyao
+          cp build/AntForestPort-v3.4.0-ZhiYao-universal.dylib dist-zhiyao/
+          cp build/AntForestPort-v3.4.0-ZhiYao-arm64e.dylib dist-zhiyao/
+          cp build/AntForestPort-v3.4.0.dylib dist-zhiyao/
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add dist-zhiyao/
+          if ! git diff --cached --quiet; then
+            git commit -m "CI: publish built dylibs to dist-zhiyao [skip ci]"
+            git push origin HEAD:main
+          fi
