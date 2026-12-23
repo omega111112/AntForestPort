@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.56"
+#define AF_VERSION_TAG  @"v6.5.57"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4762,6 +4762,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【右上角实时进度一比一还原图二+长按进轻量看板+修闪退+部分态带x/y】v6.5.57：按真机图二（薛版3.3.2）逐项修正 v6.5.56 的四处偏差，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【位置与显示方式】右上角实时进度 routineHit5656 从版本行下方移到顶栏右上角（与「今日」统计行齐平、圆钮下移至「累计」行），样式改为图二低调小字（透明底、无胶囊边框、右对齐），保留长按热区；②【文案与动态刷新】afRoutineProgressText 改为薛版「日常任务 %@」逐字格式（「日常任务 侦察完成 / 日常任务 <步骤> · <N>s / 日常任务 <步骤> · 等<前序> <N>s / 日常任务 总闸关 / 静默至 / 任务闸关 / 冷却中 / 循环关 / 空闲 · 下一轮 N 分钟 / 空闲 · 待手动」），移除把「收自己关」当主文案的门禁前置（收自己属能量线、且用户配置收取自己=关会永远定格不刷新），5 秒刷新可见真实运行/完成/空闲态；③【长按进图二轻量看板+修闪退】routineProgressLongPressed: 改为打开 AFDailyTaskStatusPanel（与右侧 checklist 圆钮同一图二轻量看板：今日任务完成情况 + chip + 能量 + 定时收取 + 复制），并修复 AFRoutineStatusPanel 的 rebuildRoutinePanel 里 %@ 格式化 NSUInteger（[model[@"sections"] count]）导致的 EXC_BAD_ACCESS 长按闪退隐患；④【部分态带具体 x/y】afDailyTaskItems 取消「仅凭日志关键词 ran 即判部分」的宽松映射，部分态只在拿到实时 done/total 时置位并显示 x/y（如庄园 2/35、领奖励 36/42），无进度来源的模块按 ✓完成/待跑/关闭判定，消除裸「部分」；轻量看板小标题对齐图二「今日任务完成情况」。",
                 @"【日常任务状态一比一还原薛版3.3.2beta1+删庄园临时诊断】v6.5.56：严格核对薛宇航 3.3.2 beta1 编译产物后按「方案2 + AB 都做」一比一还原日常任务状态并删除 v6.5.55 临时庄园诊断，全部为纯展示/只读记账，不动任何发包判据、成功判据、门禁、去重与风控。①【方案2·完成态单一数据源】落地薛版 afMarkRoutineModuleDoneFromStage / afBackfillRoutineModuleDoneFromLogs / donePhrases 口径——日志阶段文案 → 单一持久化完成集合（afDailyDoneKey6518），addLog 旁路唯一入口收口转调，看板四态与进度文案只读这一份集合，进度字典仅作「部分」态 x/y 展示补充、绝不反向降级已完成态；②【重度面板 AFRoutineStatusPanel】移植薛版 AFRoutineStatusPanel / Section / Row 三类和 headline / conclusion / sections / taskChips / topChips / score / tone 数据模型，分区与结论文案逐字对齐（今日进度 / 本轮结果 / 下一动作 / 今日轮次 / 当前任务执行顺序；全局自动化关着，所有自动化都不会跑。/ 处在静默时段内（%@），时段结束自动恢复。/ 日常任务总闸关着，日常模块不会自动跑。/ 账号处于风控冷却，日常任务链整体暂停，冷却结束自动恢复。/ 后台循环关着，只能靠定时收取或手动触发。/ 今天已经跑完一轮，之后按后台心跳间隔查漏。/ 等下一轮后台心跳自动开始。）；③【A档·右上角实时进度可视化】日志面板右上角新增 routineProgressLabel / routineProgressHitArea / routineProgressTimer / routineProgressText / routineProgressSince 与 updateRoutineProgressLabel / routineProgressLongPressed: / routineProgressDidChange:、AFRoutineProgressChanged 通知，5 秒只读刷新，文案逐字对齐薛版常量表（总闸关 / 静默至 %@ / 任务闸关 / 冷却中 / 循环关 / 收自己关 / 巡检 %@ · %lds / 今日 %ld/%ld 项 · 已完成 / 空闲 · 下一轮 %ld 分钟 / 空闲 · 待手动 / %ld 分钟后补漏），长按进度进入 AFRoutineStatusPanel 日常任务状态；④【B档·只读实时轨迹】串行链步骤派发/等待/收尾处加 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex / afResumeStepIndexForMode 只读轨迹埋点（UID+日期隔离，绝不参与调度判断），供「巡检 %@ · %lds」逐字显示当前步骤/等待模块；⑤【删临时诊断】删除 v6.5.55 afManorFeedDiag6555 函数与 3 处调用点（真机 19:28 回包已确认满盆进食中、判据正常）。",
                 @"【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55：① 按用户要求回退 v6.5.49「轻量加固」——删除 afSerialRoutineRunning6549 只读运行态出口及其在 PortEntry 6 个 afRun* 独立定时器、2 个无纸化阅读定时器共 8 处串行链让路判断，独立定时器恢复各自错峰+三件套门禁+软风控冷却+UID 日期去重原设计（纯回退调度让路，不改任何发包判据/风控）；② 福利金签到只读诊断完成并整块删除：真机回包确认 signCalendarQuery 返回服务端 BizError 20004301「签到异常,小程序无可用奖品或预算不足」（success=false），非插件判据问题、属活动预算不可用，按约定删除临时诊断代码与 52s/300s 调度；③ 看板 #full 完成标志优先于回包进度计数——修「AI摸鱼已全部摸完但状态仍显示部分」：allTaskList 中需手动交互的任务未被计为 done 时进度字典 done<total 会把已置位 #full 的模块降级为部分，现仅在无 #full 标志时才用进度判部分态，已 ✓ 的不再降级（纯展示记账，不改发包判据/风控）；④ 针对真机反馈「首页小鸡喂养与召回没成功、小鸡仍饿着」，加一段严格只读的庄园喂养诊断（临时版，验证后删）：按 tag 独立 60 秒节流记录体检入口门禁、enterFarm 回包判据全分量（盆内/倒计时/背包/睡眠/进食态/余粮/isEating/睡眠暂停/投喂间隔/退避）与投喂回包成功拒收，不额外发包、不改任何判据/门禁/去重/风控，用于据真机回包定位根因后再精准修判据。",
                 @"【看板完成标志补齐·无纸化阅读与新村】v6.5.54：修复无纸化阅读今日已满额 150/150 g、看板仍显示「部分」的问题——根因是完成标志表 afDailyFullPhrases6543 里登记「无纸化阅读 · 今日已完成」，而实际满额日志为「无纸化阅读 · 今日已满额 … g（服务端已打满，无需再读）」（含「今日已完成」的那条只在下次 startWithAuthCode 入口且 doneToday 为真时才打，本轮跑满不会触发），导致 #full 永不置位；现补「无纸化阅读 · 今日已满额」完成标志。同类排查 15 项后仅蚂蚁新村还有标志偏窄问题（仅认贴罚单子流程完成），补一条保守终态日志「蚂蚁新村 · 今日加速产币任务已全部完成」——仅当服务端回包里已无任何「可自动完成但仍 TODO」的有效任务时才打，宁可不打也不误报，并加入完成标志表。纯展示记账，不改任何发包判据、成功判据、领奖逻辑与风控。",
@@ -6546,21 +6547,21 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     versionButton.imageEdgeInsets = UIEdgeInsetsMake(0, 4, 0, -4);
     [versionButton addTarget:self action:@selector(showChangelog) forControlEvents:UIControlEventTouchUpInside];
 
-    // v6.5.56: 右上角实时进度可视化（薛版 routineProgressLabel / routineProgressHitArea / routineProgressLongPressed）
-    //   只读驱动自 afRoutineProgressText，5 秒定时刷新；长按进入 AFRoutineStatusPanel 重度状态面板。
-    //   纯展示、零发包、不改任何判据/风控。
+    // v6.5.57: 右上角实时进度可视化（一比一还原薛版 3.3.2 图二「日常任务 侦察完成」）
+    //   位置：顶栏右上角，与「今日」统计行齐平（圆钮下移至与「累计」行齐平）；
+    //   样式：低调小字、无胶囊边框（图二观感），保留长按热区进入日常任务状态。
+    //   只读驱动自 afRoutineProgressText，5 秒定时刷新；纯展示、零发包、不改任何判据/风控。
     UIView *routineHit5656 = [[UIView alloc] init];
-    routineHit5656.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.72];
-    routineHit5656.layer.cornerRadius = 10;
-    routineHit5656.layer.borderWidth = 1;
-    routineHit5656.layer.borderColor = afAlpha(afAccentGreen(), 0.45).CGColor;
+    routineHit5656.backgroundColor = [UIColor clearColor];
     routineHit5656.userInteractionEnabled = YES;
     routineHit5656.translatesAutoresizingMaskIntoConstraints = NO;
     self.routineProgressHitArea = routineHit5656;
     UILabel *routineLbl5656 = [[UILabel alloc] init];
-    routineLbl5656.font = [UIFont systemFontOfSize:11.5 weight:UIFontWeightSemibold];
+    routineLbl5656.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
     routineLbl5656.textColor = afDeepTeal();
-    routineLbl5656.textAlignment = NSTextAlignmentCenter;
+    routineLbl5656.textAlignment = NSTextAlignmentRight;
+    routineLbl5656.adjustsFontSizeToFitWidth = YES;
+    routineLbl5656.minimumScaleFactor = 0.8;
     routineLbl5656.translatesAutoresizingMaskIntoConstraints = NO;
     self.routineProgressLabel = routineLbl5656;
     [routineHit5656 addSubview:routineLbl5656];
@@ -6568,10 +6569,10 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     routineLP5656.minimumPressDuration = 0.5;
     [routineHit5656 addGestureRecognizer:routineLP5656];
     [NSLayoutConstraint activateConstraints:@[
-        [routineLbl5656.topAnchor constraintEqualToAnchor:routineHit5656.topAnchor constant:4],
-        [routineLbl5656.bottomAnchor constraintEqualToAnchor:routineHit5656.bottomAnchor constant:-4],
-        [routineLbl5656.leadingAnchor constraintEqualToAnchor:routineHit5656.leadingAnchor constant:10],
-        [routineLbl5656.trailingAnchor constraintEqualToAnchor:routineHit5656.trailingAnchor constant:-10],
+        [routineLbl5656.topAnchor constraintEqualToAnchor:routineHit5656.topAnchor constant:2],
+        [routineLbl5656.bottomAnchor constraintEqualToAnchor:routineHit5656.bottomAnchor constant:-2],
+        [routineLbl5656.leadingAnchor constraintEqualToAnchor:routineHit5656.leadingAnchor constant:4],
+        [routineLbl5656.trailingAnchor constraintEqualToAnchor:routineHit5656.trailingAnchor constant:-4],
         [routineHit5656.heightAnchor constraintEqualToConstant:24],
     ]];
 
@@ -6826,18 +6827,19 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [leftStats.leadingAnchor constraintEqualToAnchor:powerButton.trailingAnchor constant:8],
         [leftStats.trailingAnchor constraintLessThanOrEqualToAnchor:rightButtons.leadingAnchor constant:-8],
 
-        [rightButtons.centerYAnchor constraintEqualToAnchor:leftStats.centerYAnchor],
+        // v6.5.57: 一比一还原图二顶栏——「今日」行右侧放实时进度，6 圆钮下移到「累计」行右侧
+        [routineHit5656.centerYAnchor constraintEqualToAnchor:todayRow.centerYAnchor],
+        [routineHit5656.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
+        [routineHit5656.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-28],
+
+        [rightButtons.centerYAnchor constraintEqualToAnchor:totalRow.centerYAnchor],
         [rightButtons.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
 
         [versionButton.topAnchor constraintEqualToAnchor:leftStats.bottomAnchor constant:16],
         [versionButton.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [versionButton.heightAnchor constraintEqualToConstant:20],
 
-        [routineHit5656.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:6],
-        [routineHit5656.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
-        [routineHit5656.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-28],
-
-        [middleStack.topAnchor constraintEqualToAnchor:routineHit5656.bottomAnchor constant:8],
+        [middleStack.topAnchor constraintEqualToAnchor:versionButton.bottomAnchor constant:10],
         [middleStack.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:14],
         [middleStack.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-14],
         [quickBar.heightAnchor constraintEqualToConstant:62],
@@ -6884,16 +6886,12 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 - (void)routineProgressDidChange:(NSNotification *)note {
     [self updateRoutineProgressLabel];
 }
-// v6.5.56: 长按右上角实时进度 → 打开 AFRoutineStatusPanel 重度状态面板（薛版 routineProgressLongPressed）
+// v6.5.57: 长按右上角实时进度 → 打开图二轻量看板 AFDailyTaskStatusPanel（薛版 routineProgressLongPressed）
+//   图二薛版长按实时进度进入的「日常任务状态」即轻量看板（今日任务完成情况 + chip + 能量 + 定时收取 + 复制），
+//   与右上角 checklist 圆钮入口 showDailyTaskStatusFromLog641 完全一致，零闪退。
 - (void)routineProgressLongPressed:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;
-    AFRoutineStatusPanel *panel = [[AFRoutineStatusPanel alloc] init];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    if (@available(iOS 15.0, *)) {
-        nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
-    }
-    [self presentViewController:nav animated:YES completion:nil];
+    [self showDailyTaskStatusFromLog641];
 }
 
 - (UIStackView *)compactStatRowWithIcon:(NSString *)iconName label:(UILabel *)label {
@@ -9435,9 +9433,11 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
             doneMap = backfill;
         }
     }
-    BOOL (^didRun)(NSString *) = ^BOOL(NSString *kw) {
-        return [doneMap[kw] boolValue];
-    };
+    // v6.5.57: 一比一还原薛版图二——「部分」态一律带具体 x/y，不出现裸「部分」。
+    //   薛版四态（✓完成 / 部分 x/y / 待跑 / 关闭）中，「部分」只用于「跑过且拿到实时 done/total」的模块；
+    //   仅凭日志关键词判「部分」会让无进度来源的模块显示裸「部分」且无数字，故取消 didRun→部分 的宽松映射，
+    //   改为「只要没有实时进度就按 ✓完成 / 待跑 / 关闭 判定」，有进度时仍按 done/total 显示 x/y。
+    //   纯展示记账，不改任何发包判据、门禁、去重与风控。
     // v6.5.50: 每项 [显示名, runKw, 开关键, 进度模块key(可选)]，对齐薛宇航 3.4.2 的 x/y 实时进度。
     //   state: 0=关闭(模块开关关) 1=待跑(开关开但今日无日志) 2=部分(跑过但未全完成) 3=已完成(出现全部完成标志)
     NSDictionary<NSString *, NSDictionary *> *progressMap = [mgr afDailyModuleProgress6550ForDay:today];
@@ -9479,9 +9479,10 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     for (NSArray<NSString *> *row in defs) {
         NSString *kw = row[1];
         BOOL on = switchOn(row[2]);
-        BOOL ran = didRun(kw);
         BOOL full = [doneMap[[kw stringByAppendingString:@"#full"]] boolValue];
-        NSInteger state = !on ? 0 : (full ? 3 : (ran ? 2 : 1));
+        // v6.5.57: 无实时进度的模块不判「部分」（避免裸「部分」无数字）；
+        //   有 #full→✓，否则待跑；on 关→关闭。仅下方拿到 done/total 时才置「部分」并显示 x/y。
+        NSInteger state = !on ? 0 : (full ? 3 : 1);
         // v6.5.50: 有进度模块读 done/total，done>=total→✓；否则部分态带 "done/total" 后缀（对齐薛版 3.4.2）
         NSString *progress = nil;
         NSString *modKey = row.count > 3 ? row[3] : nil;
@@ -9598,7 +9599,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
 
     // 1. 小标题 + 15 项任务 chip（3 列网格，完成后显示 ✓）
     // v6.5.18: chip 网格放进独立容器，支持定时刷新（切号/新日志后实时更新，纯展示）。
-    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况（✓完成 / 部分 / 待跑 / 关闭）")];
+    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况")];
     UIStackView *taskHost = [[UIStackView alloc] init];
     taskHost.axis = UILayoutConstraintAxisVertical;
     taskHost.spacing = 8;
@@ -9857,8 +9858,8 @@ static NSDictionary<NSString *, id> *afRoutinePanelModel(void) {
     UIStackView *root = self.rootStack5656;
     if (!root) return;
     NSDictionary<NSString *, id> *model = afRoutinePanelModel();
-    NSString *sig5656 = [NSString stringWithFormat:@"%@|%@|%@|%@", model[@"headline"], model[@"conclusion"],
-                         [model[@"topChips"] componentsJoinedByString:@","], [model[@"sections"] count]];
+    NSString *sig5656 = [NSString stringWithFormat:@"%@|%@|%@|%lu", model[@"headline"], model[@"conclusion"],
+                         [model[@"topChips"] componentsJoinedByString:@","], (unsigned long)[model[@"sections"] count]];
     if ([root.accessibilityIdentifier isEqualToString:sig5656]) return;
     root.accessibilityIdentifier = sig5656;
     for (UIView *v in [root.arrangedSubviews copy]) {

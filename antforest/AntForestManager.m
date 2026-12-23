@@ -18135,28 +18135,37 @@ static NSString *sAFLogLoadedScope6545 = nil;
     return @"空闲 · 待手动";
 }
 // 薛版 routineProgressText / routineIdleLineText 等价：右上角实时进度逐字文案（只读，不改任何判据）
+//   v6.5.57 一比一还原薛版 3.3.2 右上角「日常任务 %@」格式（图二「日常任务 侦察完成」）：
+//   「日常任务 %@」「日常任务 %@ · %lds」「日常任务 %@ · 等%@ %lds」都以「日常任务」开头；
+//   不再把「收自己关」这类能量线静态开关当主文案（收自己属于能量线，不属日常任务链，
+//   且用户配置收取自己=关会导致永远定格在「收自己关」不刷新）。纯展示，不改任何判据/门禁/风控。
 - (NSString *)afRoutineProgressText {
     NSDictionary *s = [self afRoutineStatusSnapshot];
-    if (![s[@"globalOn"] boolValue]) return @"总闸关";
-    if ([s[@"quiet"] boolValue]) return [NSString stringWithFormat:@"静默至 %@", s[@"quietUntil"] ?: getTaskActiveStartTimeString()];
-    if (![s[@"dailyOn"] boolValue]) return @"任务闸关";
-    if ([s[@"softCooling"] boolValue] || [s[@"forestRisk"] boolValue] || [s[@"manorRisk"] boolValue]) return @"冷却中";
-    if (![s[@"loopOn"] boolValue]) return @"循环关";
-    if (![s[@"selfOn"] boolValue]) return @"收自己关";
     if ([s[@"running"] boolValue]) {
         NSString *step = s[@"activeStep"] ?: @"";
-        NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
         NSString *wait = s[@"waitName"] ?: @"";
-        if (wait.length) return [NSString stringWithFormat:@"巡检 %@ · %lds", wait, (long)elapsed];
-        if (step.length) return [NSString stringWithFormat:@"巡检 %@ · %lds", step, (long)elapsed];
-        return [NSString stringWithFormat:@"第 %ld 轮", (long)([s[@"runMode"] integerValue] + 1)];
+        NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
+        if (wait.length) {
+            return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", step.length ? step : @"巡检", wait, (long)elapsed];
+        }
+        if (step.length) return [NSString stringWithFormat:@"日常任务 %@ · %lds", step, (long)elapsed];
+        return [NSString stringWithFormat:@"日常任务 巡检中 · %lds", (long)elapsed];
     }
-    NSInteger doneFull = [s[@"doneFull"] integerValue];
-    NSInteger total = [s[@"totalItems"] integerValue];
+    // 门禁/冷却态：以「日常任务」开头，按薛版常量表给短状态词
+    if (![s[@"globalOn"] boolValue]) return @"日常任务 总闸关";
+    if ([s[@"quiet"] boolValue]) return [NSString stringWithFormat:@"日常任务 静默至 %@", s[@"quietUntil"] ?: getTaskActiveStartTimeString()];
+    if (![s[@"dailyOn"] boolValue]) return @"日常任务 任务闸关";
+    if ([s[@"softCooling"] boolValue] || [s[@"forestRisk"] boolValue] || [s[@"manorRisk"] boolValue]) return @"日常任务 冷却中";
+    if (![s[@"loopOn"] boolValue]) return @"日常任务 循环关";
+    // 今日已侦察/补漏完成 → 薛版图二「日常任务 侦察完成」
     if ([s[@"completedToday"] boolValue]) {
-        return [NSString stringWithFormat:@"今日 %ld/%ld 项 · 已完成", (long)doneFull, (long)total];
+        if ([s[@"gapFillPending"] boolValue]) {
+            return [NSString stringWithFormat:@"日常任务 补漏完成 · 今日已清空"];
+        }
+        return @"日常任务 侦察完成";
     }
-    return [self afNextRoutineRunTimePhrase];
+    // 空闲态：日常任务 + 薛版空闲文案
+    return [NSString stringWithFormat:@"日常任务 %@", [self afNextRoutineRunTimePhrase]];
 }
 
 - (NSString *)quietWindowsDescription {
