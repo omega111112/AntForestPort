@@ -258,15 +258,22 @@ static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
             changed = YES;
         }
     }
+    // v6.5.60: 「当前有效…任务已全部完成（已完成 a/b 项，其余 c 项需手动交互已跳过）」
+    //   是「本轮可自动项已处理完、其余跳过」的阶段汇总，a<b（甚至 0/4 全跳过）并非今日全部完成，
+    //   不能作为看板 ✓完成 的 #full 依据；仅保留 ran 标记（看板按进度字典显示「部分 x/y」或待跑）。
+    //   纯展示记账：不改任何发包判据、成功判据、门禁、去重与风控，也不改日志正文。
+    BOOL skippedTail = [body containsString:@"需手动交互已跳过"];
     // 「全部完成」阶段文案（donePhrases → kw#full）
-    for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
-        NSString *kw = row[0];
-        if (![body containsString:kw]) continue;
-        for (NSUInteger i = 1; i < row.count; i++) {
-            if ([body containsString:row[i]]) {
-                NSString *fk = [kw stringByAppendingString:@"#full"];
-                if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
-                break;
+    if (!skippedTail) {
+        for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
+            NSString *kw = row[0];
+            if (![body containsString:kw]) continue;
+            for (NSUInteger i = 1; i < row.count; i++) {
+                if ([body containsString:row[i]]) {
+                    NSString *fk = [kw stringByAppendingString:@"#full"];
+                    if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
+                    break;
+                }
             }
         }
     }
@@ -287,6 +294,58 @@ static void afBackfillRoutineModuleDoneFromLogs(void) {
         if (!raw.length || ![raw hasPrefix:day]) continue;
         afMarkRoutineModuleDoneFromStage(raw);
     }
+}
+// v6.5.60: 一次性纠偏——清除当天由「当前有效…已全部完成（已完成 a/b 项，其余 c 项需手动交互已跳过）」
+//   跳过版汇总日志误置的 #full（如芭芭农场 0/4 项全跳过却打勾）。仅作用于 donePhrases 含「当前有效」
+//   的模块，且当天无「不带跳过尾缀」的真实完成日志支撑时才清除；按 UID+日期隔离仅执行一次。
+//   纯展示记账：不改日志正文、发包判据、成功判据、门禁、去重与风控。
+static void afReconcileSkippedFull660(NSString *day) {
+    if (!day.length) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *flag = afStatsScopedKey([NSString stringWithFormat:@"afSkippedFullReconciled660_%@", day]);
+    if ([d boolForKey:flag]) return;
+    [d setBool:YES forKey:flag];
+    NSString *key = afDailyDoneKey6518(day);
+    NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy];
+    if (!marks.count) return;
+    NSMutableSet<NSString *> *suspectKws = [NSMutableSet set];
+    for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
+        for (NSUInteger i = 1; i < row.count; i++) {
+            if ([row[i] containsString:@"当前有效"]) { [suspectKws addObject:row[0]]; break; }
+        }
+    }
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    NSMutableArray<NSString *> *dayBodies = [NSMutableArray array];
+    for (id obj in mgr.logRecord) {
+        NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
+        if (!raw.length || ![raw hasPrefix:day]) continue;
+        NSString *body = raw;
+        NSRange nl = [raw rangeOfString:@"\n"];
+        if (nl.location != NSNotFound) body = [raw substringFromIndex:nl.location + 1];
+        if (body.length) [dayBodies addObject:body];
+    }
+    BOOL changed = NO;
+    for (NSString *kw in suspectKws) {
+        NSString *fk = [kw stringByAppendingString:@"#full"];
+        if (![marks[fk] boolValue]) continue;
+        BOOL hasCleanFull = NO, hasSkippedSummary = NO;
+        for (NSString *body in dayBodies) {
+            if (![body containsString:kw]) continue;
+            BOOL skipped = [body containsString:@"需手动交互已跳过"];
+            for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
+                if (![row[0] isEqualToString:kw]) continue;
+                BOOL hit = NO;
+                for (NSUInteger i = 1; i < row.count; i++) if ([body containsString:row[i]]) { hit = YES; break; }
+                if (!hit) continue;
+                if (skipped) hasSkippedSummary = YES; else hasCleanFull = YES;
+            }
+        }
+        if (hasSkippedSummary && !hasCleanFull) {
+            [marks removeObjectForKey:fk];
+            changed = YES;
+        }
+    }
+    if (changed) [d setObject:marks forKey:key];
 }
 
 static NSString * const kAfBreakdown61 = @"afTodayEnergyBreakdown61";
@@ -18042,6 +18101,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
 
 // v6.5.18: 供 PortEntry 看板读取"当前 UID + 指定日期"的任务已跑标记（纯展示，按 UID 隔离）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day {
+    afReconcileSkippedFull660(day.length ? day : getCurrentDateString());
     return [NSUserDefaults.standardUserDefaults dictionaryForKey:afDailyDoneKey6518(day)] ?: @{};
 }
 // v6.5.18: 历史兼容一次性补标写入（按 UID+日期隔离）。
