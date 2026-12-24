@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.69"
+#define AF_VERSION_TAG  @"v6.5.70"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3136,6 +3136,8 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) NSTimer *routineProgressTimer;
 @property (nonatomic, copy) NSString *routineProgressText;
 @property (nonatomic, assign) NSTimeInterval routineProgressSince;
+// v6.5.70: 主面板「无纸阅读」一键胶囊（对齐薛版 AntForestLogPanel.readForestCapsule）
+@property (nonatomic, strong) UIButton *readForestCapsule700;
 @end
 
 @interface AntForestHelpPanel : UIViewController
@@ -4837,6 +4839,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【无纸阅读一键胶囊移到主面板（对齐薛版 readForestCapsule）】v6.5.70：按用户反馈「设置下什么都没看到」，把无纸阅读一键入口从「设置→公益与扩展」两层里提到主面板设置按钮正下方——对齐薛宇航 3.3.3 AntForestLogPanel.readForestCapsule：一条显眼胶囊「无纸阅读 · 点此一键开读（长按清缓存）」，点一下即触发 AFBookRead.startOneTapFromSettings（三件套门禁/满额/执行中/缓存令牌全保留，无令牌自动拉起阅读小程序无感抓登录态），长按清除缓存登录态与今日满额标记；设置页原行保留为备用入口，源码语义零重复、只看此胶囊即可跑。",
                 @"【无纸化阅读一键入口（对齐薛宇航 3.3.3）】v6.5.69：① 设置页「无纸阅读（看免费书攒能量）」由纯说明行改为一键入口——点这一行触发 AFBookRead.startOneTapFromSettings：判三件套门禁/今日满额/执行中/缓存登录态；有登录令牌直接开读不重复打开小程序，无登录态则主动 alipays://platformapi/startapp?appId=2021003114652763 拉起阅读小程序无感抓登录态（复用既有 watchReaderPage 与网络嗅探内核），抓到即保守关闭阅读小程序返回插件页、后台自动读满 150g（不改五章聚合/发包/成功/风控判据）。② 长按这一行清除已缓存登录令牌与今日满额标记（对齐薛版 handleReadForestLongPress），开关 toast/日志同步。",
                 @"【顶栏样式一比一还原作者 v3.5.1】v6.5.68：按用户要求把电源开关移到顶栏按钮最左边、样式与作者逐字一致（power 14 bold、32x32、圆角 16、描边 1.5、阴影 0.16），其余顶栏圆钮同步对齐作者样式（pointSize 13、32x32、圆角 16、spacing 4），删掉「设置」旁的任务状态圆钮（日常任务状态仍可长按右上角实时进度或从设置页进入）；电源控制逻辑（toggleGlobalAutomation → setGlobalAutomationEnabled:persist:YES，控制全部自动化功能）完全不动，仅移动位置与外观，右上角薛版实时进度与重度面板不动。",
                 @"【状态快照完全对齐作者 dailyTaskStatusSnapshot】v6.5.67：按用户要求把状态快照完全改成和原作者 v3.4.2 一样，删掉我之前在 PortEntry.m 自创的 afDailyStatusItemAuthorStyle/afDailyHeaderStatusAuthor 映射层与多行图例复制文案。①【AntForestManager 新增 dailyTaskStatusSnapshot】一比一移植作者六字段只读快照 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText：items 用作者 makeItem 四态（done ✓ / partial x/y 或已完N / pending 待跑 / off 关闭）、logDoneToday 按当日日志命中完成短语、completedCountForTokens 按 gDailyCompletedTasks token 回退「已完N」、headerStatus 按总闸/静默/运行中/侦察完成/待运行判定、copyText 与能量/定时收取文案逐字对齐作者；按用户此前确认保留本地 15 项（作者 12 项 + 无纸化阅读/捐蛋/捐步），进度与完成集合复用本地 UID 隔离实现，data 源零发包不改判据。②【面板与复制全吃快照】AFDailyTaskStatusPanel 的 viewDidLoad/rebuildTaskGrid6518/copyStatus 与 afDailyTaskStatusText 全部直接读快照字段，删除自定义转换函数。③【顶栏第六按钮说明】作者 v3.4.2 顶栏第六按钮=全局自动化总开关 enableGlobalAutomation，本地左上角 globalPowerButton 已等价存在；设置页「日常任务总闸（15 项）」为本地独有的日常任务分项总闸，两者是「与」关系不重复，未改按钮。右上角薛版实时进度与重度面板不动。",
@@ -6876,8 +6879,66 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     self.categoryButtons = catBtns;
 
     UIStackView *quickBar = [self buildQuickSwitchBar];
-    // 中部垂直容器（四列快捷开关 + 胶囊 + 可折叠开关卡 + 6 分类卡片）
-    UIStackView *middleStack = [[UIStackView alloc] initWithArrangedSubviews:@[quickBar, toggleCapsule, card, categoryBar]];
+
+    // v6.5.70: 主面板「无纸阅读」一键胶囊（对齐薛宇航 3.3.3 AntForestLogPanel.readForestCapsule）
+    //   位置：设置按钮正下方、版本行与常用开关之间，一眼可见；点一下即跑、长按清缓存登录态。
+    UIButton *bookReadCapsule700 = [UIButton buttonWithType:UIButtonTypeCustom];
+    bookReadCapsule700.translatesAutoresizingMaskIntoConstraints = NO;
+    bookReadCapsule700.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.86];
+    bookReadCapsule700.layer.cornerRadius = 18;
+    bookReadCapsule700.layer.borderWidth = 1.2;
+    bookReadCapsule700.layer.borderColor = afAlpha(afAccentGreen(), 0.55).CGColor;
+    bookReadCapsule700.layer.shadowColor = afThemeCGColor(0x1E5670, 1.0);
+    bookReadCapsule700.layer.shadowOpacity = 0.10;
+    bookReadCapsule700.layer.shadowRadius = 8;
+    bookReadCapsule700.layer.shadowOffset = CGSizeMake(0, 3);
+    bookReadCapsule700.accessibilityLabel = @"无纸阅读一键开读";
+    self.readForestCapsule700 = bookReadCapsule700;
+    UIImageView *brBookIcon700 = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"book.circle.fill"]];
+    brBookIcon700.tintColor = afAccentGreen();
+    brBookIcon700.contentMode = UIViewContentModeScaleAspectFit;
+    brBookIcon700.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *brTitle700 = [[UILabel alloc] init];
+    brTitle700.text = @"无纸阅读 · 点此一键开读";
+    brTitle700.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    brTitle700.textColor = afInkColor();
+    brTitle700.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *brSub700 = [[UILabel alloc] init];
+    brSub700.text = @"看免费书自动攒 150g 能量 · 长按清除缓存登录态";
+    brSub700.font = [UIFont systemFontOfSize:11];
+    brSub700.textColor = afMutedColor();
+    brSub700.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *brText700 = [[UIStackView alloc] initWithArrangedSubviews:@[brTitle700, brSub700]];
+    brText700.axis = UILayoutConstraintAxisVertical;
+    brText700.spacing = 2;
+    brText700.translatesAutoresizingMaskIntoConstraints = NO;
+    UIImageView *brArrow700 = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+    brArrow700.tintColor = afAccentGreen();
+    brArrow700.contentMode = UIViewContentModeScaleAspectFit;
+    brArrow700.translatesAutoresizingMaskIntoConstraints = NO;
+    [bookReadCapsule700 addSubview:brBookIcon700];
+    [bookReadCapsule700 addSubview:brText700];
+    [bookReadCapsule700 addSubview:brArrow700];
+    [NSLayoutConstraint activateConstraints:@[
+        [bookReadCapsule700.heightAnchor constraintEqualToConstant:50],
+        [brBookIcon700.leadingAnchor constraintEqualToAnchor:bookReadCapsule700.leadingAnchor constant:14],
+        [brBookIcon700.centerYAnchor constraintEqualToAnchor:bookReadCapsule700.centerYAnchor],
+        [brBookIcon700.widthAnchor constraintEqualToConstant:26],
+        [brBookIcon700.heightAnchor constraintEqualToConstant:26],
+        [brText700.leadingAnchor constraintEqualToAnchor:brBookIcon700.trailingAnchor constant:10],
+        [brText700.centerYAnchor constraintEqualToAnchor:bookReadCapsule700.centerYAnchor],
+        [brArrow700.trailingAnchor constraintEqualToAnchor:bookReadCapsule700.trailingAnchor constant:-14],
+        [brArrow700.centerYAnchor constraintEqualToAnchor:bookReadCapsule700.centerYAnchor],
+        [brArrow700.widthAnchor constraintEqualToConstant:14],
+        [brArrow700.heightAnchor constraintEqualToConstant:14],
+    ]];
+    [bookReadCapsule700 addTarget:self action:@selector(handleHomeReadCapsuleTap700) forControlEvents:UIControlEventTouchUpInside];
+    UILongPressGestureRecognizer *bookReadCapsuleLP700 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleHomeReadCapsuleLongPress700:)];
+    bookReadCapsuleLP700.minimumPressDuration = 0.45;
+    [bookReadCapsule700 addGestureRecognizer:bookReadCapsuleLP700];
+
+    // 中部垂直容器（无纸阅读一键胶囊 + 四列快捷开关 + 胶囊 + 可折叠开关卡 + 6 分类卡片）
+    UIStackView *middleStack = [[UIStackView alloc] initWithArrangedSubviews:@[bookReadCapsule700, quickBar, toggleCapsule, card, categoryBar]];
     middleStack.axis = UILayoutConstraintAxisVertical;
     middleStack.spacing = 10;
     middleStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -6989,6 +7050,33 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 }
 - (void)routineProgressDidChange:(NSNotification *)note {
     [self updateRoutineProgressLabel];
+}
+// v6.5.70: 主面板「无纸阅读」一键胶囊点击（对齐薛版 AntForestLogPanel.handleHomeReadCapsuleTap）
+//   受全局电源/任务总闸/静默时段门禁约束（与 AFBookRead.startOneTapFromSettings 一致，不放宽风控）；
+//   无纸阅读独立开关未开时点一下自动打开并立即开读，真正「点一下就跑」。
+- (void)handleHomeReadCapsuleTap700 {
+    AntForestManager *m = [AntForestManager sharedInstance];
+    if (!m.enableGlobalAutomation) { afShowToast(@"请先打开顶栏电源开关（全局自动化）"); return; }
+    if (!m.enableDailyTasks) { afShowToast(@"请先打开「任务总闸」"); return; }
+    SEL quietSel = NSSelectorFromString(@"afEnergyPriorityQuietWindow639");
+    if ([m respondsToSelector:quietSel] && ((BOOL (*)(id, SEL))objc_msgSend)(m, quietSel)) {
+        afShowToast(@"当前处于能量优先静默期，暂不启动无纸阅读");
+        return;
+    }
+    AFBookRead *br = [AFBookRead shared];
+    if ([br doneToday]) { afShowToast(@"无纸阅读 · 今日已读满 150g，明天再来"); return; }
+    if (![br enabled]) {
+        [br setEnabled:YES];
+        [m recordStage:@"无纸化阅读 · 已开启（主面板一键胶囊自动打开）"];
+    }
+    afShowToast(@"无纸阅读 · 一键开读已触发");
+    [AFBookRead startOneTapFromSettings];
+}
+// v6.5.70: 长按清除已缓存登录令牌与今日满额标记（对齐薛版 handleHomeReadCapsuleLongPress:）
+- (void)handleHomeReadCapsuleLongPress700:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    [AFBookRead clearCachedLoginState];
+    afShowToast(@"无纸阅读 · 已清除缓存登录态与满额标记");
 }
 // v6.5.57: 长按右上角实时进度 → 打开图二轻量看板 AFDailyTaskStatusPanel（薛版 routineProgressLongPressed）
 //   图二薛版长按实时进度进入的「日常任务状态」即轻量看板（今日任务完成情况 + chip + 能量 + 定时收取 + 复制）。
