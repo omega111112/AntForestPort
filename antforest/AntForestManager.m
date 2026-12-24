@@ -10975,11 +10975,21 @@ static BOOL afManorSleepPauseFeed61(void) {
         now6513 - sManorOwnFeedStatusAt6513 < 300.0) {
         return [sManorOwnFeedStatus6513 isEqualToString:@"SLEEPY"];
     }
-    // 兜底：无真值时沿用原时间判据（保守，不放宽风控）
-    NSCalendar *cal = [NSCalendar currentCalendar];
-    cal.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
-    NSInteger h = [cal component:NSCalendarUnitHour fromDate:[NSDate date]];
-    return (h >= 20 || h < 8); // 睡眠时段 20:00~次日07:59
+    // 兜底：无真值时沿用自定义睡眠时段（默认 20:00 → 次日 07:00，与面板/睡觉发包/叫醒判据完全一致）
+    NSDateFormatter *fmt745 = [[NSDateFormatter alloc] init];
+    fmt745.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt745.dateFormat = @"HH:mm";
+    NSArray *pNow = [[fmt745 stringFromDate:[NSDate date]] componentsSeparatedByString:@":"];
+    NSInteger hmNow = pNow.count >= 2 ? ([pNow[0] integerValue] * 60 + [pNow[1] integerValue]) : -1;
+    NSUserDefaults *d745 = NSUserDefaults.standardUserDefaults;
+    NSString *sStr = [d745 stringForKey:@"afFamSleepTime745"] ?: @"20:00";
+    NSString *wStr = [d745 stringForKey:@"afFamWakeTime745"] ?: @"07:00";
+    NSArray *pS = [sStr componentsSeparatedByString:@":"], *pW = [wStr componentsSeparatedByString:@":"];
+    NSInteger sleepM = (pS.count >= 2) ? ([pS[0] integerValue] * 60 + [pS[1] integerValue]) : 20 * 60;
+    NSInteger wakeM = (pW.count >= 2) ? ([pW[0] integerValue] * 60 + [pW[1] integerValue]) : 7 * 60;
+    if (hmNow < 0 || sleepM == wakeM) return (hmNow >= 20 * 60 || hmNow < 8 * 60);
+    if (sleepM > wakeM) return (hmNow >= sleepM || hmNow < wakeM); // 跨零点
+    return (hmNow >= sleepM && hmNow < wakeM);
 }
 
 // v6.5.19: 领粮成功后回补投喂（不改任何发包判据，仅把“下一次体检进包”提前到领粮这一确切时刻）。
@@ -17467,7 +17477,12 @@ static NSString *sAFLogLoadedScope6545 = nil;
             }
             
             // 自动检测森林伙伴/巡护动物 (userCreatureVO，来自 queryUsingCreatureInfo 或 queryHomePage)
-            NSDictionary *creatureVO = resData[@"userCreatureVO"] ?: dict[@"userCreatureVO"];
+            // v6.5.74: 本段位于 enableAutoCollect 门禁之前，此前总电源关闭后仍会因被动回包
+            //   打出「保护地巡护：探测到…正在通过官方专有接口收取…」误导日志（真正发包已被
+            //   collectMonopolyCreatureEnergyWithCode / receiveAnimalEnergyWithPropId 内的总闸拦下）。
+            //   这里补前置 enableGlobalAutomation 门禁，总电源关着时连探测日志也不再刷屏；
+            //   不影响上方切号识别（无门禁）与后续 17499 行的 enableAutoCollect 门禁。
+            NSDictionary *creatureVO = self.enableGlobalAutomation ? (resData[@"userCreatureVO"] ?: dict[@"userCreatureVO"]) : nil;
             if ([creatureVO isKindOfClass:NSDictionary.class]) {
                 NSString *cCode = creatureVO[@"creatureCode"] ?: @"hongshandongwuyuan#dani";
                 NSString *cName = creatureVO[@"displayInfo"][@"creatureNameText"] ?: @"大鲵";

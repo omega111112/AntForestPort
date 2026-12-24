@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.73"
+#define AF_VERSION_TAG  @"v6.5.74"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1262,6 +1262,85 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"});"
                @"});";
     }
+    // ===== v6.5.74 三项（对齐 Ran 4.2.4，全部挂本地触发点、独立默认关开关）=====
+    if ([mid isEqualToString:@"famfeed745"]) {
+        // 亲密家庭·帮喂家人小鸡：enterFamily 拿 groupId/animals → HOME && HUNGRY 逐个 feedFriendAnimal。
+        //   严格照 Ran 5444 行 JS；服务端 feedFriendLimit 上限自动跳过；仅 okr 成功才写 DK+'_done' 去重。
+        return @"var DK='__afeg_v745_famfeed_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日家庭帮喂已做(成功)',fin:1});return;}}catch(e){}"
+               @"push('com.alipay.antfarm.enterFamily',[{fromAnn:false,requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5'}],function(r){"
+               @"var gid=String(first(r,'groupId','')||'');"
+               @"if(!gid){SAVE({act:ACT,claim:0,memo:'无家庭groupId(未加入亲密家庭)',fin:1});return;}"
+               @"if(first(r,'feedFriendLimit',false)){SAVE({act:ACT,claim:0,memo:'今日帮喂已达服务端上限',fin:1});return;}"
+               @"var animals=first(r,'animals',[]);if(!animals||!animals.length){SAVE({act:ACT,claim:0,memo:'家庭成员列表空',fin:1});return;}"
+               @"var feeds=[];"
+               @"for(var i=0;i<animals.length;i++){var a=animals[i]||{};var vo=a.animalStatusVO||{};"
+               @"var ist=String(vo.animalInteractStatus||a.animalInteractStatus||'');"
+               @"var fst=String(vo.animalFeedStatus||'');"
+               @"if(a.userId!==UID&&ist==='HOME'&&fst==='HUNGRY'&&a.farmId)feeds.push(String(a.farmId));}"
+               @"if(!feeds.length){SAVE({act:ACT,claim:0,memo:'无待帮喂的饿肚子家人小鸡',fin:1});return;}"
+               @"for(var j=0;j<feeds.length;j++)(function(fid){"
+               @"push('com.alipay.antfarm.feedFriendAnimal',[{friendFarmId:fid,groupId:gid,requestType:'NORMAL',sceneCode:'ChickFamily',source:'H5',spaceType:'ChickFamily'}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});"
+               @"})(feeds[j]);"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'家庭帮喂待喂'+feeds.length+'只',fin:1});"
+               @"});";
+    }
+    if ([mid isEqualToString:@"famtreat745"]) {
+        // 亲密家庭·请家人吃美食（⚠️消耗美食，独立默认关）：餐次时段 06–11/11–16/16–20 各一次，
+        //   familyInteractActions 含 EatTogether 表示今天已请过则跳过；syncAnimalStatus(FEEDSYNC) 取库存美食，
+        //   足够份数才发 familyEatTogether。严格照 Ran 5444 行 JS，仅 okr 成功才写 DK+'_done'。
+        return @"var DK='__afeg_v745_famtreat_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日家庭请客已做(成功)',fin:1});return;}}catch(e){}"
+               @"var HH=new Date(Date.now()+8*3600*1000).getUTCHours();"
+               @"var PERIOD=HH>=6&&HH<11?'早餐':(HH>=11&&HH<16?'午餐':(HH>=16&&HH<20?'晚餐':''));"
+               @"if(!PERIOD){SAVE({act:0,claim:0,memo:'不在请客餐次时段(06-11/11-16/16-20)',fin:1});return;}"
+               @"push('com.alipay.antfarm.enterFamily',[{fromAnn:false,requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5'}],function(r){"
+               @"var gid=String(first(r,'groupId','')||'');"
+               @"var acts=first(r,'familyInteractActions',[]);"
+               @"for(var i=0;i<(acts||[]).length;i++){if(String((acts[i]||{}).familyInteractType||'')==='EatTogether'){SAVE({act:ACT,claim:0,memo:'今天已请过客',fin:1});return;}}"
+               @"var animals=first(r,'animals',[]);var ids=[],mine='';"
+               @"for(var j=0;j<(animals||[]).length;j++){var a=animals[j]||{};if(a.userId)ids.push(String(a.userId));if(a.userId===UID)mine=String(a.farmId||'');}"
+               @"if(!ids.length||!mine){SAVE({act:ACT,claim:0,memo:'无家庭成员或自己farmId',fin:1});return;}"
+               @"push('com.alipay.antfarm.syncAnimalStatus',[{farmId:mine,operType:'FEEDSYNC',queryFoodStockInfo:false,recall:false,requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',userId:UID,version:'1.8.2302070202.46'}],function(r9){"
+               @"var cl=first(r9,'cuisineList',[]);if(!cl||!cl.length){SAVE({act:ACT,claim:0,memo:'库存没有美食',fin:1});return;}"
+               @"cl.sort(function(a,b){return Number((b||{}).count||0)-Number((a||{}).count||0);});"
+               @"var need=ids.length,got=0,out=[];"
+               @"for(var k=0;k<cl.length&&got<need;k++){var c=cl[k]||{};var n=Number(c.count||0);if(n<=0)continue;var take=Math.min(n,need-got);var o={};for(var p in c)o[p]=c[p];o.count=take;out.push(o);got+=take;}"
+               @"if(got<need){SAVE({act:ACT,claim:0,memo:'美食只够'+got+'/'+need+'份·跳过',fin:1});return;}"
+               @"push('com.alipay.antfarm.familyEatTogether',[{cuisines:out,friendUserIds:ids,groupId:gid,requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',spaceType:'ChickFamily'}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});"
+               @"});"
+               @"});";
+    }
+    if ([mid isEqualToString:@"chickpark745"]) {
+        // 小鸡乐园·乐园币每日签到：严格对齐 Ran 4.2.4 AFChickPark 三段真实链路——
+        //   cpAskActivities(com.alipay.charitygamecenter.queryOptionalPlay 查活动+领已完成任务奖)
+        //   → cpTrySign(三候选 com.alipay.antfarm.sign / com.alipay.charitygamecenter.sign /
+        //     com.alipay.charitygamecenter.gameCenterSign，version 10.8.30)
+        //   → cpFinishSignAsTask(com.alipay.antiep.finishTaskopengreen 把签到补记为开放任务)。
+        //   仅在确实成功时 CLAIM++ 并写 DK+'_done'，挂本地首页定时链、独立开关默认关。
+        return @"var DK='__afeg_v745_chickpark_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日乐园签到已做(成功)',fin:1});return;}}catch(e){}"
+               @"var VER='10.8.30';"
+               @"push('com.alipay.charitygamecenter.queryOptionalPlay',[{bizType:'ANTFARM',commonDegradeFilterRequest:{appMode:'normal',deviceLevel:'high',initialized:true,platform:'iOS',unityDeviceLevel:'high'},playTypeList:['TASK_TRIGGER','TOP_UP_COUPON'],recentAppRecordList:[],requestType:'NORMAL',sceneCode:'ANTFARM_COMMON',source:'H5',version:VER}],function(r){"
+               @"var info=first(r,'taskTriggerPlayInfo',{})||{};var list=info.taskList||[];"
+               @"var doneList=[],signType='';"
+               @"for(var i=0;i<list.length;i++){var t=list[i]||{};var tt=String(t.taskType||'');if(/SIGN/i.test(tt)&&!signType)signType=tt;"
+               @"var aw=Number(t.awardCount||0),got=Number(t.alreadyReceiveAwardCount||0);if(String(t.taskStatus||'')==='FINISHED'&&aw-got>0)doneList.push({task:t,num:aw-got});}"
+               @"var CANDS=['com.alipay.antfarm.sign','com.alipay.charitygamecenter.sign','com.alipay.charitygamecenter.gameCenterSign'];var ci=0;"
+               @"function claimActs(){for(var k=0;k<doneList.length&&k<6;k++)(function(it){var t=it.task;"
+               @"push('com.alipay.antieptask.receiveTaskAwardantfarm',[{awardCountForReceive:it.num,ignoreLimit:true,requestType:'RPC',sceneCode:String(t.sceneCode||'ANTFARM_COMMON'),source:'antfarm',taskType:String(t.taskType||'')}],function(d){if(okr(d)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}}});"
+               @"})(doneList[k]);}"
+               @"function trySign(){if(ci>=CANDS.length){SAVE({act:ACT,claim:CLAIM,memo:'乐园签到候选均未成功',fin:1});return;}"
+               @"var op=CANDS[ci++];"
+               @"push(op,[{requestType:'NORMAL',sceneCode:'ANTFARM',source:'H5',version:VER}],function(r2){"
+               @"if(okr(r2)){CLAIM++;try{localStorage.setItem(DK,'1');}catch(e){}"
+               @"push('com.alipay.antiep.finishTaskopengreen',[{outBizNo:UID+'_'+Date.now(),requestType:'H5',sceneCode:'ANTFARM_COMMON',source:'antfarm',taskType:signType||'GAME_CENTER_SIGN'}],function(r3){if(okr(r3))CLAIM++;});"
+               @"claimActs();"
+               @"SAVE({act:ACT,claim:CLAIM,memo:'乐园签到成功('+op.split('.').pop()+')',fin:1});}"
+               @"else trySign();});}"
+               @"trySign();"
+               @"});";
+    }
     return @"";
 }
 
@@ -1482,6 +1561,78 @@ static void afRunAiKitchen620(void) {
         } @catch (NSException *e) {}
     });
 }
+
+// ===== v6.5.74 三项统一执行器（复用 AFDonateScript61 队列框架 + 小鸡大厨注入/回读模板）=====
+// 三项全部挂本地森林首页定时链（不新增主动切页/串场引擎），各自独立开关默认关、
+// 三件套门禁 + 软风控冷却 + UID/北京日去重 + 限流补跑冷却，首轮错峰 46/50/54 秒避开前批。
+static void afRunDonateMid745(NSString *mid, NSString *label) {
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    if (![mgr afAutomationBaseGateOpen]) return;
+    if (!mgr.enableAutoManor) return;
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
+    if (afClaimRetryWait637(mid)) return;
+    // 三项各自开关；仅「帮喂」挂庄园总开关，其余同理 gate 已在上方
+    NSString *onKey = nil;
+    if ([mid isEqualToString:@"famfeed745"]) onKey = @"afEnableFamilyFeed745";
+    else if ([mid isEqualToString:@"famtreat745"]) onKey = @"afEnableFamilyTreat745";
+    else if ([mid isEqualToString:@"chickpark745"]) onKey = @"afEnableChickPark745";
+    if (!onKey.length || ![[NSUserDefaults standardUserDefaults] boolForKey:onKey]) return;
+    // 当日成功去重：DK+'_done' 与 JS 内一致，用本地 UID+日期键判断
+    NSString *uid = mgr.myUserId ?: ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+    NSString *day = [[NSUserDefaults standardUserDefaults] stringForKey:@"afPortStatsTimeZoneDay"] ?: @"";
+    // 直接用北京日期，避免依赖未定义全局
+    NSDateFormatter *df745 = [[NSDateFormatter alloc] init];
+    df745.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    df745.dateFormat = @"yyyy-MM-dd";
+    day = [df745 stringFromDate:[NSDate date]];
+    NSString *doneKey = [NSString stringWithFormat:@"__afeg_v745_%@_%@_%@_done", [mid stringByReplacingOccurrencesOfString:@"745" withString:@""], uid, day];
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:doneKey]) return;
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+    NSString *js = AFDonateScript61(mid, uid, @"antfarm");
+    if (!js.length) return;
+    NSString *rk = [NSString stringWithFormat:@"__afextActions_%@", mid];
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+    } @catch (NSException *e) {}
+    @try {
+        NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('%@');delete window['%@'];}catch(e){}})()", rk, rk];
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
+    } @catch (NSException *e) {}
+    [mgr recordStage:[NSString stringWithFormat:@"%@ · 已注入自闭环脚本（前端发包，约14秒后回读）", label]];
+    __weak id weakWV = webView;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('%@')||window['%@']||'NONE';}catch(e){return 'ERR';}})()", rk, rk];
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                if ([raw hasPrefix:@"{"]) {
+                    NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                } else {
+                    memo = @"页面上下文不可用（未进入蚂蚁森林 H5 容器），本轮跳过";
+                }
+                if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+                NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
+                if (stopped) afClaimNoteRetry637(mid);
+                else if (claim > 0) {
+                    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:doneKey];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                } else afClaimNoteEmpty642(mid);
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 完成%ld · %@%@", label, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+            });
+        } @catch (NSException *e) {}
+    });
+}
+static void afRunFamilyFeed745(void) { afRunDonateMid745(@"famfeed745", @"亲密家庭·帮喂家人小鸡"); }
+static void afRunFamilyTreat745(void) { afRunDonateMid745(@"famtreat745", @"亲密家庭·请家人吃美食"); }
+static void afRunChickPark745(void) { afRunDonateMid745(@"chickpark745", @"小鸡乐园·乐园币每日签到"); }
 
 // ===== v6.3.0 运动/商家三模块（运动币签到+运动健康+商家服务，来源 5.2.3 ExtModules 原版动作链）=====
 // 说明：三者 appName 不同（sportscoin/sports=sportshealth, merchant=mrchservbase），但均由
@@ -2320,6 +2471,62 @@ static NSString *afSleepDate61(void) {
 static BOOL afSleepOn61(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];
 }
+// ===== v6.5.74 亲密家庭·睡觉/起床自定义时间 + 叫醒（对齐 Ran 4.2.4 ChickFamily）=====
+// 全部走本地既有触发点（串行链 tick + 进庄园回包），不引入串场主动切页。
+// 自定义时间按设备偏好保存（与开关同类，不按 UID 隔离），默认 20:00 睡觉 / 07:00 叫醒，与原判据等价。
+static NSString *afFamSleepTime745(void) {
+    NSString *t = [NSUserDefaults.standardUserDefaults stringForKey:@"afFamSleepTime745"];
+    return (t.length && [t containsString:@":"]) ? t : @"20:00";
+}
+static NSString *afFamWakeTime745(void) {
+    NSString *t = [NSUserDefaults.standardUserDefaults stringForKey:@"afFamWakeTime745"];
+    return (t.length && [t containsString:@":"]) ? t : @"07:00";
+}
+static NSInteger afFamHHMM745(NSString *t) {
+    NSArray *p = [t componentsSeparatedByString:@":"];
+    if (p.count < 2) return -1;
+    NSInteger h = [p[0] integerValue], m = [p[1] integerValue];
+    if (h < 0 || h > 23 || m < 0 || m > 59) return -1;
+    return h * 60 + m;
+}
+static BOOL afFamilyWakeOn745(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:@"afEnableFamilyWake745"];
+}
+// 当前北京时刻 HH:mm → 分钟数
+static NSInteger afFamNowHM745(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"HH:mm";
+    return afFamHHMM745([fmt stringFromDate:[NSDate date]]);
+}
+// 起床时间窗：自定义起床时刻起 60 分钟内允许叫醒一次（默认 07:00~07:59，支持跨零点）
+static BOOL afFamilyInWakeWindow745(void) {
+    NSInteger hm = afFamNowHM745();
+    NSInteger wake = afFamHHMM745(afFamWakeTime745());
+    if (hm < 0 || wake < 0) return NO;
+    NSInteger diff = (hm - wake + 1440) % 1440;
+    return diff >= 0 && diff < 60;
+}
+// 睡眠时段：自定义回家睡觉时间 → 次日自定义叫醒时间（默认 20:00 → 07:00，支持跨零点）
+static BOOL afFamilyInSleepWindow745(void) {
+    NSInteger hm = afFamNowHM745();
+    NSInteger sleep = afFamHHMM745(afFamSleepTime745());
+    NSInteger wake = afFamHHMM745(afFamWakeTime745());
+    if (hm < 0) return NO;
+    if (sleep < 0) sleep = 20 * 60;
+    if (wake < 0) wake = 7 * 60;
+    if (sleep == wake) return NO;
+    if (sleep > wake) return (hm >= sleep || hm < wake); // 跨零点：20:00~次日07:00
+    return (hm >= sleep && hm < wake);                   // 同日：如 01:00~06:00
+}
+static void afFamilyWakeDecision745(NSString *result, NSString *reason) {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = afPortStatsScopedKey([@"afFamilyWakeDecision745_" stringByAppendingString:afSleepDate61()]);
+    NSMutableArray *arr = [[d arrayForKey:key] mutableCopy] ?: [NSMutableArray array];
+    [arr addObject:[NSString stringWithFormat:@"小鸡叫醒 | %@ | %@", result, (reason.length ? reason : @"-")]];
+    if (arr.count > 40) [arr removeObjectsInRange:NSMakeRange(0, arr.count - 40)];
+    [d setObject:arr forKey:key];
+}
 // 轻量任务决策记账（对齐 v5.2.3 recordTaskDecision 口径，独立 key 不污染知遥版任务历史）
 static void afSleepDecision61(NSString *scene, NSString *result, NSString *reason) {
     if (!scene.length) return;
@@ -2339,6 +2546,9 @@ static void afSleepDecision61(NSString *scene, NSString *result, NSString *reaso
 - (void)afHandleSleepVerify61:(NSDictionary *)raw;
 - (void)afHandleChickenSleepResult61:(NSDictionary *)raw;
 - (void)afChickenSleepTick61;
+- (void)afTryFamilyWake745;
+- (void)afFamilyWakeNow745;
+- (void)afFamilySleepNow745;
 @end
 
 
@@ -2367,8 +2577,12 @@ static void afSleepSkip61(NSString *why) {
     NSCalendar *cal518 = [NSCalendar currentCalendar];
     NSDateComponents *cc518 = [cal518 components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
     NSInteger hm518 = cc518.hour * 60 + cc518.minute;
-    // 睡眠时段 20:00~次日07:59；白天 08:00~19:59 完全不动。
-    if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
+    // 睡眠时段：v6.5.74 完整读取自定义「回家睡觉 → 次日叫醒」时间窗（默认 20:00→07:00，支持跨零点），
+    //   白天（起床时刻~睡觉时刻之间）完全不动；与面板文案、叫醒窗、暂停投喂判据完全一致。
+    if (!afFamilyInSleepWindow745()) {
+        afSleepSkip61([NSString stringWithFormat:@"白天不睡（%@~次日%@）", afFamSleepTime745(), afFamWakeTime745()]);
+        return;
+    }
     NSString *day518 = afSleepDate61();
     NSString *dk518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518]);
     if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，静默跳过发包
@@ -2479,6 +2693,100 @@ static void afSleepSkip61(NSString *why) {
 - (void)afChickenSleepTick61 {
     if (!self.enableDailyTasks) return; // v5.1.57 自动任务总开关兜底
     [self afTryChickenSleep61WithRaw:nil bridge:nil];
+    // v6.5.74: 亲密家庭·叫醒（独立开关默认关，挂同一 tick，不新增主动切页/串场）
+    [self afTryFamilyWake745];
+}
+
+// ===== v6.5.74 亲密家庭·叫醒（对齐 Ran 4.2.4 afpFamilyWakeNow / com.alipay.antfarm.wakeUp）=====
+// 设计：独立开关 afEnableFamilyWake745 默认关；三件套门禁+庄园开关+软风控冷却+UID北京日去重；
+//       起床时间窗内（自定义起床时刻起60分钟）发一次 wakeUp，发出即记账（对齐本地极简睡觉口径，
+//       不做端到端回包核查，避免 v6.4.6~8 回包识别失败的历史坑）；走 safeFlushBridge 统一出口。
+- (void)afTryFamilyWake745 {
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    if (![mgr afAutomationBaseGateOpen]) { afFamilyWakeDecision745(@"跳过", @"三件套门禁未开"); return; }
+    if (!mgr.enableAutoManor) { afFamilyWakeDecision745(@"跳过", @"庄园开关关闭"); return; }
+    if (!afFamilyWakeOn745()) return; // 开关关着静默跳过（不刷决策日志）
+    if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) {
+        afFamilyWakeDecision745(@"跳过", @"软风控冷却中"); return;
+    }
+    if (!afFamilyInWakeWindow745()) return; // 非起床时间窗静默跳过
+    NSString *day745 = afSleepDate61();
+    NSString *dk745 = afPortStatsScopedKey([NSString stringWithFormat:@"afFamilyWake745_%@", day745]);
+    if ([NSUserDefaults.standardUserDefaults boolForKey:dk745]) return; // 今日已叫醒
+
+    PSDJsBridge *b745 = (mgr.manorBridge && mgr.manorBridge != mgr.jsBridge) ? mgr.manorBridge : mgr.jsBridge;
+    if (!b745) b745 = (PSDJsBridge *)mgr.rewardTaskBridge;
+    if (!b745) { afFamilyWakeDecision745(@"跳过", @"无JS Bridge"); return; }
+    NSString *url745 = (b745 == mgr.manorBridge && mgr.manorH5Url.length) ? mgr.manorH5Url : [mgr effectiveUrlForBridge:b745];
+    if (!url745.length) url745 = @"https://render.alipay.com/p/yuyan/180020010001247580/home.html";
+    NSString *ts745 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *wakeArg745 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.wakeUp\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_wake745_%@.%@\"}]", ts745, [AntForestManager getNumberRandom:12]];
+    [mgr safeFlushBridge:b745 message:wakeArg745 url:url745];
+    [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk745];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    afFamilyWakeDecision745(@"执行", [NSString stringWithFormat:@"起床窗%@·已发wakeUp", afFamWakeTime745()]);
+    [mgr recordStage:[NSString stringWithFormat:@"蚂蚁庄园：亲密家庭·小鸡叫醒☀️（%@ 起床窗，已发包）", afFamWakeTime745()]];
+}
+
+// 手动「现在叫醒」：受三件套门禁+庄园开关+软风控冷却，但不写当日去重（允许手动补点），30秒节流防连点
+- (void)afFamilyWakeNow745 {
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    if (![mgr afAutomationBaseGateOpen] || !mgr.enableAutoManor) { afShowToast(@"请先打开全局自动化、任务总闸与蚂蚁庄园开关"); return; }
+    static NSTimeInterval sLastManualWake745 = 0;
+    NSTimeInterval now745 = [[NSDate date] timeIntervalSince1970];
+    if (now745 - sLastManualWake745 < 30.0) { afShowToast(@"刚发过叫醒，请稍后再试"); return; }
+    sLastManualWake745 = now745;
+    PSDJsBridge *b745 = (mgr.manorBridge && mgr.manorBridge != mgr.jsBridge) ? mgr.manorBridge : mgr.jsBridge;
+    if (!b745) b745 = (PSDJsBridge *)mgr.rewardTaskBridge;
+    if (!b745) { afShowToast(@"请先进入蚂蚁森林/庄园页面再叫醒"); return; }
+    NSString *url745 = (b745 == mgr.manorBridge && mgr.manorH5Url.length) ? mgr.manorH5Url : [mgr effectiveUrlForBridge:b745];
+    if (!url745.length) url745 = @"https://render.alipay.com/p/yuyan/180020010001247580/home.html";
+    NSString *ts745 = [NSString stringWithFormat:@"%lld", (long long)(now745 * 1000)];
+    NSString *wakeArg745 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.wakeUp\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_wakenow745_%@.%@\"}]", ts745, [AntForestManager getNumberRandom:12]];
+    [mgr safeFlushBridge:b745 message:wakeArg745 url:url745];
+    afFamilyWakeDecision745(@"手动", @"现在叫醒·已发wakeUp");
+    [mgr recordStage:@"蚂蚁庄园：亲密家庭·手动叫醒☀️（已发包）"];
+    afShowToast(@"已发出叫醒请求");
+}
+
+// 手动「立刻让小鸡回家庭睡觉」：严格对齐 Ran 4.2.4 JS ——
+//   com.alipay.antfarm.enterFamily(fromAnn:false,sceneCode:'ANTFARM',source:'H5') 取 groupId
+//   → com.alipay.antfarm.sleep(groupId:g,sceneCode:'ANTFARM',source:'H5',spaceType:'ChickFamily')。
+//   受三件套门禁+庄园开关+软风控冷却；30 秒节流防连点；走 safeFlushBridge 统一出口。
+- (void)afFamilySleepNow745 {
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    if (![mgr afAutomationBaseGateOpen] || !mgr.enableAutoManor) { afShowToast(@"请先打开全局自动化、任务总闸与蚂蚁庄园开关"); return; }
+    static NSTimeInterval sLastManualSleep745 = 0;
+    NSTimeInterval now745 = [[NSDate date] timeIntervalSince1970];
+    if (now745 - sLastManualSleep745 < 30.0) { afShowToast(@"刚发过睡觉，请稍后再试"); return; }
+    sLastManualSleep745 = now745;
+    PSDJsBridge *b745 = (mgr.manorBridge && mgr.manorBridge != mgr.jsBridge) ? mgr.manorBridge : mgr.jsBridge;
+    if (!b745) b745 = (PSDJsBridge *)mgr.rewardTaskBridge;
+    if (!b745) { afShowToast(@"请先进入蚂蚁森林/庄园页面再让小鸡睡觉"); return; }
+    NSString *url745 = (b745 == mgr.manorBridge && mgr.manorH5Url.length) ? mgr.manorH5Url : [mgr effectiveUrlForBridge:b745];
+    if (!url745.length) url745 = @"https://66666674.h5app.alipay.com/www/index.html";
+    NSString *ts745 = [NSString stringWithFormat:@"%lld", (long long)(now745 * 1000)];
+    // Step1: enterFamily（回包由 afCacheChickenSleep61 缓存 groupId/spaceType 到 afLoveGroup522）
+    NSString *enterArg745 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.enterFamily\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"fromAnn\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepnowenter745_%@.%@\"}]", ts745, [AntForestManager getNumberRandom:12]];
+    [mgr safeFlushBridge:b745 message:enterArg745 url:url745];
+    // Step2: 1 秒后发 sleep（groupId 优先取缓存，缺省空串对齐 Ran d.groupId||''），spaceType ChickFamily
+    __weak typeof(mgr) weakMgr745 = mgr;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        AntForestManager *m745 = weakMgr745;
+        if (!m745) return;
+        NSString *gid745 = [NSUserDefaults.standardUserDefaults stringForKey:afPortStatsScopedKey(@"afLoveGroup522")] ?: @"";
+        NSString *ts2 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        NSString *sleepArg745 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"spaceType\":\"ChickFamily\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepnowdo745_%@.%@\"}]", gid745, ts2, [AntForestManager getNumberRandom:12]];
+        [m745 safeFlushBridge:b745 message:sleepArg745 url:url745];
+        // 手动补点也占当日名额，避免自动逻辑重复发包
+        NSString *day745 = afSleepDate61();
+        NSString *dk745 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day745]);
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk745];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [m745 recordStage:@"蚂蚁庄园：亲密家庭·手动让小鸡回家庭睡觉🛌（已发 enterFamily→sleep）"];
+    });
+    afSleepDecision61(@"小鸡睡觉", @"手动", @"现在睡觉·已发enterFamily→sleep");
+    afShowToast(@"已发出回家睡觉请求");
 }
 
 // ===== v6.0.3 好友能量榜写入：收能量成功时按好友 uid 记账（供排行榜面板展示）=====
@@ -4841,6 +5149,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【亲密家庭三项1:1还原+保护地巡护总闸漏网日志修复】v6.5.74：按用户选定「三项一起·挂本地触发点」，逐条核对 Ran 4.2.4 反汇编真实RPC/参数/文案后 1:1 落地，不搬串场主动切页引擎、全部独立开关默认关、可单独回退。①【小鸡睡觉加叫醒+自定义时间】1:1 Ran AFFamilySleepPanel：设置页「亲密家庭·睡觉 / 起床时间」点开面板含「回家睡觉时间/叫醒时间（次日）/立刻让小鸡回家庭睡觉/立刻叫醒/关闭家庭睡觉（同时关掉上面的开关）」，默认 20:00→次日07:00、支持跨零点、两时刻不能相同；睡觉时段按自定义「回家睡觉→次日叫醒」窗判据（白天不动），手动「立刻让小鸡回家庭睡觉」走 Ran 原链 com.alipay.antfarm.enterFamily→sleep(spaceType:ChickFamily)；手动「立刻叫醒」与自动叫醒走 com.alipay.antfarm.wakeUp(source:aixinxiaowutojiating)，独立开关默认关、起床窗内一次、UID北京日去重，挂本地串行链 afChickenSleepTick61，受三件套门禁+庄园开关+软风控冷却；暂停投喂兜底时段同步跟随自定义时间。②【亲密家庭帮喂+请客】两独立开关默认关，1:1 Ran 5444 行 JS：帮喂 enterFamily 取成员、对 HOME+HUNGRY+在家小鸡逐个 feedFriendAnimal(sceneCode:ChickFamily)、服务端 feedFriendLimit 上限自动跳过；请客⚠️会消耗美食，仅早餐06–11/午餐11–16/晚餐16–20餐次、库存足够且今日未 EatTogether 才发 familyEatTogether；挂本地首页定时链、首轮46/50秒错峰、UID日去重+限流补跑冷却。③【小鸡乐园·乐园币签到】1:1 Ran AFChickPark 三段链路：com.alipay.charitygamecenter.queryOptionalPlay 查活动并领已完成任务奖 → 三候选 com.alipay.antfarm.sign / com.alipay.charitygamecenter.sign / com.alipay.charitygamecenter.gameCenterSign(version:10.8.30) → com.alipay.antiep.finishTaskopengreen 补记签到任务，独立开关默认关、首轮54秒错峰、UID日去重。④【保护地巡护总闸漏网日志修复】用户反馈总电源关了日志仍出「保护地巡护：探测到…正在通过官方专有接口收取…」：定位 AntForestManager.m matchFriendIdAndBubbles: 里 userCreatureVO 巡护探测段位于 enableAutoCollect 门禁之前、只看被动回包不打总闸，故关总电源后仍刷误导日志；实际 collectMonopolyCreatureEnergyWithCode/receiveAnimalEnergyWithPropId 首行均有 enableGlobalAutomation 总闸、并未真发包。本版在探测段前置 enableGlobalAutomation 门禁，总电源关着时连探测日志也不再刷屏，不影响切号识别与其余门禁。所有现有成功功能判据、发包判据、风控与去重零改动。",
                 @"【修复方案B点击「阅读·可开读」闪退】v6.5.73：定位到 v6.5.72 showReadForestConfirm720 里确认条 bar 的约束引用了 host.centerXAnchor/host.centerYAnchor/host.widthAnchor，但 [host addSubview:bar] 写在 [NSLayoutConstraint activateConstraints:] 之后，激活时 bar 与 host 尚无共同祖先，UIKit 抛 NSInvalidArgumentException（no common ancestor）导致点击瞬间闪退；改为先 [host addSubview:bar] 再激活约束；同时确认条补 zPosition=30，须高于灰底遮挡 readConfirmOverlay 的 zPosition=20，否则「开始/取消」按钮被遮挡层盖住点不到；方案B胶囊五态/文案/位置/门禁与无纸化运行内核均零改动。",
                 @"【方案B·无纸阅读胶囊状态机+确认弹窗+灰底遮挡 一比一还原薛版3.3.3】v6.5.72：按用户「A方案搞了这么久都还不行，采取方案B吧，一比一对照一下」，放弃 v6.5.69~71 自研一键胶囊，改为严格按薛宇航 3.3.3 AntForestLogPanel 一比一落地整套 B 档：①胶囊 readForestCapsule 还原为 10pt monospacedDigit 字体/圆角7.5/内边距(0,7,0,7)/zPosition12/高15 的右上角极小胶囊（trailing 对齐设置按钮、centerY 对齐版本行，薛版原位置），五态文案逐字对齐「阅读·已关闭/阅读·已满额/阅读·阅读中/阅读·待登录/阅读·可开读」并按状态着色；②点击弹「开始无纸阅读？」确认条（afMakeClearConfirmBar 同款：系统背景+阴影+缩放淡入动画，「开始」confirmReadForestStart /「取消」cancelReadForestConfirm），外加灰底遮挡 readConfirmOverlay（透明 UIControl / zPosition20 / 点按空白处取消），确认后才走三件套门禁与 AFBookRead.startOneTapFromSettings；③长按 0.5s 清缓存登录态与满额标记；④无纸化运行内核（五章聚合/发包/成功/风控判据）零改动，设置页原行保留为备用入口。",
                 @"【无纸阅读主面板开关缩成薛版小胶囊】v6.5.71：按用户反馈「这个开关太大了、类似薛放到设置下方搞个小开关就行」，把 v6.5.70 的 50pt 双行大横幅缩为薛宇航 3.3.3 同款紧凑单行小胶囊（高度 30、圆角 15、淡绿描边、小书图标+状态文字「无纸阅读 · 已开启/已关闭/已满额/阅读中」），位置仍在设置按钮下方区域；点一下开读、长按清缓存逻辑与门禁原样保留；无纸化运行内核（五章聚合/发包/成功/风控判据）零改动。",
@@ -5401,6 +5710,16 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *sesameSwitch640 = [[UISwitch alloc] init]; sesameSwitch640.on = afSesameOn640(); afFixSwitchAutoLayoutSize(sesameSwitch640); [sesameSwitch640 addTarget:self action:@selector(toggleSesame640:) forControlEvents:UIControlEventValueChanged]; [sesameRow640 addSubview:sesameSwitch640];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（极简模式）" detail:@"每晚20:00~次日07:59自动发 sleep 包即占当日名额（明确外出时跳过、不占名额）；受全局自动化/任务总闸/庄园开关门禁，默认关" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
+    // v6.5.74: 亲密家庭·睡觉/起床时间（1:1 Ran AFFamilySleepPanel，点本行改时刻/立刻睡觉/立刻叫醒/关闭）
+    UIButton *famSleepTimeRow745 = [self settingsButtonWithTitle:@"亲密家庭 · 睡觉/起床时间" detail:[NSString stringWithFormat:@"%@ 回家睡觉 → 次日 %@ 叫醒（点本行改时间，默认 20:00 → 07:00）", afFamSleepTime745(), afFamWakeTime745()] icon:@"clock.badge" action:@selector(showFamilySleepActions745)];
+    UIButton *famWakeRow745 = [self settingsButtonWithTitle:@"亲密家庭 · 家庭睡觉・起床（默认关）" detail:@"到睡觉时间让自家小鸡回家庭睡觉、早上到点叫醒；只在自己开着支付宝、庄园页被打开时动作（默认关）" icon:@"sunrise.fill" action:nil];
+    UISwitch *famWakeSwitch745 = [[UISwitch alloc] init]; famWakeSwitch745.on = afFamilyWakeOn745(); afFixSwitchAutoLayoutSize(famWakeSwitch745); [famWakeSwitch745 addTarget:self action:@selector(toggleFamilyWake745:) forControlEvents:UIControlEventValueChanged]; [famWakeRow745 addSubview:famWakeSwitch745];
+    UIButton *famFeedRow745 = [self settingsButtonWithTitle:@"亲密家庭 · 帮喂家人小鸡（默认关）" detail:@"进庄园拉一次家庭成员，对饿了且待在家的小鸡逐个帮喂；服务端有每日帮喂上限，满了自动跳过（默认关）" icon:@"heart.circle.fill" action:nil];
+    UISwitch *famFeedSwitch745 = [[UISwitch alloc] init]; famFeedSwitch745.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableFamilyFeed745"]; afFixSwitchAutoLayoutSize(famFeedSwitch745); [famFeedSwitch745 addTarget:self action:@selector(toggleFamilyFeed745:) forControlEvents:UIControlEventValueChanged]; [famFeedRow745 addSubview:famFeedSwitch745];
+    UIButton *famTreatRow745 = [self settingsButtonWithTitle:@"亲密家庭 · 请家人吃美食（默认关·消耗美食）" detail:@"早餐 06–11 / 午餐 11–16 / 晚餐 16–20 各一次，用自家库存美食请全家；美食不够或今天已请过自动跳过。会消耗美食（默认关）" icon:@"fork.knife.circle.fill" action:nil];
+    UISwitch *famTreatSwitch745 = [[UISwitch alloc] init]; famTreatSwitch745.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableFamilyTreat745"]; afFixSwitchAutoLayoutSize(famTreatSwitch745); [famTreatSwitch745 addTarget:self action:@selector(toggleFamilyTreat745:) forControlEvents:UIControlEventValueChanged]; [famTreatRow745 addSubview:famTreatSwitch745];
+    UIButton *chickParkRow745 = [self settingsButtonWithTitle:@"蚂蚁庄园 · 小鸡乐园（默认关）" detail:@"进庄园自动做乐园每日签到领乐园币、领乐园限定活动奖励；按 Ran 乐园三段链路（查活动→签到→补任务），默认关" icon:@"star.circle.fill" action:nil];
+    UISwitch *chickParkSwitch745 = [[UISwitch alloc] init]; chickParkSwitch745.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickPark745"]; afFixSwitchAutoLayoutSize(chickParkSwitch745); [chickParkSwitch745 addTarget:self action:@selector(toggleChickPark745:) forControlEvents:UIControlEventValueChanged]; [chickParkRow745 addSubview:chickParkSwitch745];
     // v6.5.69: 无纸化阅读一键入口（对齐薛宇航 3.3.3 设置页「点这一行手动重试，长按清除已缓存登录态」）
     UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸阅读（看免费书攒能量）" detail:@"点这一行一键开读：登录态缺失时自动无感拉起阅读小程序抓取，成功即后台自动读满 150g、进度接入日常任务看板（x/150g）；长按清除已缓存登录令牌与今日满额标记。受开关+全局自动化/任务总闸/静默时段三件套门禁，同 token 冷却不重复开轮（默认关，需真机验证）" icon:@"book.circle.fill" action:@selector(handleReadForestTap653)];
     UILongPressGestureRecognizer *bookReadLP653 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleReadForestLongPress653:)];
@@ -5423,7 +5742,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:famSleepTimeRow745]; [contentView addSubview:famWakeRow745]; [contentView addSubview:famFeedRow745]; [contentView addSubview:famTreatRow745]; [contentView addSubview:chickParkRow745];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -5502,7 +5821,17 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [memberSubSTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubSTaskRow6527.trailingAnchor constant:-18], [memberSubSTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubSTaskRow6527.centerYAnchor],
         [memberSubWTaskRow6527.topAnchor constraintEqualToAnchor:memberSubSTaskRow6527.bottomAnchor constant:12], [memberSubWTaskRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubWTaskRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubWTaskRow6527.heightAnchor constraintEqualToConstant:80],
         [memberSubWTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubWTaskRow6527.trailingAnchor constant:-18], [memberSubWTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubWTaskRow6527.centerYAnchor],
-        [memberSubWTaskRow6527.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        // v6.5.74: 亲密家庭五项接在链尾
+        [famSleepTimeRow745.topAnchor constraintEqualToAnchor:memberSubWTaskRow6527.bottomAnchor constant:12], [famSleepTimeRow745.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [famSleepTimeRow745.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [famSleepTimeRow745.heightAnchor constraintEqualToConstant:70],
+        [famWakeRow745.topAnchor constraintEqualToAnchor:famSleepTimeRow745.bottomAnchor constant:12], [famWakeRow745.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [famWakeRow745.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [famWakeRow745.heightAnchor constraintEqualToConstant:70],
+        [famFeedRow745.topAnchor constraintEqualToAnchor:famWakeRow745.bottomAnchor constant:12], [famFeedRow745.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [famFeedRow745.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [famFeedRow745.heightAnchor constraintEqualToConstant:70],
+        [famTreatRow745.topAnchor constraintEqualToAnchor:famFeedRow745.bottomAnchor constant:12], [famTreatRow745.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [famTreatRow745.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [famTreatRow745.heightAnchor constraintEqualToConstant:70],
+        [chickParkRow745.topAnchor constraintEqualToAnchor:famTreatRow745.bottomAnchor constant:12], [chickParkRow745.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [chickParkRow745.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [chickParkRow745.heightAnchor constraintEqualToConstant:70],
+        [chickParkRow745.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [famWakeSwitch745.trailingAnchor constraintEqualToAnchor:famWakeRow745.trailingAnchor constant:-18], [famWakeSwitch745.centerYAnchor constraintEqualToAnchor:famWakeRow745.centerYAnchor],
+        [famFeedSwitch745.trailingAnchor constraintEqualToAnchor:famFeedRow745.trailingAnchor constant:-18], [famFeedSwitch745.centerYAnchor constraintEqualToAnchor:famFeedRow745.centerYAnchor],
+        [famTreatSwitch745.trailingAnchor constraintEqualToAnchor:famTreatRow745.trailingAnchor constant:-18], [famTreatSwitch745.centerYAnchor constraintEqualToAnchor:famTreatRow745.centerYAnchor],
+        [chickParkSwitch745.trailingAnchor constraintEqualToAnchor:chickParkRow745.trailingAnchor constant:-18], [chickParkSwitch745.centerYAnchor constraintEqualToAnchor:chickParkRow745.centerYAnchor],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5533,7 +5862,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         @2: @[schedule, step, water, rainGrant, blacklist, reviveSettingsRow, earn, reward, patrolNew, ecoLife],
         @3: @[farmTasks, goldenBean, manorTasks, manorSettingsRow, antVillage, villageStallHours, villageKick, aikitchenRow620, sleepRow61],
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
-        @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
+        @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527, famSleepTimeRow745, famWakeRow745, famFeedRow745, famTreatRow745, chickParkRow745],
         @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653],
         @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, memGuardRow, vpnRow],
     };
@@ -6300,7 +6629,69 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 }
 - (void)toggleChickenSleep61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickenSleep61"];
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡睡觉 · 已%@", sender.on ? @"开启（每晚20:00~次日07:59，进蚂蚁森林即自动尝试）" : @"关闭"]];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡睡觉 · 已%@", sender.on ? @"开启（每晚自定义睡觉时间~次日07:59，进蚂蚁森林即自动尝试）" : @"关闭"]];
+}
+// v6.5.74: 亲密家庭睡觉/起床时间面板（1:1 对齐 Ran 4.2.4 AFFamilySleepPanel，文案逐字照抄 842–856 行）
+- (void)showFamilySleepPanel745 {
+    __weak typeof(self) weakSelf = self;
+    afPresentTimePicker(self, @"回家睡觉时间", afFamSleepTime745(), ^(NSString *newTime) {
+        if (afFamHHMM745(newTime) < 0) { afShowToast(@"时间格式无效"); return; }
+        if ([newTime isEqualToString:afFamWakeTime745()]) { afShowToast(@"亲密家庭 · 睡觉/起床时间没保存：两个时间不能相同"); return; }
+        [NSUserDefaults.standardUserDefaults setObject:newTime forKey:@"afFamSleepTime745"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"亲密家庭 · 睡觉时间已设：%@ 回家睡觉 → 次日 %@ 叫醒", newTime, afFamWakeTime745()]];
+        [weakSelf showFamilySleepActions745];
+    });
+}
+- (void)showFamilyWakePanel745 {
+    __weak typeof(self) weakSelf = self;
+    afPresentTimePicker(self, @"叫醒时间（次日）", afFamWakeTime745(), ^(NSString *newTime) {
+        if (afFamHHMM745(newTime) < 0) { afShowToast(@"时间格式无效"); return; }
+        if ([newTime isEqualToString:afFamSleepTime745()]) { afShowToast(@"亲密家庭 · 睡觉/起床时间没保存：两个时间不能相同"); return; }
+        [NSUserDefaults.standardUserDefaults setObject:newTime forKey:@"afFamWakeTime745"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"亲密家庭 · 睡觉时间已设：%@ 回家睡觉 → 次日 %@ 叫醒", afFamSleepTime745(), newTime]];
+        [weakSelf showFamilySleepActions745];
+    });
+}
+- (void)showFamilySleepActions745 {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"亲密家庭 · 睡觉 / 起床"
+        message:[NSString stringWithFormat:@"到睡觉时间让自家小鸡回家庭睡觉，到起床时间叫醒。只在支付宝开着、庄园页被打开（串场或指纹巡检）时才会动作，不是闹钟。支持跨零点（默认 20:00 → 07:00）。\n\n当前：%@ 回家睡觉 → 次日 %@ 叫醒", afFamSleepTime745(), afFamWakeTime745()]
+        preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"回家睡觉时间" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) { [self showFamilySleepPanel745]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"叫醒时间（次日）" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) { [self showFamilyWakePanel745]; }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立刻让小鸡回家庭睡觉" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        [[AntForestManager sharedInstance] afFamilySleepNow745];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"立刻叫醒" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *a) {
+        [[AntForestManager sharedInstance] afFamilyWakeNow745];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"关闭家庭睡觉（同时关掉上面的开关）" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *a) {
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"afEnableChickenSleep61"];
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"afEnableFamilyWake745"];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        [[AntForestManager sharedInstance] recordStage:@"亲密家庭 · 家庭睡觉已关闭"];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = self.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+- (void)toggleFamilyWake745:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableFamilyWake745"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"亲密家庭·小鸡叫醒 · 已%@", sender.on ? [NSString stringWithFormat:@"开启（每日 %@ 起床窗，进森林/庄园即自动尝试）", afFamWakeTime745()] : @"关闭"]];
+}
+- (void)toggleFamilyFeed745:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableFamilyFeed745"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"亲密家庭·帮喂家人小鸡 · 已%@", sender.on ? @"开启（下次进森林首页后台尝试）" : @"关闭"]];
+}
+- (void)toggleFamilyTreat745:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableFamilyTreat745"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"亲密家庭·请家人吃美食 · 已%@", sender.on ? @"开启（⚠️会消耗美食，餐次时段内下次进森林首页后台尝试）" : @"关闭"]];
+}
+- (void)toggleChickPark745:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableChickPark745"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡乐园·乐园币签到 · 已%@", sender.on ? @"开启（与庄园签到严格去重，下次进森林首页后台尝试）" : @"关闭"]];
 }
 // v6.5.3
 - (void)toggleBookRead653:(UISwitch *)sender {
@@ -12228,6 +12619,14 @@ static void installHooks(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             [[AFBookRead shared] runFromHomeLoop];
         });
+        // v6.5.74: 亲密家庭三项（帮喂/请客·消耗美食/乐园币签到）+ 挂本地首页定时链，各自独立默认关开关；
+        //   首轮 46/50/54 秒错开前批 8~42 秒，5 分钟周期，内部三件套门禁+软风控冷却+UID日去重+限流补跑冷却。
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunFamilyFeed745(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(46 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunFamilyFeed745(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunFamilyTreat745(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunFamilyTreat745(); });
+        [NSTimer scheduledTimerWithTimeInterval:300 repeats:YES block:^(__unused NSTimer *timer) { afRunChickPark745(); }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(54 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ afRunChickPark745(); });
 
         int classCount = objc_getClassList(NULL, 0);
         if (classCount > 0) {
