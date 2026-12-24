@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.63"
+#define AF_VERSION_TAG  @"v6.5.64"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4832,6 +4832,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【无纸化重复跑修复+全局总闸补齐漏网功能】v6.5.64：①【无纸化不再重复开轮/刷屏】针对系统故障期日志每 20~30 秒重复出现「从页面请求头里发现 token / 页面自带 token（JWT 形态），直接接管」并每次重新走一轮的问题：AFBookRead 新增同一张 token 的轮次冷却（本轮结束后 10 分钟内，页面重复交来的同一张 token 不再重开 startWithAuthCode，也不重复打印接管日志；换新 token 立即放行，30 分钟定时器 runFromHomeLoop 不受影响）与同 token 嗅探节流（120 秒），并在轮次结束时复位 v6.5.63「页面 token 已信任」标记、避免旧 token 长期被当新 token 跳过校验；gBRRunning 并发互斥不变。②【全局自动化总闸补齐】按核查结果堵住未受全局总闸约束的被动路径：统一发包出口 safeFlushBridge 增加总开关门禁；自动复活（入队/发送/好友扫描/回包）、1V1 能量挑战（自动开启与领奖）、神奇海洋（清理/好友海域/海洋能量/任务回包）、能量雨（后台轮次/回包/页面入口）、打地鼠、光盘绿色打卡、气泡与巡护动物能量收取、好友浇水发送、庄园/农场/游戏奖励等响应处理器均补 enableGlobalAutomation 门禁，总闸关闭后被动回包不再触发任何发包；步数模拟仍按原设计仅由自身开关控制、不受总闸约束。纯门禁收紧，不动任何发包判据/成功判据/风控与去重。",
                 @"【无纸化阅读进度接入看板+页面 token 免重复探测】v6.5.63：①【看板具体进度】无纸化阅读的 0~150g 进度接入日常任务看板——AntForestManager 新增 afRecordModuleProgress6550:done:total: 外部写入口（复用按 UID+日期隔离的进度字典与旧回包不回退保护），AFBookRead 在首查、每5章查询与满额判定处用服务端回包的 current/total 写入 BOOKREAD 模块；看板「无纸化阅读」由原来的三态（关闭/待跑/✓）改为可显示具体 x/y（如 5/150），done>=total 或出现满额/完成日志则显示 ✓。纯展示记账，不动发包判据、成功判据、门禁与风控。②【页面 token 免重复探测】页面请求头抓到并已信任的 JWT 交给 runLoop 后，原来还会再串行打一轮 /authorization + /user/forestPro + /user/info 校验，网络慢时白等 20~40 秒（日志里「页面自带 token…直接接管」到「用上次抓到的 token 继续」之间的空档）；现对「页面/网关刚交来且指纹一致」的同一张 token 跳过这轮重复探测直接开读，缓存里翻出来的旧 token 仍照常校验，缓存 token 失效时仍按原逻辑本轮不动。",
                 @"【修复跳过版汇总日志误判看板已完成】v6.5.60：修复「芭芭农场任务 0/4 项完成、其余 4 项需手动交互已跳过，但日常任务状态已打勾」——根因是 afDailyFullPhrases6543 的完成标志只按前缀「当前有效肥料任务已全部完成」子串匹配，而跳过版汇总日志「芭芭农场：当前有效肥料任务已全部完成（已完成 0/4 项，其余 4 项需手动交互已跳过）」同样含该前缀，导致仅做 0 项也置 #full。① afMarkRoutineModuleDoneFromStage 对含「需手动交互已跳过」的跳过版汇总日志不再置 #full（仅保留已跑标记，看板按进度字典显示部分 x/y 或待跑）；② 新增 afReconcileSkippedFull660，在看板读取完成集合的单一出口对当天已误置的 #full 做一次性纠偏清除（仅当该模块当天无不带跳过尾缀的真实完成日志支撑时清除，按 UID+日期隔离仅执行一次），兼容升级前已产生的错误标记；③ 覆盖同类模板（蚂蚁庄园/金豆夺宝/神奇海洋/通用活力值等所有「当前有效…已全部完成（…其余 N 项需手动交互已跳过）」）；纯展示记账，不动日志正文、发包判据、成功判据、门禁、去重与风控。",
                 @"【修复捐步成功看板不更新+公益捐赠与会员积分日志分类归位】v6.5.59：① 捐步成功但日常任务状态仍显示待跑——根因是 JS 的 done() 用空 MEMO 覆盖了成功回调写入的 memo，回读日志只剩「领奖1 · 无明细」，而看板 #full 判据只认「捐步成功」/「今日已捐步(成功)」，匹配不到；现成功回读日志统一输出与 #full 判据对齐的明确成功短语（捐蛋成功·已核实/捐步成功），并在 afDonateMarkDone658 成功时同步置看板「捐蛋/捐步」#full 完成态、打开看板时按原生成功标记回填升级前已成功的记录，纯展示记账；② 日志分类归位——afLogCategoryForText 补「公益捐赠/捐蛋/捐步/捐赠/会员积分」归「任务」类（此前捐蛋捐步全落「系统」，与日常任务看板 15 项不一致）、补「排行榜」归「森林」类（「排行榜：已切换到森友榜」此前落「系统」）；仅改日志文案与日志归类，不动任何发包判据、成功判据、门禁、去重与风控。",
@@ -10312,7 +10313,8 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     
     // 第一优先级：能量雨快速判定并彻底返回，绝不执行任何森林首页、巡护、寻宝逻辑
     if (isEnergyRain(url, self)) {
-        if (manager.enableAutoRain) {
+        if (manager.enableGlobalAutomation && manager.enableAutoRain) { // v6.5.64: 总闸门禁
+
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 installEnergyRainCollector(self);
             });

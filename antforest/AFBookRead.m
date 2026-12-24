@@ -59,6 +59,14 @@ static NSString *gBRPageBase = nil;
 static BOOL gBRTokenFromPage = NO;
 // v6.5.63: 页面/网关刚交来并已信任的那张 token，供 runLoop 跳过重复的 tokenValid 探测（只对指纹一致的同一张生效）
 static NSString *gBRTrustedToken = nil;
+// v6.5.64: 同一张 token 的轮次冷却。本轮一结束（尤其“连续 8 次没涨/接口失败”早退）就记 10 分钟，
+//   期间页面每 20 秒重复交来的同一张 token 不再重开一轮，避免“每轮重新发包 + 日志刷屏”；
+//   换新 token 立即放行，30 分钟定时器走 runFromHomeLoop 不受此冷却影响。
+static NSString *gBRRoundCoolToken = nil;
+static NSTimeInterval gBRRoundCoolUntil = 0;
+// v6.5.64: 同一张 token 的嗅探日志/接管节流（120 秒），避免页面自带 token 每 20 秒刷屏
+static NSString *gBRSniffToken = nil;
+static NSTimeInterval gBRSniffTokenAt = 0;
 static NSTimeInterval gBRWatchStartedAt = 0;
 static BOOL gBRStartedForPage = NO;
 static NSInteger gBRAuthMissCount = 0;
@@ -300,7 +308,16 @@ static void BRRecordProgressToBoard(NSInteger current, NSInteger total) {
         @try {
             [self runLoopWithAuthCode:authCode];
         } @finally {
-            @synchronized (self) { gBRRunning = NO; }
+            @synchronized (self) {
+                gBRRunning = NO;
+                // v6.5.64: 本轮结束后对同一张 token 冷却 10 分钟，挡住页面每 20 秒请求反复重开新一轮
+                NSString *curTok = [self cachedToken];
+                gBRRoundCoolToken = [curTok copy];
+                gBRRoundCoolUntil = [[NSDate date] timeIntervalSince1970] + 600.0;
+                // v6.5.63 的“页面 token 已信任”只消费一次，避免长期残留把旧 token 当新 token 跳过校验
+                gBRTokenFromPage = NO;
+                gBRTrustedToken = nil;
+            }
         }
     });
 }
@@ -486,6 +503,8 @@ static void BRRecordProgressToBoard(NSInteger current, NSInteger total) {
 
 - (void)startWithToken:(NSString *)token {
     if (!token.length) return;
+    NSTimeInterval nowStart = [NSDate date].timeIntervalSince1970;
+    if ([token isEqualToString:gBRRoundCoolToken ?: @""] && nowStart < gBRRoundCoolUntil) return; // v6.5.64: 同一张 token 冷却中不重开
     [self saveToken:token];
     gBRTokenFromPage = YES;
     gBRTrustedToken = [token copy];   // v6.5.63: 标记为已信任 token，runLoop 不再重复探测
@@ -627,6 +646,10 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         NSTimeInterval now = [NSDate date].timeIntervalSince1970;
         if (now - lastAt < 20) return NO;
         lastAt = now;
+        // v6.5.64: 同一张 token 已在冷却/已处理过，120 秒内不再打印“发现 token/直接接管”也不再触发 startWithToken
+        if ([token isEqualToString:gBRSniffToken ?: @""] && now - gBRSniffTokenAt < 120.0) return NO;
+        gBRSniffToken = [token copy];
+        gBRSniffTokenAt = now;
         AFBookRead *self_ = [AFBookRead shared];
         if (!self_.enabled) return NO;
         BRLog([NSString stringWithFormat:@"无纸化阅读 · 从页面请求头里发现 token（长度 %lu，开头 %@…）",
@@ -635,6 +658,8 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         // 老逻辑死在"探针三个接口都不通"上，页面明明登录着也被判无效，只能干等。
         BOOL jwt = token.length > 60 && [[token componentsSeparatedByString:@"."] count] >= 3;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+            NSTimeInterval nowTry = [NSDate date].timeIntervalSince1970;
+            if ([token isEqualToString:gBRRoundCoolToken ?: @""] && nowTry < gBRRoundCoolUntil) return; // v6.5.64: 本轮冷却中，不重开也不刷“直接接管”
             if (jwt || [self_ tokenValid:token]) {
                 [self_ saveToken:token];
                 BRLog(jwt ? @"无纸化阅读 · 页面自带 token（JWT 形态），直接接管，不再等探针"

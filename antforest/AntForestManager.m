@@ -1232,6 +1232,10 @@ static NSInteger reviveDailyCount(void) {
 }
 
 - (void)reviveSendNext {
+    if (!self.enableGlobalAutomation) {
+        if (reviveRunning) [self reviveStopWithReason:@"全局自动化已关闭"];
+        return;
+    }
     if (!isWithinReviveHours() || isForestFriendRestricted()) {
         reviveRunning = NO;
         reviveCurrentUserId = nil;
@@ -1311,6 +1315,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
 
 // 对齐 Sesame-GR：通过 fillUserRobFlag 批量探测全量好友的 canProtectBubble（防风控降频：冷却 2 小时、每日最多 3 次、单次最多 80 人、每批 1.8~2.5s 随机抖动）
 - (void)scanFriendsForReviveViaRobFlag {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoRevive || !isWithinReviveHours() || isForestFriendRestricted() || !self.jsBridge) return;
     if (reviveDailyCount() >= reviveDailyLimit()) return;
     static NSTimeInterval sLastReviveRobFlagScanTime = 0;
@@ -1363,6 +1368,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
 }
 
 - (void)queueAutoReviveForUser:(NSString *)userId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸关闭不入队
     if (!isWithinReviveHours() || isForestFriendRestricted()) return;
     if (!self.enableAutoRevive || !userId.length || [userId isEqualToString:self.myUserId]) return;
     NSInteger count = reviveDailyCount();
@@ -1385,6 +1391,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
 }
 
 - (void)handleAutoReviveResponse:(id)args {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!reviveRunning || ![args isKindOfClass:NSDictionary.class]) return;
     NSDictionary *dict = (NSDictionary *)args;
     NSDictionary *resData = [dict[@"resData"] isKindOfClass:NSDictionary.class] ? dict[@"resData"] : dict;
@@ -1501,6 +1508,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
 }
 
 - (void)waterSendRPC:(NSString *)operation body:(NSDictionary *)body {
+    if (!self.enableGlobalAutomation) { [self waterStopWithReason:@"全局自动化已关闭"]; return; } // v6.5.64: 总闸门禁
     if (!self.jsBridge) { [self waterStopWithReason:@"H5 Bridge 未连接"]; return; }
     NSString *timestamp = [NSString stringWithFormat:@"%ld", (long)(NSDate.date.timeIntervalSince1970 * 1000)];
     NSString *callback = [NSString stringWithFormat:@"water_%@.%@", timestamp, [AntForestManager getNumberRandom:12]];
@@ -2588,6 +2596,7 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
 }
 
 -(void)queryUsingCreatureInfo {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.jsBridge) return;
     // 若今日巡护动物能量已确认收取，跳过轮询，避免无意义的网络开销
     if ([self isAnimalEnergyCollectedTodayForCode:nil name:nil]) return;
@@ -2608,6 +2617,7 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
 }
 
 -(void)collectMonopolyCreatureEnergyWithCode:(NSString *)creatureCode shortDay:(NSString *)shortDay energy:(NSInteger)energy name:(NSString *)name {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.jsBridge) return;
     NSString *code = creatureCode.length ? creatureCode : @"hongshandongwuyuan#dani";
     NSString *aName = name.length ? name : @"巡护伙伴";
@@ -2652,6 +2662,7 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
 }
 
 -(void)receiveAnimalEnergyWithPropId:(NSString *)propId propType:(NSString *)propType animalId:(NSString *)animalId energy:(NSInteger)energy name:(NSString *)name isCollected:(BOOL)isCollected {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if ((!self.enableAutoCollect && !self.enableSelfCollect && !self.enableAutoPatrolNew) || !self.jsBridge) return;
     NSString *pType = propType ?: @"";
     NSString *aId = animalId ?: @"";
@@ -2805,6 +2816,7 @@ static void rpcQueueEnqueue(id bridge, NSString *msg, NSString *url) {
 }
 
 - (void)safeFlushBridge:(id)bridge message:(NSString *)msg url:(NSString *)url {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 统一发包出口总闸——全局自动化关闭时一律不发包（堵住被动回包/后台回调绕过总闸）
     if (!bridge || !msg.length) return;
     void (^doFlush)(void) = ^{
         id targetBridge = bridge;
@@ -2879,6 +2891,7 @@ static NSTimeInterval lastMyBubblesQueryTime = 0;
 
 //收集能量球
 -(void)collectBubbles:(NSString*)uid bubblesId:(NSString*)bids {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁（被动回包触发的收取也拦住）
     NSString *userId = [uid isKindOfClass:NSString.class] ? uid : [uid description];
     NSString *bubbleIds = [bids isKindOfClass:NSString.class] ? bids : [bids description];
     if (!self.enableAutoCollect || !userId.length || !bubbleIds.length) return;
@@ -2969,6 +2982,7 @@ static NSTimeInterval sOceanRiskCooldownUntil = 0;
 static NSTimeInterval sLastOceanSweepTime = 0;
 
 -(void)cleanMyOceanThoroughly {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!isWithinTaskActiveHours()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -2980,6 +2994,7 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 // 神奇海洋持续监控（独立于每日一次性任务，与收能量/蚂蚁庄园照看同级）：
 // 定期清理自己海域新刷出的垃圾、收取成熟海洋能量球与惊喜拼图，并在未达每日 20 位上限前错峰清理好友海域（无垃圾/无能量球时全程静默零日志）
 -(void)runOceanBackgroundMonitor {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableCleanOcean || !isWithinTaskActiveHours() || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (now < sOceanRiskCooldownUntil) return;
@@ -3022,6 +3037,7 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 
 //清理自己的海域
 -(void)cleanMyOcean{
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!isWithinTaskActiveHours()) return;
     NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
     if (!selfUid.length) return;
@@ -3043,6 +3059,7 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 
 //清理朋友的海域（对齐 Sesame-GR：先 queryFriendPage 再 cleanFriendOcean）
 -(void)cleanFriendsOcean:(NSString*)uid{
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!isWithinTaskActiveHours()) return;
     if (!uid.length) return;
     self.lastCleanedOceanUserId = uid;
@@ -3069,6 +3086,7 @@ static NSTimeInterval sLastOceanSweepTime = 0;
 }
 
 -(void)queryOceanFriendList {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!isWithinTaskActiveHours()) {
         static NSTimeInterval sLastSilentOceanLog = 0;
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -4337,6 +4355,7 @@ static NSTimeInterval sLastOceanSeaAreaDetailTime = 0;
 }
 
 -(void)handleOceanQuizAndCombineResponse:(id)args respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (![args isKindOfClass:NSDictionary.class]) return;
     NSDictionary *data = [args[@"resData"] isKindOfClass:NSDictionary.class] ? args[@"resData"] : args;
     if (![data isKindOfClass:NSDictionary.class]) return;
@@ -4690,6 +4709,7 @@ static NSInteger sPendingEnergyRainSum = 0;
 static NSString *sPendingEnergyRainGrantName = nil;
 
 -(void)runBackgroundEnergyRainWithForce:(BOOL)force {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoRain || !isWithinTaskActiveHours()) return;
     if (afSoftRiskCooling60() && !force) return; // v6.0.0: 软降温期跳过能量雨后台轮次
 
@@ -4711,6 +4731,7 @@ static NSString *sPendingEnergyRainGrantName = nil;
 }
 
 -(void)handleEnergyRainRpcResponse:(id)args respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoRain || ![args isKindOfClass:NSDictionary.class]) return;
     NSDictionary *data = [args[@"resData"] isKindOfClass:NSDictionary.class] ? args[@"resData"] : args;
     if (![data isKindOfClass:NSDictionary.class]) return;
@@ -4869,6 +4890,7 @@ static BOOL sWhackMoleSettlePending = NO;
 static BOOL sWhackMoleInProgress = NO;
 
 -(void)runBackgroundWhackMoleWithForce:(BOOL)force {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoEarn || !isWithinTaskActiveHours()) return;
     if (afSoftRiskCooling60() && !force) return; // v6.0.0: 软降温期跳过打地鼠后台轮次
 
@@ -4891,6 +4913,7 @@ static BOOL sWhackMoleInProgress = NO;
 }
 
 -(void)handleWhackMoleRpcResponse:(id)args respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoEarn || ![args isKindOfClass:NSDictionary.class]) return;
     NSDictionary *data = [args[@"resData"] isKindOfClass:NSDictionary.class] ? args[@"resData"] : args;
     if (![data isKindOfClass:NSDictionary.class]) return;
@@ -5080,6 +5103,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
 }
 
 -(void)runBackgroundEcoLifeWithForce:(BOOL)force {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoEcoLife || !isWithinTaskActiveHours() || isForestFriendRestricted()) return;
     PSDJsBridge *bridge = self.jsBridge;
     if (!bridge) return;
@@ -5109,6 +5133,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
 }
 
 -(void)handleEcoLifeRpcResponse:(id)args respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (![args isKindOfClass:NSDictionary.class]) return;
     NSDictionary *resData = [args[@"resData"] isKindOfClass:NSDictionary.class] ? args[@"resData"] : args;
     if (![resData isKindOfClass:NSDictionary.class]) return;
@@ -5552,6 +5577,7 @@ static NSDictionary *afFindNestedDictForKey(id obj, NSString *targetKey, int dep
 }
 
 -(void)handleGameCenterExtrasResponse:(NSDictionary *)dict respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (![dict isKindOfClass:NSDictionary.class]) return;
     NSTimeInterval nowGc = [[NSDate date] timeIntervalSince1970];
     BOOL isOrchard = [respId containsString:@"_ORCHARD_"] ||
@@ -5726,6 +5752,7 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
 }
 
 -(void)handlePvpRewardResponse:(NSDictionary *)resData {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁（被动回包不再自动开启/领奖）
     if (!self.enableAutoRewardTasks || ![resData isKindOfClass:NSDictionary.class]) return;
     // A. receivePvpRewards 回包：记录领取到的 1V1 奖励
     NSArray *receivedRewards = [resData[@"receivedRewards"] isKindOfClass:NSArray.class] ? resData[@"receivedRewards"] : nil;
@@ -6582,6 +6609,7 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
 }
 
 -(void)handleGameComponentPrizeResponse:(NSDictionary *)dict respId:(NSString *)respId {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (![dict isKindOfClass:NSDictionary.class]) return;
     PSDJsBridge *bridge = self.farmBridge ?: self.rewardTaskBridge ?: self.jsBridge;
     if (!bridge) return;
@@ -11672,6 +11700,7 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 }
 
 - (void)handleManorResponse:(NSDictionary *)dict {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (!self.enableAutoManor) return;
     if (![dict isKindOfClass:NSDictionary.class]) return;
     
@@ -14669,6 +14698,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
 }
 
 - (void)handleFarmResponse:(NSDictionary *)dict {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     if (![dict isKindOfClass:NSDictionary.class]) return;
     @try {
         initDailyTaskCache();
@@ -16904,7 +16934,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                             double delaySec = 1.2 + batchIndex * 1.5;
                             batchIndex++;
                             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delaySec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                                if (!self.enableCleanOcean || [[NSUserDefaults standardUserDefaults] boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) return;
+                                if (!self.enableGlobalAutomation || !self.enableCleanOcean || [[NSUserDefaults standardUserDefaults] boolForKey:afStatsScopedKey(@"oceanLimitReachedToday")]) return;
                                 if ([[NSDate date] timeIntervalSince1970] < sOceanRiskCooldownUntil) return;
                                 NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
                                 NSString *rn = [AntForestManager getNumberRandom:15];
@@ -17020,11 +17050,11 @@ static NSString *sAFLogLoadedScope6545 = nil;
             }
             // 在 PK 隔离拦截之前先提取两项安全数据（绝不污染 friendsRank 或 PK 视图）：
             // 1) 每日 1V1 能量挑战奖励检测与自动领取 (queryPvpHomeInfo / energyPvpInfo / receivedRewards)
-            if (self.enableAutoRewardTasks && (resData[@"receivedRewards"] != nil || resData[@"currentEnergyPvpBattleRecord"] != nil || resData[@"previousEnergyPvpBattleRecord"] != nil || resData[@"energyPvpInfo"] != nil || resData[@"combineHandlerVOMap"][@"energyPvpInfo"] != nil || resData[@"waitToReceiveRewardCount"] != nil)) {
+            if (self.enableGlobalAutomation && self.enableAutoRewardTasks && (resData[@"receivedRewards"] != nil || resData[@"currentEnergyPvpBattleRecord"] != nil || resData[@"previousEnergyPvpBattleRecord"] != nil || resData[@"energyPvpInfo"] != nil || resData[@"combineHandlerVOMap"][@"energyPvpInfo"] != nil || resData[@"waitToReceiveRewardCount"] != nil)) {
                 [self handlePvpRewardResponse:resData];
             }
             // 2) fillUserRobFlag 回包中的 canProtectBubble 复活检测（即使 transformResponseData 剥离 responseId 也能精准命中）
-            if (self.enableAutoRevive && isWithinReviveHours() && reviveDailyCount() < reviveDailyLimit()) {
+            if (self.enableGlobalAutomation && self.enableAutoRevive && isWithinReviveHours() && reviveDailyCount() < reviveDailyLimit()) {
                 NSArray *robFlagRank = [resData[@"friendRanking"] isKindOfClass:NSArray.class] ? resData[@"friendRanking"] : nil;
                 if (robFlagRank.count && !resData[@"pkRanking"] && !resData[@"pkDatas"] && !resData[@"energyChallengeRank"]) {
                     for (id rfObj in robFlagRank) {
@@ -17087,7 +17117,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                                     !resData[@"taskInfoList"] && !resData[@"antOceanTaskVOList"] && !resData[@"subFarmVO"] && !resData[@"farmVO"] &&
                                                     !resData[@"seaAreaVOs"] && !resData[@"moleInfo"] && !resData[@"difficultyInfo"] && !resData[@"waterLimit"] &&
                                                     !dict[@"contactsDicArray"] && (resData[@"resultCode"] != nil || resData[@"success"] != nil))));
-            if (isReviveResp) {
+            if (self.enableGlobalAutomation && isReviveResp) {
                 [self handleAutoReviveResponse:args];
             }
             BOOL isRainPayload = [respId containsString:@"rpc_rain_"] ||
@@ -17096,13 +17126,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                  (sEnergyRainSettlePending && !resData[@"bubbles"] && !resData[@"taskInfoList"] && !resData[@"friendRanking"] && !resData[@"moleInfo"] && !resData[@"difficultyInfo"] && (resData[@"resultCode"] != nil || resData[@"success"] != nil)) ||
                                  (sEnergyRainGrantListPending && resData[@"grantInfos"] != nil) ||
                                  (sEnergyRainGrantPending && !resData[@"bubbles"] && !resData[@"taskInfoList"] && !resData[@"friendRanking"]);
-            if (isRainPayload) {
+            if (self.enableGlobalAutomation && isRainPayload) {
                 [self handleEnergyRainRpcResponse:dict respId:respId];
             }
             BOOL isMolePayload = [respId containsString:@"rpc_mole_"] ||
                                  (sWhackMoleStartPending && (resData[@"moleInfo"] != nil || resData[@"canPlayMore"] != nil || [opType containsString:@"WhackMole"])) ||
                                  (sWhackMoleSettlePending && (resData[@"totalEnergy"] != nil || resData[@"canPlayMore"] != nil));
-            if (isMolePayload) {
+            if (self.enableGlobalAutomation && isMolePayload) {
                 [self handleWhackMoleRpcResponse:dict respId:respId];
             }
             NSDictionary *ecoInnerData = [resData[@"data"] isKindOfClass:NSDictionary.class] ? resData[@"data"] : nil;
@@ -17116,7 +17146,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                                              (sEcoLifeDishQueryPending && ecoInnerData[@"status"] != nil) ||
                                                              (sEcoLifeDishTickPending && ecoInnerData[@"toastMsg"] != nil))) ||
                                     (isEcoLifeUploadOrTickPending && !resData[@"bubbles"] && !resData[@"taskInfoList"] && !resData[@"friendRanking"] && !resData[@"moleInfo"] && !resData[@"difficultyInfo"] && (resData[@"resultCode"] != nil || resData[@"success"] != nil));
-            if (isEcoLifePayload) {
+            if (self.enableGlobalAutomation && isEcoLifePayload) {
                 [self handleEcoLifeRpcResponse:dict respId:respId];
             }
             BOOL isOceanQuizOrCombinePayload = [respId containsString:@"rpc_ocean_home_"] || [respId containsString:@"rpc_ocean_quiz_"] || [respId containsString:@"rpc_ocean_misc_"] || [respId containsString:@"rpc_ocean_seaarea_"] || [respId containsString:@"rpc_ocean_combine_"] || [respId containsString:@"rpc_ocean_extra_"] || [respId containsString:@"rpc_ocean_repair_"] ||
@@ -17130,7 +17160,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                                resData[@"fishDetailVO"] != nil ||
                                                resData[@"cleanRewardVOS"] != nil ||
                                                resData[@"surpriseRewardVOS"] != nil;
-            if (isOceanQuizOrCombinePayload) {
+            if (self.enableGlobalAutomation && isOceanQuizOrCombinePayload) {
                 [self handleOceanQuizAndCombineResponse:dict respId:respId];
             }
             NSTimeInterval nowRoute = [[NSDate date] timeIntervalSince1970];
@@ -17243,7 +17273,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                           [opType containsString:@"gamecenter.queryRecommendGames"] ||
                                           resData[@"taskModule"] != nil ||
                                           resData[@"todayRecommendVO"] != nil;
-            if (isGameCenterExtrasResp) {
+            if (self.enableGlobalAutomation && isGameCenterExtrasResp) {
                 [self handleGameCenterExtrasResponse:dict respId:respId];
             }
             NSArray *taskInfoList = [resData[@"taskInfoList"] isKindOfClass:NSArray.class] ? resData[@"taskInfoList"] : ([dict[@"taskInfoList"] isKindOfClass:NSArray.class] ? dict[@"taskInfoList"] : nil);
@@ -17947,7 +17977,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                 if (revivable > 0) {
                     [self recordStage:[NSString stringWithFormat:@"复活 · 排行榜扫描发现 %lu 位好友有待复活过期能量(+5g)", (unsigned long)revivable]];
                 }
-                if (self.enableAutoRevive) {
+                if (self.enableGlobalAutomation && self.enableAutoRevive) {
                     for(NSDictionary *dictRank in rankArr) {
                         NSString *userId = [AntForestManager extractUserIdFromDictionary:dictRank];
                         if (!userId.length) continue;
@@ -18005,7 +18035,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                 for(NSDictionary *dictTotalRank in rankTotalArr) {
                     NSString *userId = [AntForestManager extractUserIdFromDictionary:dictTotalRank];
                     if (!userId.length) continue;
-                    if (self.enableAutoRevive && canReviveFriendBubble(dictTotalRank)) {
+                    if (self.enableGlobalAutomation && self.enableAutoRevive && canReviveFriendBubble(dictTotalRank)) {
                         [self queueAutoReviveForUser:userId];
                     }
                     NSString *rank = [dictTotalRank objectForKey:@"rank"];
@@ -19710,6 +19740,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 }
 
 - (void)sendPvpAutoEnableIfNeeded:(NSDictionary *)resData pvpInfo:(NSDictionary *)pvpInfo curRec:(NSDictionary *)curRec {
+    if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁
     static NSString *sPvpEnableAttemptDay = nil;
     NSString *today = getCurrentDateString();
     if ([sPvpEnableAttemptDay isEqualToString:today]) return;
