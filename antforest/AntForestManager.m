@@ -4284,9 +4284,11 @@ static NSString *sOceanQuizCompletedDate = nil;
     NSString *argOceanHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antocean.ocean.h5.queryHomePage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_FOREST\",\"uniqueId\":\"%@\",\"version\":\"20241203\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", uniqueIdHome, timeStamp, randHome];
     [bridge _doFlushMessageQueue:argOceanHome url:urlOcean];
     
-    // 4. ANTAIFISH_RESCUE_AND_RESTORE (海洋救助动物任务，如逛一逛惊喜市集等，补充 OpenGreen 任务网关)
-    NSString *argOceanRescue = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.listTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTAIFISH_RESCUE_AND_RESTORE\",\"source\":\"ANT_OCEAN\",\"requestType\":\"RPC\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", timeStamp, [AntForestManager getNumberRandom:15]];
-    [bridge _doFlushMessageQueue:argOceanRescue url:urlOcean];
+    // 4. ANTAIFISH_RESCUE_AND_RESTORE (海洋救助动物任务；移植原作者 v3.4.3：若已开启 AI摸鱼则由 queryAIFishTaskListWithForce 统一拉取，避免重复请求)
+    if (!self.enableAutoAIFish) {
+        NSString *argOceanRescue = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.listTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTAIFISH_RESCUE_AND_RESTORE\",\"source\":\"ANT_OCEAN\",\"requestType\":\"RPC\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", timeStamp, [AntForestManager getNumberRandom:15]];
+        [bridge _doFlushMessageQueue:argOceanRescue url:urlOcean];
+    }
     
     // 5. 神奇海洋每日自动答题（错峰 1.2s 触发，避免与前 4 个同毫秒 RPC 并发拥堵）
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4634,7 +4636,7 @@ static NSString *sLastQueriedSceneCode = nil;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             NSString *tsFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
             NSString *uidFish = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-            NSString *argFishHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", uidFish, tsFish, [AntForestManager getNumberRandom:15]];
+            NSString *argFishHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidFish, tsFish, [AntForestManager getNumberRandom:12]];
             [self safeFlushBridge:bridge message:argFishHome url:urlAIFish];
         });
         // 4. 心动小鱼点赞赚能量（alipay.antaifish.h5.queryNeedAppraiseFishList，每日达上限后自动停止）
@@ -5959,24 +5961,33 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
         sLastSignSendAtByKey[signThrottleKey] = @(signSendNow);
     }
     
-    // 1. 标准 antiep.sign RPC（能量任务签到实体）
-    // 即使 effectiveSignId 暂时为空，也立即发送基础签到 RPC，确保服务端能触发默认签到或返回实例
-    NSMutableDictionary *reqDict = [NSMutableDictionary dictionaryWithDictionary:@{
-        @"source": @"ANTFOREST",
-        @"sceneCode": scene,
-        @"requestType": @"rpc",
-        @"userId": effectiveUid ?: @""
-    }];
-    if (effectiveSignId.length) {
-        reqDict[@"entityId"] = effectiveSignId;
-    }
-    NSData *reqJson = [NSJSONSerialization dataWithJSONObject:@[reqDict] options:0 error:nil];
-    NSString *reqStr = reqJson ? [[NSString alloc] initWithData:reqJson encoding:NSUTF8StringEncoding] : @"";
-    if (reqStr.length) {
-        NSString *arg1 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.sign\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", reqStr, timeStamp, randNum];
-        [forestHomeBridge _doFlushMessageQueue:arg1 url:forestUrl];
+    // 移植原作者 v3.5.0③：若尚未拿到真实 signId，绝不盲发空 entityId 的 antiep.sign（必报 1400000004 且易误判已签），
+    //   改为先拉取签到实体列表获取真实 signId；本地连续签到/queryCommonSign/JSBridge 保障链路保留不变。
+    if (!effectiveSignId.length) {
+        NSString *forestArgSign = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antforest.forest.h5.queryTaskList\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"version\":\"20250821\",\"fromAct\":\"home_sign_task_list\",\"source\":\"ANTFOREST\"}],\"appName\":\"antforest\",\"getResponse\":true},\"callbackId\":\"rpc_%@.%@_hst\"}]", timeStamp, [AntForestManager getNumberRandom:12]];
+        [forestHomeBridge _doFlushMessageQueue:forestArgSign url:forestUrl];
         if (bridge && bridge != forestHomeBridge) {
-            [bridge _doFlushMessageQueue:arg1 url:forestUrl];
+            [bridge _doFlushMessageQueue:forestArgSign url:forestUrl];
+        }
+    }
+    
+    // 1. 标准 antiep.sign RPC（能量任务签到实体，仅在拿到真实 entityId 后发送）
+    if (effectiveSignId.length) {
+        NSMutableDictionary *reqDict = [NSMutableDictionary dictionaryWithDictionary:@{
+            @"source": @"ANTFOREST",
+            @"sceneCode": scene,
+            @"requestType": @"rpc",
+            @"userId": effectiveUid ?: @"",
+            @"entityId": effectiveSignId
+        }];
+        NSData *reqJson = [NSJSONSerialization dataWithJSONObject:@[reqDict] options:0 error:nil];
+        NSString *reqStr = reqJson ? [[NSString alloc] initWithData:reqJson encoding:NSUTF8StringEncoding] : @"";
+        if (reqStr.length) {
+            NSString *arg1 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antiep.sign\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", reqStr, timeStamp, randNum];
+            [forestHomeBridge _doFlushMessageQueue:arg1 url:forestUrl];
+            if (bridge && bridge != forestHomeBridge) {
+                [bridge _doFlushMessageQueue:arg1 url:forestUrl];
+            }
         }
     }
     
@@ -6002,16 +6013,17 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
                         "  var uid = '%@';"
                         "  var eid = '%@';"
                         "  var sc = '%@';"
-                        "  var req = [{source:'ANTFOREST',sceneCode:sc,requestType:'rpc',userId:uid}];"
-                        "  if(eid.length) req[0].entityId = eid;"
-                        "  window.AlipayJSBridge.call('rpc',{"
-                        "    operationType:'com.alipay.antiep.sign',"
-                        "    requestData:req,"
-                        "    headers:{'source':'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'},"
-                        "    getResponse:true"
-                        "  },function(res){"
-                        "    console.log('[AntForestPort] AlipayJSBridge sign returned:',res);"
-                        "  });"
+                        "  if(eid.length){"
+                        "    var req = [{source:'ANTFOREST',sceneCode:sc,requestType:'rpc',userId:uid,entityId:eid}];"
+                        "    window.AlipayJSBridge.call('rpc',{"
+                        "      operationType:'com.alipay.antiep.sign',"
+                        "      requestData:req,"
+                        "      headers:{'source':'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'},"
+                        "      getResponse:true"
+                        "    },function(res){"
+                        "      console.log('[AntForestPort] AlipayJSBridge sign returned:',res);"
+                        "    });"
+                        "  }"
                         "  window.AlipayJSBridge.call('rpc',{"
                         "    operationType:'com.alipay.antiep.sign',"
                         "    requestData:[{source:'ANTFOREST',sceneCode:'ANTFOREST_LIANXU_SIGN_2025',requestType:'rpc',userId:uid}],"
@@ -8342,6 +8354,11 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             static NSTimeInterval sLastAIFishRescueAt = 0;
             static NSTimeInterval sLastAIFishBubbleAt = 0;
             static NSTimeInterval sLastAIFishLikeBatchAt = 0;
+            // 移植原作者 v3.5.0②：解救 pending 识别 + 60 次上限 + 10 秒断链看门狗续摸
+            static NSTimeInterval sAIFishRescuePendingAt = 0;
+            static NSUInteger sAIFishTouchWatchdogToken = 0;
+            static NSInteger sAIFishLastKnownRemainChance = -1;
+            static NSInteger sAIFishWatchdogRetries = 0;
             NSTimeInterval nowFish = [[NSDate date] timeIntervalSince1970];
             if (nowFish - sLastAIFishTouchAt > 180.0) sAIFishTouchesInCycle = 0;
             
@@ -8455,13 +8472,17 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             NSString *fStatus = [data[@"fishStatus"] isKindOfClass:NSString.class] ? data[@"fishStatus"] : @"";
             
             // 若本次回包是 rescueFish 成功（寻回/解救成功），立即重置冷却并重新拉取 homepage 以触发全部剩余摸鱼次数
-            if (fishBridge && [opType containsString:@"rescueFish"] && [data[@"success"] boolValue]) {
+            // 移植原作者 v3.5.0②：支持专用 callbackId 与解救 pending 时间窗识别，避免解救回包漏判
+            NSString *dodoRespIdFish = [NSString stringWithFormat:@"%@", args[@"responseId"] ?: (args[@"callbackId"] ?: @"")];
+            BOOL isPendingAIFishRescueResp = ([opType containsString:@"rescueFish"] || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_rescue_"] || (sAIFishRescuePendingAt > 0 && (nowFish - sAIFishRescuePendingAt < 8.0) && data[@"success"] != nil));
+            if (fishBridge && isPendingAIFishRescueResp && [data[@"success"] boolValue]) {
+                sAIFishRescuePendingAt = 0;
                 sAIFishExhaustedUntil = 0;
                 [self recordStage:@"AI摸鱼：已自动寻回/解救小鱼，正在重新拉取可用摸鱼次数..."];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     NSString *tsReFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
                     NSString *uidRe = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-                    NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:15]];
+                    NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:12]];
                     [self safeFlushBridge:fishBridge message:argReHome url:fishUrl];
                 });
             }
@@ -8477,28 +8498,37 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                               [fStatus.uppercaseString containsString:@"EXPIRE"] ||
                               [fStatus.uppercaseString containsString:@"RESTORE"] ||
                               (myFish != nil && isZeroChancePre && sAIFishTouchesInCycle == 0);
-            if (fishBridge && needRescue && ![opType containsString:@"rescueFish"] && (nowFish - sLastAIFishRescueAt >= 900.0)) {
+            if (fishBridge && needRescue && !isPendingAIFishRescueResp && (nowFish - sLastAIFishRescueAt >= 900.0)) {
                 sLastAIFishRescueAt = nowFish;
+                sAIFishRescuePendingAt = nowFish;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    NSString *tsRescue = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+                    sAIFishRescuePendingAt = [[NSDate date] timeIntervalSince1970];
+                    NSString *tsRescue = [NSString stringWithFormat:@"%ld", (long)(sAIFishRescuePendingAt * 1000)];
                     NSString *uidR = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-                    NSString *argRescue = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.rescueFish\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", uidR, tsRescue, [AntForestManager getNumberRandom:15]];
+                    NSString *argRescue = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.rescueFish\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_rescue_%@.%@\"}]", uidR, tsRescue, [AntForestManager getNumberRandom:12]];
                     [self safeFlushBridge:fishBridge message:argRescue url:fishUrl];
                 });
             }
             
-            // E. 自动连摸（仅对 homepage / touchfish 回包触发，避免被 queryNeedAppraiseFishList 误触发）
-            BOOL isTouchOrHomePayload = (myFish != nil || touchRewards.count > 0 || data[@"graffitiExpireTime"] != nil || [opType containsString:@"touchfish"] || [opType containsString:@"antaifish.h5.homepage"]);
+            // E. 自动连摸（移植原作者 v3.5.0②：覆盖 homepage / touchfish 全量回包，上限 60 次 + 10 秒断链看门狗续摸）
+            BOOL isTouchOrHomePayload = (myFish != nil || touchRewards != nil || data[@"levelUpgrade"] != nil || data[@"graffitiExpireTime"] != nil || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_home_"] || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_touch_"] || [opType containsString:@"touchfish"] || [opType containsString:@"antaifish.h5.homepage"]);
             if (isTouchOrHomePayload) {
                 BOOL touchFailed = ((data[@"success"] != nil && ![data[@"success"] boolValue]) && ![resCode isEqualToString:@"FISH_NOT_CAPTURED"]) ||
                                    [resCode containsString:@"NO_TOUCH"] || [resCode containsString:@"NO_CHANCE"] || [resCode containsString:@"LIMIT"] ||
                                    [resDesc containsString:@"次数不足"] || [resDesc containsString:@"用完"] || [resDesc containsString:@"没有摸鱼次数"] || [resDesc containsString:@"已达上限"];
                 id rawRemainTouch = interactVO[@"remainTouchChance"] ?: myFish[@"remainTouchChance"] ?: data[@"remainTouchChance"] ?: data[@"touchChance"] ?: data[@"remainTouchCount"];
-                if (rawRemainTouch != nil && [rawRemainTouch integerValue] > 0) {
-                    sAIFishExhaustedUntil = 0;
+                NSInteger remainTouchVal = -1;
+                if (rawRemainTouch != nil && [rawRemainTouch respondsToSelector:@selector(integerValue)]) {
+                    remainTouchVal = [rawRemainTouch integerValue];
+                    sAIFishLastKnownRemainChance = remainTouchVal;
+                    if (remainTouchVal > 0) {
+                        sAIFishExhaustedUntil = 0;
+                        sAIFishWatchdogRetries = 0;
+                    }
                 }
-                BOOL hasExplicitZeroChance = (rawRemainTouch != nil && [rawRemainTouch integerValue] <= 0);
+                BOOL hasExplicitZeroChance = (rawRemainTouch != nil && remainTouchVal <= 0);
                 if (touchFailed || hasExplicitZeroChance) {
+                    sAIFishLastKnownRemainChance = 0;
                     sAIFishExhaustedUntil = nowFish + 900.0;
                     if (sAIFishTouchesInCycle > 0) {
                         [self recordStage:[NSString stringWithFormat:@"AI摸鱼：今日可用摸鱼次数已全部摸完（本轮共摸鱼 %ld 次）", (long)sAIFishTouchesInCycle]];
@@ -8512,15 +8542,36 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                             }
                         }
                     }
-                } else if (fishBridge && nowFish >= sAIFishExhaustedUntil && sAIFishTouchesInCycle < 20 && (nowFish - sLastAIFishTouchAt >= 1.8)) {
+                } else if (fishBridge && nowFish >= sAIFishExhaustedUntil && sAIFishTouchesInCycle < 60 && (nowFish - sLastAIFishTouchAt >= 1.5)) {
                     sAIFishTouchesInCycle++;
                     sLastAIFishTouchAt = nowFish;
-                    [self recordStage:[NSString stringWithFormat:@"AI摸鱼：正在后台自动摸鱼（本轮第 %ld 次）...", (long)sAIFishTouchesInCycle]];
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    sSerialRoutineHadWork = YES;
+                    NSUInteger myWatchdog = ++sAIFishTouchWatchdogToken;
+                    if (remainTouchVal > 0) {
+                        [self recordStage:[NSString stringWithFormat:@"AI摸鱼：正在后台自动摸鱼（本轮第 %ld 次，剩余 %ld 次）...", (long)sAIFishTouchesInCycle, (long)remainTouchVal]];
+                    } else {
+                        [self recordStage:[NSString stringWithFormat:@"AI摸鱼：正在后台自动摸鱼（本轮第 %ld 次）...", (long)sAIFishTouchesInCycle]];
+                    }
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         NSString *tsTouch = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
                         NSString *uidT = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-                        NSString *argTouch = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.touchfish\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", uidT, tsTouch, [AntForestManager getNumberRandom:15]];
+                        NSString *argTouch = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.touchfish\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_touch_%@.%@\"}]", uidT, tsTouch, [AntForestManager getNumberRandom:12]];
                         [self safeFlushBridge:fishBridge message:argTouch url:fishUrl];
+                    });
+                    // 10 秒断链看门狗：若摸鱼回包长时间未回且已知仍有剩余次数，主动重拉 homepage 续摸（最多 2 次）
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
+                        if (myWatchdog == sAIFishTouchWatchdogToken && sAIFishLastKnownRemainChance > 1 && sAIFishWatchdogRetries < 2 && nowW >= sAIFishExhaustedUntil) {
+                            sAIFishWatchdogRetries++;
+                            PSDJsBridge *wBridge = self.aiFishBridge ?: self.rewardTaskBridge ?: self.jsBridge;
+                            if (wBridge) {
+                                NSString *wUrl = self.aiFishH5Url ?: [self effectiveUrlForBridge:wBridge] ?: [self effectiveUrlForSceneCode:@"ANTAIFISH"];
+                                NSString *tsW = [NSString stringWithFormat:@"%ld", (long)(nowW * 1000)];
+                                NSString *uidW = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
+                                NSString *argW = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidW, tsW, [AntForestManager getNumberRandom:12]];
+                                [self safeFlushBridge:wBridge message:argW url:wUrl];
+                            }
+                        }
                     });
                 }
             }
@@ -17440,7 +17491,9 @@ static NSString *sAFLogLoadedScope6545 = nil;
             }
         }
         [self recordCollectedEnergyFromResponse:args];
-        if (!self.enableAutoCollect) return;
+        // 移植原作者 v3.5.0①：关闭「偷取能量」不再连带拦截「收取自己能量」与日常任务后台回包处理；
+        //   保留本插件全局自动化总闸（v6.5.64），三开关任一开即继续处理回包，纯门禁放宽、不动发包判据。
+        if (!self.enableGlobalAutomation || (!self.enableAutoCollect && !self.enableSelfCollect && !self.enableDailyTasks)) return;
         if (args != nil && [args isKindOfClass:[NSDictionary class]]) {
             NSDictionary *dict = args;
             NSDictionary *resData = [dict[@"resData"] isKindOfClass:NSDictionary.class] ? dict[@"resData"] : nil;
@@ -17499,22 +17552,20 @@ static NSString *sAFLogLoadedScope6545 = nil;
             NSDictionary *contSignVO = [combineVOMap[@"energyContinuousSign"] isKindOfClass:NSDictionary.class] ? combineVOMap[@"energyContinuousSign"] : nil;
             NSDictionary *daysVO = [contSignVO[@"continuousSignDaysVO"] isKindOfClass:NSDictionary.class] ? contSignVO[@"continuousSignDaysVO"] : nil;
             if (daysVO) {
+                // 移植原作者 v3.5.0③：energyContinuousSign 仅用于展示持续签到状态，
+                //   绝不能用它覆盖/清除每日能量任务签到标志 SIGN_TODAY（否则会反复误报「尚未签到 → 签到成功」）。
                 BOOL isSigned = [daysVO[@"signed"] boolValue];
-                if (!isSigned) {
-                    @synchronized(self) {
-                        if ([gDailyCompletedTasks containsObject:@"SIGN_TODAY"]) {
-                            [gDailyCompletedTasks removeObject:@"SIGN_TODAY"];
-                            saveDailyTaskCache();
-                        }
-                    }
-                    if (self.enableAutoRewardTasks) {
-                        static NSTimeInterval sLastContSignAttemptTime = 0;
-                        NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-                        if (now - sLastContSignAttemptTime > 5.0) {
-                            sLastContSignAttemptTime = now;
-                            [self recordStage:@"领奖励：检测到今日尚未签到（首页状态），优先触发签到与任务列表拉取..."];
-                            [self queryVitalityTaskListWithForce:YES];
-                        }
+                BOOL alreadySignedToday = NO;
+                @synchronized(self) {
+                    alreadySignedToday = [gDailyCompletedTasks containsObject:@"SIGN_TODAY"];
+                }
+                if (!isSigned && !alreadySignedToday && self.enableAutoRewardTasks) {
+                    static NSTimeInterval sLastContSignAttemptTime = 0;
+                    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+                    if (now - sLastContSignAttemptTime > 5.0) {
+                        sLastContSignAttemptTime = now;
+                        [self recordStage:@"领奖励：检测到今日尚未签到（首页状态），优先触发签到与任务列表拉取..."];
+                        [self queryVitalityTaskListWithForce:YES];
                     }
                 }
             }

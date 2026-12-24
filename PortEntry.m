@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.65"
+#define AF_VERSION_TAG  @"v6.5.66"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3157,6 +3157,9 @@ static void installEarnEnergyCollector(id controller) {
 @property (nonatomic, strong) UISwitch *keepAliveSwitch;
 @property (nonatomic, strong) UISwitch *scheduledSwitch;
 @property (nonatomic, strong) UILabel *scheduledDetailLabel;
+// 移植原作者 v3.5.1: 真后台启动后自动关闭时长
+@property (nonatomic, strong) UISegmentedControl *autoOffSegment;
+@property (nonatomic, strong) UILabel *autoOffDetailLabel;
 @end
 
 // v6.4.0: 日常任务状态看板（只读诊断页，对齐薛宇航 3.3.2）
@@ -4832,6 +4835,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【对齐原作者 linjianyi1998/AntForest-ZhiYao 最近版本】v6.5.66：严格逐版核对 v3.4.2~v3.5.1，只移植本地确实缺失的功能、已有等价实现不重复改。①【日常任务状态面板照作者口径（保留 15 项）】按作者 AntForestDailyStatusPanel 的视觉与数据源口径重写：grabber+居中标题、今日任务完成情况 3 列四态胶囊（done 绿/partial 黄/pending 红/off 灰）、能量 4 开关+定时收取卡片、底部圆角复制按钮，保留本地 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度、5 秒定时刷新；右上角薛版实时进度与重度面板不动。②【v3.4.3 海洋 RESCUE 去重】开启 AI摸鱼时海洋侧不再重复拉 ANTAIFISH_RESCUE_AND_RESTORE。③【v3.5.0 收取好友能量解耦】回包出口改为三开关（偷取/收自己/日常任务）任一开即放行，仍受全局总闸约束。④【v3.5.0 AI摸鱼防截胡与跑满】连摸上限 20→60、10 秒断链看门狗续摸、解救 pending 状态识别、homepage/touchfish/rescueFish 专用 rpc_af_aifish_* callbackId；本地 safeFlushBridge 门禁不变。⑤【v3.5.0 每日能量签到误报修复】energyContinuousSign 不再清除 SIGN_TODAY，无真实 signId 不盲发空 entityId 的 antiep.sign，先拉 queryTaskList 获取真实实体。⑥【v3.5.1 真后台启动后自动关闭】常驻后台状态页新增「不限制/半小时/一小时/两小时」四档，开启真后台即倒计时、到点自动关闭并记录日志，运行中切换立即重算、状态报告显示剩余时间。原作者 v3.4.4 进度持久化/已完N、v3.5.0 庄园字段优先与睡觉余粮保护、森林寻宝防截胡本地已等价或更优，不重复改；自动检查更新 API 按用户要求不移植。纯功能对齐，不改任何发包判据/成功判据/风控与去重。",
                 @"【开关介绍对齐实际功能+右上角实时文案去重「等」字】v6.5.65：①【设置页/使用说明介绍同步】按近期多次门禁与判据修复逐条核对介绍文案，消除与实际功能不符的表述：日常任务总闸由「12 项」改为「15 项」（看板 15 项、串行链 13 模块，与 v6.5.14 起一致，同步顶部提示卡/四列长按说明/使用说明/toast）；无纸化阅读补「三件套门禁（全局自动化/任务总闸/静默时段）+ 进度接入看板 x/150g + 同 token 冷却不重复开轮」；公益捐赠由「命中限流即停」改为「捐蛋/捐步分开记成功标记、回读确认才写看板、失败按各自 30 分钟冷却重试」；小鸡睡觉由「回读状态确认成功、失败每日 3 次封顶」改为「发出即算成功、占当日名额、外出跳过不占名额」（对齐 v6.0.9/v6.4.9 极简回退与 v6.5.15 在家判据）；全局自动化总控补「步数模拟按自身开关独立运行、不受总闸约束」。纯文案对齐，不动任何发包判据、门禁、成功判据、风控与去重。②【右上角实时进度文案去重「等」字】薛版格式「日常任务 %@ · 等%@ %lds」第二个 %@ 是前序模块名；旧代码等待前一步收尾时误传「等待前一步收尾」，与格式串的「等」叠成「等等待前一步收尾」（多一个等字、出现「等等待」三连字）。现改为传前序模块短名（如「等金豆」「等领奖励」），并在文案拼装处剥掉重复「等」前缀兼容当天残留轨迹；薛版逐字格式不变，纯展示、不改判据。",
                 @"【无纸化重复跑修复+全局总闸补齐漏网功能】v6.5.64：①【无纸化不再重复开轮/刷屏】针对系统故障期日志每 20~30 秒重复出现「从页面请求头里发现 token / 页面自带 token（JWT 形态），直接接管」并每次重新走一轮的问题：AFBookRead 新增同一张 token 的轮次冷却（本轮结束后 10 分钟内，页面重复交来的同一张 token 不再重开 startWithAuthCode，也不重复打印接管日志；换新 token 立即放行，30 分钟定时器 runFromHomeLoop 不受影响）与同 token 嗅探节流（120 秒），并在轮次结束时复位 v6.5.63「页面 token 已信任」标记、避免旧 token 长期被当新 token 跳过校验；gBRRunning 并发互斥不变。②【全局自动化总闸补齐】按核查结果堵住未受全局总闸约束的被动路径：统一发包出口 safeFlushBridge 增加总开关门禁；自动复活（入队/发送/好友扫描/回包）、1V1 能量挑战（自动开启与领奖）、神奇海洋（清理/好友海域/海洋能量/任务回包）、能量雨（后台轮次/回包/页面入口）、打地鼠、光盘绿色打卡、气泡与巡护动物能量收取、好友浇水发送、庄园/农场/游戏奖励等响应处理器均补 enableGlobalAutomation 门禁，总闸关闭后被动回包不再触发任何发包；步数模拟仍按原设计仅由自身开关控制、不受总闸约束。纯门禁收紧，不动任何发包判据/成功判据/风控与去重。",
                 @"【无纸化阅读进度接入看板+页面 token 免重复探测】v6.5.63：①【看板具体进度】无纸化阅读的 0~150g 进度接入日常任务看板——AntForestManager 新增 afRecordModuleProgress6550:done:total: 外部写入口（复用按 UID+日期隔离的进度字典与旧回包不回退保护），AFBookRead 在首查、每5章查询与满额判定处用服务端回包的 current/total 写入 BOOKREAD 模块；看板「无纸化阅读」由原来的三态（关闭/待跑/✓）改为可显示具体 x/y（如 5/150），done>=total 或出现满额/完成日志则显示 ✓。纯展示记账，不动发包判据、成功判据、门禁与风控。②【页面 token 免重复探测】页面请求头抓到并已信任的 JWT 交给 runLoop 后，原来还会再串行打一轮 /authorization + /user/forestPro + /user/info 校验，网络慢时白等 20~40 秒（日志里「页面自带 token…直接接管」到「用上次抓到的 token 继续」之间的空档）；现对「页面/网关刚交来且指纹一致」的同一张 token 跳过这轮重复探测直接开读，缓存里翻出来的旧 token 仍照常校验，缓存 token 失效时仍按原逻辑本轮不动。",
@@ -7605,16 +7609,20 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self presentViewController:nav animated:YES completion:nil];
 }
 
-// v6.4.1: 日志面板右上角“日常任务状态”一键入口。日志面板是裸 present(无 navigationController)，
-//         不能用设置页的 afPushCard（会静默无反应），必须包 UINavigationController 再 present。
+// v6.4.1: 日志面板右上角“日常任务状态”一键入口。移植原作者 v3.4.2 面板口径后直接 present
+//   （面板自带 grabber + 标题 + 底部复制按钮，无需再包 UINavigationController），日志面板是裸 present 可直接唤起。
 - (void)showDailyTaskStatusFromLog641 {
     AFDailyTaskStatusPanel *panel = [[AFDailyTaskStatusPanel alloc] init];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    panel.modalPresentationStyle = UIModalPresentationPageSheet;
     if (@available(iOS 15.0, *)) {
-        nav.sheetPresentationController.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+        UISheetPresentationController *sheet = panel.sheetPresentationController;
+        if (sheet) {
+            sheet.detents = @[[UISheetPresentationControllerDetent mediumDetent], [UISheetPresentationControllerDetent largeDetent]];
+            sheet.prefersGrabberVisible = NO;
+            sheet.preferredCornerRadius = 28.0;
+        }
     }
-    [self presentViewController:nav animated:YES completion:nil];
+    [self presentViewController:panel animated:YES completion:nil];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -8146,6 +8154,15 @@ static NSString * const kKeepAliveScheduledEnabledKey = @"trueBackgroundSchedule
 static NSString * const kKeepAliveScheduledTimeKey = @"trueBackgroundScheduledShutdownTime";
 static NSString * const kKeepAliveScheduledLastDayKey = @"trueBackgroundScheduledShutdownLastDay";
 static NSString * const kKeepAliveHeartbeatKey = @"keepAliveLastHeartbeatAt";
+// 移植原作者 v3.5.1: 真后台启动后自动关闭时长（0=不限制, 30=半小时, 60=一小时, 120=两小时）
+static NSString * const kKeepAliveAutoOffDurationKey = @"keepAliveAutoOffDurationMinutes";
+static NSString * const kKeepAliveAutoOffDeadlineKey = @"keepAliveAutoOffDeadlineAt";
+static NSString *keepAliveAutoOffDurationLabel(NSInteger minutes) {
+    if (minutes == 30) return @"半小时";
+    if (minutes == 60) return @"一小时";
+    if (minutes == 120) return @"两小时";
+    return @"不限制";
+}
 static const NSInteger AntForestKeepAliveBadgeTag = 941205;
 static AVAudioPlayer *sKeepAlivePlayer = nil;
 static NSInteger sKeepAliveWavIndex = 0;
@@ -8321,12 +8338,19 @@ static NSString *keepAliveStatusReport(void) {
     NSString *schedStatus = schedOn
         ? [NSString stringWithFormat:@"已开启，每日 %@ 自动关闭真后台；上次执行：%@", schedTime, [d stringForKey:kKeepAliveScheduledLastDayKey] ?: @"尚未执行"]
         : @"已关闭（到点不会执行）";
-    NSMutableString *report = [NSMutableString stringWithFormat:@"常驻后台：%@（长按绿叶可开关）\n持久化保活标志：%@\n宿主后台模式 UIBackgroundModes = %@\n音频会话：%@（采样率 %.0f）\n保活播放器：%@\n%@\n定时关闭真后台：%@\n当前全局自动化：%@\n\n最近记录：\n",
+    NSInteger autoOffMin = [d integerForKey:kKeepAliveAutoOffDurationKey];
+    NSTimeInterval autoOffDeadline = [d doubleForKey:kKeepAliveAutoOffDeadlineKey];
+    NSString *autoOffStatus = keepAliveAutoOffDurationLabel(autoOffMin);
+    if (sKeepAliveRequested && autoOffMin > 0 && autoOffDeadline > now) {
+        NSInteger remainMin = (NSInteger)ceil((autoOffDeadline - now) / 60.0);
+        autoOffStatus = [NSString stringWithFormat:@"启动后 %@（本次剩余约 %ld 分钟）", autoOffStatus, (long)remainMin];
+    }
+    NSMutableString *report = [NSMutableString stringWithFormat:@"常驻后台：%@（长按绿叶可开关）\n持久化保活标志：%@\n宿主后台模式 UIBackgroundModes = %@\n音频会话：%@（采样率 %.0f）\n保活播放器：%@\n%@\n启动后自动关闭：%@\n定时关闭真后台：%@\n当前全局自动化：%@\n\n最近记录：\n",
         sKeepAliveRequested ? @"已开启" : @"已关闭",
         [d boolForKey:kKeepAliveDefaultsKey] ? @"开" : @"关",
         keepAliveBackgroundModesString(),
         sessionDesc, session.sampleRate,
-        playerDesc, hbDesc, schedStatus,
+        playerDesc, hbDesc, autoOffStatus, schedStatus,
         AntForestManager.sharedInstance.enableGlobalAutomation ? @"开" : @"关"];
     if (!sKeepAliveEvents) sKeepAliveEvents = [NSMutableArray array];
     for (NSString *ev in sKeepAliveEvents.reverseObjectEnumerator) [report appendFormat:@"• %@\n", ev];
@@ -8397,6 +8421,18 @@ static void keepAliveMonitorTick(void) {
         keepAlivePlayCurrentSegment();
     }
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    // 移植原作者 v3.5.1: 启动后自动关闭倒计时到点即停真后台
+    NSTimeInterval autoOffDeadline = [d doubleForKey:kKeepAliveAutoOffDeadlineKey];
+    if (autoOffDeadline > 0 && [[NSDate date] timeIntervalSince1970] >= autoOffDeadline) {
+        NSInteger mins = [d integerForKey:kKeepAliveAutoOffDurationKey];
+        [d removeObjectForKey:kKeepAliveAutoOffDeadlineKey];
+        [d synchronize];
+        NSString *durText = keepAliveAutoOffDurationLabel(mins);
+        keepAliveLogEvent([NSString stringWithFormat:@"已到达启动后%@时长上限，自动关闭真后台", durText]);
+        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"常驻后台 · 已满%@，已自动关闭", durText]];
+        keepAliveApply(NO, NO);
+        return;
+    }
     if ([d boolForKey:kKeepAliveScheduledEnabledKey]) {
         NSString *time = [d stringForKey:kKeepAliveScheduledTimeKey];
         if (!time.length) time = @"23:00";
@@ -8419,24 +8455,38 @@ static void keepAliveMonitorTick(void) {
 
 static void keepAliveApply(BOOL enabled, BOOL announce) {
     sKeepAliveRequested = enabled;
-    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kKeepAliveDefaultsKey];
-    [NSUserDefaults.standardUserDefaults synchronize];
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setBool:enabled forKey:kKeepAliveDefaultsKey];
+    NSInteger autoOffMin = [d integerForKey:kKeepAliveAutoOffDurationKey];
     if (enabled) {
+        if (autoOffMin > 0) {
+            [d setDouble:([[NSDate date] timeIntervalSince1970] + (NSTimeInterval)autoOffMin * 60.0) forKey:kKeepAliveAutoOffDeadlineKey];
+        } else {
+            [d removeObjectForKey:kKeepAliveAutoOffDeadlineKey];
+        }
+        [d synchronize];
         keepAliveAudioStart();
     } else {
+        [d removeObjectForKey:kKeepAliveAutoOffDeadlineKey];
+        [d synchronize];
         keepAliveAudioStop();
         keepAliveEndBackgroundTask();
     }
     keepAliveRefreshBadge();
-    keepAliveLogEvent(enabled ? @"已开启常驻后台（3 段静音 WAV 循环播放）" : @"已关闭常驻后台");
+    NSString *durNote = (enabled && autoOffMin > 0) ? [NSString stringWithFormat:@"（%@后自动关闭）", keepAliveAutoOffDurationLabel(autoOffMin)] : @"";
+    keepAliveLogEvent(enabled ? [NSString stringWithFormat:@"已开启常驻后台（3 段静音 WAV 循环播放）%@", durNote] : @"已关闭常驻后台");
     [[AntForestManager sharedInstance] recordStage:enabled
-        ? @"常驻后台 · 已开启：3 段静音 WAV 循环 + 续播/重建检查，保持支付宝后台存活；再次长按绿叶可取消"
+        ? [NSString stringWithFormat:@"常驻后台 · 已开启：3 段静音 WAV 循环 + 续播/重建检查%@；再次长按绿叶可取消", durNote]
         : @"常驻后台 · 已关闭"];
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFKeepAliveStatusUpdated" object:nil];
     });
     if (!announce) return;
-    NSString *message = enabled ? @"常驻后台已开启\n再次长按绿叶可取消" : @"常驻后台已关闭";
+    NSString *message = enabled
+        ? (autoOffMin > 0
+            ? [NSString stringWithFormat:@"常驻后台已开启\n%@后自动关闭", keepAliveAutoOffDurationLabel(autoOffMin)]
+            : @"常驻后台已开启\n再次长按绿叶可取消")
+        : @"常驻后台已关闭";
     afShowToast(message);
 }
 
@@ -9187,6 +9237,46 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     UIView *keepCard = [self cardWithTitle:@"常驻后台（真后台保活）" detail:@"通过 3 段静音 WAV 循环播放保持支付宝后台存活；开启后绿叶右上角显示绿点，长按绿叶也可切换。" switchControl:&_keepAliveSwitch action:@selector(toggleKeepAlive:)];
     [stack addArrangedSubview:keepCard];
 
+    // 移植原作者 v3.5.1: 真后台启动后自动关闭四档时长
+    UIView *autoOffCard = [[UIView alloc] init];
+    afGlassCard(autoOffCard, 18);
+    autoOffCard.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *autoOffTitle = [[UILabel alloc] init];
+    autoOffTitle.text = @"启动后自动关闭";
+    autoOffTitle.font = [UIFont systemFontOfSize:15.5 weight:UIFontWeightSemibold];
+    autoOffTitle.textColor = afInkColor();
+    autoOffTitle.translatesAutoresizingMaskIntoConstraints = NO;
+    UISegmentedControl *autoOffSeg = [[UISegmentedControl alloc] initWithItems:@[@"不限制", @"半小时", @"一小时", @"两小时"]];
+    autoOffSeg.translatesAutoresizingMaskIntoConstraints = NO;
+    autoOffSeg.selectedSegmentTintColor = afAccentGreen();
+    [autoOffSeg setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]} forState:UIControlStateSelected];
+    [autoOffSeg setTitleTextAttributes:@{NSForegroundColorAttributeName: afInkColor(), NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]} forState:UIControlStateNormal];
+    [autoOffSeg addTarget:self action:@selector(autoOffDurationChanged:) forControlEvents:UIControlEventValueChanged];
+    self.autoOffSegment = autoOffSeg;
+    UILabel *autoOffDetail = [[UILabel alloc] init];
+    autoOffDetail.font = [UIFont systemFontOfSize:11.5];
+    autoOffDetail.textColor = afMutedColor();
+    autoOffDetail.numberOfLines = 0;
+    autoOffDetail.translatesAutoresizingMaskIntoConstraints = NO;
+    self.autoOffDetailLabel = autoOffDetail;
+    [autoOffCard addSubview:autoOffTitle];
+    [autoOffCard addSubview:autoOffSeg];
+    [autoOffCard addSubview:autoOffDetail];
+    [NSLayoutConstraint activateConstraints:@[
+        [autoOffTitle.topAnchor constraintEqualToAnchor:autoOffCard.topAnchor constant:12],
+        [autoOffTitle.leadingAnchor constraintEqualToAnchor:autoOffCard.leadingAnchor constant:16],
+        [autoOffTitle.trailingAnchor constraintEqualToAnchor:autoOffCard.trailingAnchor constant:-16],
+        [autoOffSeg.topAnchor constraintEqualToAnchor:autoOffTitle.bottomAnchor constant:10],
+        [autoOffSeg.leadingAnchor constraintEqualToAnchor:autoOffCard.leadingAnchor constant:16],
+        [autoOffSeg.trailingAnchor constraintEqualToAnchor:autoOffCard.trailingAnchor constant:-16],
+        [autoOffSeg.heightAnchor constraintEqualToConstant:32],
+        [autoOffDetail.topAnchor constraintEqualToAnchor:autoOffSeg.bottomAnchor constant:8],
+        [autoOffDetail.leadingAnchor constraintEqualToAnchor:autoOffCard.leadingAnchor constant:16],
+        [autoOffDetail.trailingAnchor constraintEqualToAnchor:autoOffCard.trailingAnchor constant:-16],
+        [autoOffDetail.bottomAnchor constraintEqualToAnchor:autoOffCard.bottomAnchor constant:-12],
+    ]];
+    [stack addArrangedSubview:autoOffCard];
+
     UIView *schedCard = [self cardWithTitle:@"定时关闭真后台" detail:@"到达设定时刻自动关闭保活（只停真后台，不改变全局自动化开关）。" switchControl:&_scheduledSwitch action:@selector(toggleScheduledOff:)];
     [stack addArrangedSubview:schedCard];
 
@@ -9338,9 +9428,61 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     self.scheduledDetailLabel.text = [NSString stringWithFormat:@"%@ · 每日 %@ 自动关闭真后台；上次执行：%@", on ? @"已开启" : @"已关闭", time, last.length ? last : @"尚未执行"];
 }
 
+// 移植原作者 v3.5.1: 启动后自动关闭时长状态与切换
+- (void)updateAutoOffDetail {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSInteger mins = [d integerForKey:kKeepAliveAutoOffDurationKey];
+    NSInteger idx = 0;
+    if (mins == 30) idx = 1;
+    else if (mins == 60) idx = 2;
+    else if (mins == 120) idx = 3;
+    if (self.autoOffSegment) self.autoOffSegment.selectedSegmentIndex = idx;
+    if (mins <= 0) {
+        self.autoOffDetailLabel.text = @"不自动倒计时关闭，仅受「定时关闭真后台」或手动关闭控制。";
+        return;
+    }
+    NSTimeInterval deadline = [d doubleForKey:kKeepAliveAutoOffDeadlineKey];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (sKeepAliveRequested && deadline > now) {
+        NSInteger remainMin = (NSInteger)ceil((deadline - now) / 60.0);
+        self.autoOffDetailLabel.text = [NSString stringWithFormat:@"每次开启后%@自动关闭 · 本次剩余约 %ld 分钟", keepAliveAutoOffDurationLabel(mins), (long)remainMin];
+    } else {
+        self.autoOffDetailLabel.text = [NSString stringWithFormat:@"每次开启真后台时，自动倒计时%@后关闭。", keepAliveAutoOffDurationLabel(mins)];
+    }
+}
+
+- (void)autoOffDurationChanged:(UISegmentedControl *)sender {
+    NSArray<NSNumber *> *options = @[@0, @30, @60, @120];
+    NSInteger idx = sender.selectedSegmentIndex;
+    if (idx < 0 || idx >= (NSInteger)options.count) idx = 0;
+    NSInteger mins = options[idx].integerValue;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    [d setInteger:mins forKey:kKeepAliveAutoOffDurationKey];
+    if (sKeepAliveRequested) {
+        if (mins > 0) {
+            [d setDouble:([[NSDate date] timeIntervalSince1970] + (NSTimeInterval)mins * 60.0) forKey:kKeepAliveAutoOffDeadlineKey];
+        } else {
+            [d removeObjectForKey:kKeepAliveAutoOffDeadlineKey];
+        }
+    } else if (mins <= 0) {
+        [d removeObjectForKey:kKeepAliveAutoOffDeadlineKey];
+    }
+    [d synchronize];
+    NSString *label = keepAliveAutoOffDurationLabel(mins);
+    keepAliveLogEvent(mins > 0
+        ? [NSString stringWithFormat:@"启动后自动关闭时长已设为 %@", label]
+        : @"已取消启动后自动关闭时长限制");
+    [self updateAutoOffDetail];
+    [self refreshStatus];
+    afShowToast(mins > 0
+        ? [NSString stringWithFormat:@"每次开启真后台后%@自动关闭", label]
+        : @"已设为不限制时长");
+}
+
 - (void)refreshAll {
     self.keepAliveSwitch.on = sKeepAliveRequested;
     self.scheduledSwitch.on = [NSUserDefaults.standardUserDefaults boolForKey:kKeepAliveScheduledEnabledKey];
+    [self updateAutoOffDetail];
     [self updateScheduledDetail];
     [self refreshStatus];
 }
@@ -9635,6 +9777,35 @@ static NSString *afDailyTaskStatusText(void) {
     return text;
 }
 
+// 移植原作者 v3.4.2~v3.4.4 面板口径：把本地 15 项的 state 数字映射为作者四态字符串与文案，
+//   保留 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度，UI 与配色对齐 AntForestDailyStatusPanel。
+static NSDictionary *afDailyStatusItemAuthorStyle(NSDictionary *it) {
+    NSInteger st = [it[@"state"] integerValue];
+    NSString *name = it[@"name"] ?: @"";
+    NSString *prog = it[@"progress"];
+    NSString *state = @"off", *text = @"";
+    if (st == 3) {
+        state = @"done"; text = [NSString stringWithFormat:@"%@ ✓", name];
+    } else if (st == 2) {
+        state = @"partial"; text = [NSString stringWithFormat:@"%@ %@", name, prog.length ? prog : @"部分"];
+    } else if (st == 1) {
+        state = @"pending"; text = [NSString stringWithFormat:@"%@ 待跑", name];
+    } else {
+        state = @"off"; text = [NSString stringWithFormat:@"%@ 关闭", name];
+    }
+    return @{@"name": name, @"state": state, @"text": text};
+}
+
+static NSString *afDailyHeaderStatusAuthor(void) {
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+    if (!mgr.enableGlobalAutomation || !mgr.enableDailyTasks) return @"已关闭";
+    NSDictionary *snap = [mgr afRoutineStatusSnapshot];
+    if ([snap[@"quiet"] boolValue]) return @"静默中";
+    if ([snap[@"running"] boolValue]) return @"运行中";
+    if ([[mgr afDailyDoneMap6518ForDay:afDailyTaskTodayString640()] count] > 0) return @"侦察完成";
+    return @"待运行";
+}
+
 @implementation AFDailyTaskStatusPanel
 
 // v6.5.14: 把一组 chip 按每行 columns 个排成网格，逐行加入 stack（间距 8）。
@@ -9666,114 +9837,206 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     }
 }
 
+// 移植原作者 v3.4.2 的四态胶囊样式（done 绿 / partial 黄 / pending 红 / off 灰）
+- (UILabel *)statusPillWithText:(NSString *)text state:(NSString *)state height:(CGFloat)height {
+    UILabel *pill = [[UILabel alloc] init];
+    pill.text = text ?: @"";
+    pill.textAlignment = NSTextAlignmentCenter;
+    pill.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    pill.adjustsFontSizeToFitWidth = YES;
+    pill.minimumScaleFactor = 0.72;
+    pill.layer.cornerRadius = 10;
+    pill.layer.masksToBounds = YES;
+    pill.translatesAutoresizingMaskIntoConstraints = NO;
+    [pill.heightAnchor constraintEqualToConstant:height].active = YES;
+    if ([state isEqualToString:@"done"]) {
+        pill.backgroundColor = afThemeColor(0xE8F7EE, 1.0); pill.textColor = afThemeColor(0x0E7C51, 1.0);
+    } else if ([state isEqualToString:@"partial"]) {
+        pill.backgroundColor = afThemeColor(0xFFF3DD, 1.0); pill.textColor = afThemeColor(0x9A6300, 1.0);
+    } else if ([state isEqualToString:@"pending"]) {
+        pill.backgroundColor = afThemeColor(0xFCEBEC, 1.0); pill.textColor = afThemeColor(0xA43C47, 1.0);
+    } else {
+        pill.backgroundColor = afThemeColor(0xF1F3F5, 1.0); pill.textColor = afThemeColor(0x7A8491, 1.0);
+    }
+    return pill;
+}
+
+// 移植原作者 v3.4.2 AntForestDailyStatusPanel 视觉与数据源口径，保留本地 15 项 + 5 秒定时刷新。
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"日常任务状态";
     afThemeApply(self);
 
-    UIScrollView *scrollView = [[UIScrollView alloc] initWithFrame:CGRectZero];
-    scrollView.alwaysBounceVertical = YES;
-    scrollView.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:scrollView];
-
-    UIView *card = [[UIView alloc] init];
-    afGlassCard(card, 20);
-    card.translatesAutoresizingMaskIntoConstraints = NO;
-    [scrollView addSubview:card];
-
-    UIStackView *root = [[UIStackView alloc] init];
-    root.axis = UILayoutConstraintAxisVertical;
-    root.spacing = 12;
-    root.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:root];
-
     AntForestManager *mgr = AntForestManager.sharedInstance;
+    NSArray<NSDictionary *> *items = afDailyTaskItems();
+    NSMutableArray<NSDictionary *> *authorItems = [NSMutableArray array];
+    for (NSDictionary *it in items) [authorItems addObject:afDailyStatusItemAuthorStyle(it)];
+    NSArray<NSDictionary *> *energy = @[
+        @{@"name": @"收自己", @"on": @(mgr.enableGlobalAutomation && mgr.enableSelfCollect)},
+        @{@"name": @"偷取", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoCollect)},
+        @{@"name": @"复活", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoRevive)},
+        @{@"name": @"浇水", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoWater)}
+    ];
+    NSArray<NSString *> *schedTimes = [mgr.scheduledTimes isKindOfClass:NSArray.class] ? mgr.scheduledTimes : @[];
+    BOOL schedOn = mgr.enableGlobalAutomation && mgr.enableScheduledCollect && schedTimes.count > 0;
 
-    // 1. 小标题 + 15 项任务 chip（3 列网格，完成后显示 ✓）
-    // v6.5.18: chip 网格放进独立容器，支持定时刷新（切号/新日志后实时更新，纯展示）。
-    [root addArrangedSubview:afDailySectionTitle6514(@"今日任务完成情况")];
-    UIStackView *taskHost = [[UIStackView alloc] init];
-    taskHost.axis = UILayoutConstraintAxisVertical;
-    taskHost.spacing = 8;
-    self.taskGridHost6518 = taskHost;
-    [root addArrangedSubview:taskHost];
+    UIView *grabber = [[UIView alloc] init];
+    grabber.backgroundColor = afAlpha(afMutedColor(), 0.35);
+    grabber.layer.cornerRadius = 2.5;
+    grabber.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UILabel *titleLabel = [[UILabel alloc] init];
+    titleLabel.text = @"日常任务状态";
+    titleLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+    titleLabel.textColor = afInkColor();
+    titleLabel.textAlignment = NSTextAlignmentCenter;
+    titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+    // 1. 今日任务完成情况（3 列圆角胶囊网格，保留 15 项）
+    UIView *tasksCard = [[UIView alloc] init];
+    afGlassCard(tasksCard, 20);
+    tasksCard.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *tasksSub = [[UILabel alloc] init];
+    tasksSub.text = @"今日任务完成情况";
+    tasksSub.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    tasksSub.textColor = afMutedColor();
+    tasksSub.textAlignment = NSTextAlignmentCenter;
+    tasksSub.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *grid = [[UIStackView alloc] init];
+    grid.axis = UILayoutConstraintAxisVertical;
+    grid.spacing = 10;
+    grid.translatesAutoresizingMaskIntoConstraints = NO;
+    self.taskGridHost6518 = grid;
+    [tasksCard addSubview:tasksSub];
+    [tasksCard addSubview:grid];
+    [NSLayoutConstraint activateConstraints:@[
+        [tasksSub.topAnchor constraintEqualToAnchor:tasksCard.topAnchor constant:14],
+        [tasksSub.leadingAnchor constraintEqualToAnchor:tasksCard.leadingAnchor constant:14],
+        [tasksSub.trailingAnchor constraintEqualToAnchor:tasksCard.trailingAnchor constant:-14],
+        [grid.topAnchor constraintEqualToAnchor:tasksSub.bottomAnchor constant:12],
+        [grid.leadingAnchor constraintEqualToAnchor:tasksCard.leadingAnchor constant:14],
+        [grid.trailingAnchor constraintEqualToAnchor:tasksCard.trailingAnchor constant:-14],
+        [grid.bottomAnchor constraintEqualToAnchor:tasksCard.bottomAnchor constant:-14],
+    ]];
     [self rebuildTaskGrid6518];
 
-    // 2. 小标题 + 能量四开关 chip（4 列，开=绿底、关=灰底，不带 ✓）
-    [root addArrangedSubview:afDailySectionTitle6514(@"能量")];
-    NSArray<NSString *> *energyNames = @[@"收自己", @"偷取", @"复活", @"浇水"];
-    NSArray<NSNumber *> *energyVals = @[
-        @(mgr.enableSelfCollect), @(mgr.enableAutoCollect), @(mgr.enableAutoRevive), @(mgr.enableAutoWater)
-    ];
-    NSMutableArray *energyChips = [NSMutableArray array];
-    for (NSInteger i = 0; i < energyNames.count; i++) {
-        BOOL on6514 = [energyVals[i] boolValue];
-        NSString *label6514 = [NSString stringWithFormat:@"%@%@", energyNames[i], on6514 ? @"开" : @"关"];
-        [energyChips addObject:afDailyChip6514(label6514, on6514, NO)];
+    // 2. 能量（4 列开关状态 + 定时收取，照作者口径）
+    UILabel *energySectionLabel = [[UILabel alloc] init];
+    energySectionLabel.text = @"能量";
+    energySectionLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    energySectionLabel.textColor = afMutedColor();
+    energySectionLabel.textAlignment = NSTextAlignmentCenter;
+    energySectionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *energyCard = [[UIView alloc] init];
+    afGlassCard(energyCard, 20);
+    energyCard.translatesAutoresizingMaskIntoConstraints = NO;
+    UIStackView *energyRow = [[UIStackView alloc] init];
+    energyRow.axis = UILayoutConstraintAxisHorizontal;
+    energyRow.spacing = 8;
+    energyRow.distribution = UIStackViewDistributionFillEqually;
+    energyRow.translatesAutoresizingMaskIntoConstraints = NO;
+    for (NSDictionary *e in energy) {
+        BOOL isOn = [e[@"on"] boolValue];
+        NSString *txt = [NSString stringWithFormat:@"%@ %@", e[@"name"] ?: @"", isOn ? @"开" : @"关"];
+        [energyRow addArrangedSubview:[self statusPillWithText:txt state:(isOn ? @"done" : @"off") height:34]];
     }
-    afAddChipGrid6514(root, energyChips, 4);
-
-    // 3. 小标题 + 定时收取时刻 chip（3 列，无时刻时显示一行灰字）
-    NSString * (^onOff6514)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
-    NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
-    [root addArrangedSubview:afDailySectionTitle6514([NSString stringWithFormat:@"定时收取（%lu 个时刻）", (unsigned long)times.count])];
-    if (times.count) {
-        NSMutableArray *timeChips = [NSMutableArray array];
-        for (NSString *t in times) [timeChips addObject:afDailyChip6514(t, YES, NO)];
-        afAddChipGrid6514(root, timeChips, 3);
-    } else {
-        [root addArrangedSubview:afDailySectionTitle6514(@"未设置")];
-    }
-
-    // 4. 全局/任务总闸状态（灰字一行）
-    [root addArrangedSubview:afDailySectionTitle6514([NSString stringWithFormat:@"全局自动化 %@ ｜ 任务总闸 %@",
-        onOff6514(mgr.enableGlobalAutomation), onOff6514(mgr.enableDailyTasks)])];
-
+    UILabel *schedTitle = [[UILabel alloc] init];
+    schedTitle.text = @"定时收取";
+    schedTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    schedTitle.textColor = afInkColor();
+    schedTitle.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *schedCount = [[UILabel alloc] init];
+    schedCount.text = [NSString stringWithFormat:@"%lu 个时刻", (unsigned long)schedTimes.count];
+    schedCount.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    schedCount.textColor = schedOn ? afDeepTeal() : afMutedColor();
+    schedCount.translatesAutoresizingMaskIntoConstraints = NO;
+    UILabel *schedDetail = [[UILabel alloc] init];
+    schedDetail.text = schedTimes.count > 0 ? [schedTimes componentsJoinedByString:@"、"] : @"未设置";
+    schedDetail.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightMedium];
+    schedDetail.textColor = afMutedColor();
+    schedDetail.numberOfLines = 0;
+    schedDetail.translatesAutoresizingMaskIntoConstraints = NO;
+    [energyCard addSubview:energyRow];
+    [energyCard addSubview:schedTitle];
+    [energyCard addSubview:schedCount];
+    [energyCard addSubview:schedDetail];
     [NSLayoutConstraint activateConstraints:@[
-        [scrollView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [scrollView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [scrollView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scrollView.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [card.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor constant:16],
-        [card.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor constant:16],
-        [card.trailingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.trailingAnchor constant:-16],
-        [card.bottomAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.bottomAnchor constant:-16],
-        [card.widthAnchor constraintEqualToAnchor:scrollView.frameLayoutGuide.widthAnchor constant:-32],
-        [root.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
-        [root.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:14],
-        [root.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        [root.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-16],
+        [energyRow.topAnchor constraintEqualToAnchor:energyCard.topAnchor constant:14],
+        [energyRow.leadingAnchor constraintEqualToAnchor:energyCard.leadingAnchor constant:12],
+        [energyRow.trailingAnchor constraintEqualToAnchor:energyCard.trailingAnchor constant:-12],
+        [schedTitle.topAnchor constraintEqualToAnchor:energyRow.bottomAnchor constant:14],
+        [schedTitle.leadingAnchor constraintEqualToAnchor:energyCard.leadingAnchor constant:14],
+        [schedCount.centerYAnchor constraintEqualToAnchor:schedTitle.centerYAnchor],
+        [schedCount.trailingAnchor constraintEqualToAnchor:energyCard.trailingAnchor constant:-14],
+        [schedDetail.topAnchor constraintEqualToAnchor:schedTitle.bottomAnchor constant:4],
+        [schedDetail.leadingAnchor constraintEqualToAnchor:energyCard.leadingAnchor constant:14],
+        [schedDetail.trailingAnchor constraintEqualToAnchor:energyCard.trailingAnchor constant:-14],
+        [schedDetail.bottomAnchor constraintEqualToAnchor:energyCard.bottomAnchor constant:-14],
     ]];
 
     UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    afGlassCard(copyBtn, 18);
-    [copyBtn setTitle:@"复制" forState:UIControlStateNormal];
-    [copyBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    copyBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
     copyBtn.backgroundColor = afAccentGreen();
+    [copyBtn setTitle:@"复制" forState:UIControlStateNormal];
+    [copyBtn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    copyBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    copyBtn.layer.cornerRadius = 22;
     copyBtn.translatesAutoresizingMaskIntoConstraints = NO;
     [copyBtn addTarget:self action:@selector(copyStatus) forControlEvents:UIControlEventTouchUpInside];
+
+    UIScrollView *scroll = [[UIScrollView alloc] init];
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    UIView *content = [[UIView alloc] init];
+    content.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:content];
+    [content addSubview:tasksCard];
+    [content addSubview:energySectionLabel];
+    [content addSubview:energyCard];
+
+    [self.view addSubview:grabber];
+    [self.view addSubview:titleLabel];
+    [self.view addSubview:scroll];
     [self.view addSubview:copyBtn];
+
     [NSLayoutConstraint activateConstraints:@[
-        [copyBtn.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:20],
-        [copyBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-20],
-        [copyBtn.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-14],
-        [copyBtn.heightAnchor constraintEqualToConstant:50],
+        [grabber.topAnchor constraintEqualToAnchor:self.view.topAnchor constant:8],
+        [grabber.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [grabber.widthAnchor constraintEqualToConstant:40],
+        [grabber.heightAnchor constraintEqualToConstant:5],
+        [titleLabel.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:12],
+        [titleLabel.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [titleLabel.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [scroll.topAnchor constraintEqualToAnchor:titleLabel.bottomAnchor constant:12],
+        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:copyBtn.topAnchor constant:-12],
+        [content.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [content.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [content.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [content.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [content.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+        [tasksCard.topAnchor constraintEqualToAnchor:content.topAnchor],
+        [tasksCard.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:14],
+        [tasksCard.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
+        [energySectionLabel.topAnchor constraintEqualToAnchor:tasksCard.bottomAnchor constant:14],
+        [energySectionLabel.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:14],
+        [energySectionLabel.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
+        [energyCard.topAnchor constraintEqualToAnchor:energySectionLabel.bottomAnchor constant:8],
+        [energyCard.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:14],
+        [energyCard.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-14],
+        [energyCard.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-8],
+        [copyBtn.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [copyBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [copyBtn.heightAnchor constraintEqualToConstant:44],
+        [copyBtn.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12],
     ]];
-    // 为底部固定的“复制”按钮留出滚动空间（避免与 contentLayoutGuide.bottom 约束冲突）
-    scrollView.contentInset = UIEdgeInsetsMake(0, 0, 80, 0);
     // v6.5.18: 任务状态 5 秒定时刷新（纯展示、读 scoped 标记，零发包）。
-    // v6.5.20: scheduledTimerWithTimeInterval: 已自动把 timer 加入当前 runloop 的 default mode 并启动，
-    //   原先紧接着再手动 addTimer:forMode:NSRunLoopCommonModes 属重复加入（冗余），删除之；触发与功能不变。
     self.dailyRefreshTimer6518 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(rebuildTaskGrid6518) userInfo:nil repeats:YES];
 }
 
-// v6.5.18: 重建 15 项任务 chip 网格（只在状态签名变化时重绘，避免每秒影响布局）。
+// v6.5.18: 重建 15 项任务胶囊网格（只在状态签名变化时重绘，避免每秒影响布局；移植作者四态胶囊配色）。
 - (void)rebuildTaskGrid6518 {
     UIStackView *host = self.taskGridHost6518;
     if (!host) return;
     NSArray<NSDictionary *> *items = afDailyTaskItems();
-    // 用当前完成状态做签名，状态没变就不重绘，避免不必要的 UI 抖动。
     NSMutableString *sig = [NSMutableString string];
     for (NSDictionary *it in items) [sig appendFormat:@"%@%@%@", it[@"name"], it[@"state"], it[@"progress"] ?: @""];
     if ([host.accessibilityIdentifier isEqualToString:sig]) return;
@@ -9782,11 +10045,12 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
         [host removeArrangedSubview:v];
         [v removeFromSuperview];
     }
-    NSMutableArray *taskChips = [NSMutableArray array];
+    NSMutableArray *taskPills = [NSMutableArray array];
     for (NSDictionary *it in items) {
-        [taskChips addObject:afDailyChipState6543(it[@"name"], [it[@"state"] integerValue], it[@"progress"])];
+        NSDictionary *a = afDailyStatusItemAuthorStyle(it);
+        [taskPills addObject:[self statusPillWithText:a[@"text"] state:a[@"state"] height:38]];
     }
-    afAddChipGrid6514(host, taskChips, 3);
+    afAddChipGrid6514(host, taskPills, 3);
 }
 
 - (void)dealloc {
