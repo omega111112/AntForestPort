@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.67"
+#define AF_VERSION_TAG  @"v6.5.68"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4837,6 +4837,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【顶栏样式一比一还原作者 v3.5.1】v6.5.68：按用户要求把电源开关移到顶栏按钮最左边、样式与作者逐字一致（power 14 bold、32x32、圆角 16、描边 1.5、阴影 0.16），其余顶栏圆钮同步对齐作者样式（pointSize 13、32x32、圆角 16、spacing 4），删掉「设置」旁的任务状态圆钮（日常任务状态仍可长按右上角实时进度或从设置页进入）；电源控制逻辑（toggleGlobalAutomation → setGlobalAutomationEnabled:persist:YES，控制全部自动化功能）完全不动，仅移动位置与外观，右上角薛版实时进度与重度面板不动。",
                 @"【状态快照完全对齐作者 dailyTaskStatusSnapshot】v6.5.67：按用户要求把状态快照完全改成和原作者 v3.4.2 一样，删掉我之前在 PortEntry.m 自创的 afDailyStatusItemAuthorStyle/afDailyHeaderStatusAuthor 映射层与多行图例复制文案。①【AntForestManager 新增 dailyTaskStatusSnapshot】一比一移植作者六字段只读快照 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText：items 用作者 makeItem 四态（done ✓ / partial x/y 或已完N / pending 待跑 / off 关闭）、logDoneToday 按当日日志命中完成短语、completedCountForTokens 按 gDailyCompletedTasks token 回退「已完N」、headerStatus 按总闸/静默/运行中/侦察完成/待运行判定、copyText 与能量/定时收取文案逐字对齐作者；按用户此前确认保留本地 15 项（作者 12 项 + 无纸化阅读/捐蛋/捐步），进度与完成集合复用本地 UID 隔离实现，data 源零发包不改判据。②【面板与复制全吃快照】AFDailyTaskStatusPanel 的 viewDidLoad/rebuildTaskGrid6518/copyStatus 与 afDailyTaskStatusText 全部直接读快照字段，删除自定义转换函数。③【顶栏第六按钮说明】作者 v3.4.2 顶栏第六按钮=全局自动化总开关 enableGlobalAutomation，本地左上角 globalPowerButton 已等价存在；设置页「日常任务总闸（15 项）」为本地独有的日常任务分项总闸，两者是「与」关系不重复，未改按钮。右上角薛版实时进度与重度面板不动。",
                 @"【对齐原作者 linjianyi1998/AntForest-ZhiYao 最近版本】v6.5.66：严格逐版核对 v3.4.2~v3.5.1，只移植本地确实缺失的功能、已有等价实现不重复改。①【日常任务状态面板照作者口径（保留 15 项）】按作者 AntForestDailyStatusPanel 的视觉与数据源口径重写：grabber+居中标题、今日任务完成情况 3 列四态胶囊（done 绿/partial 黄/pending 红/off 灰）、能量 4 开关+定时收取卡片、底部圆角复制按钮，保留本地 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度、5 秒定时刷新；右上角薛版实时进度与重度面板不动。②【v3.4.3 海洋 RESCUE 去重】开启 AI摸鱼时海洋侧不再重复拉 ANTAIFISH_RESCUE_AND_RESTORE。③【v3.5.0 收取好友能量解耦】回包出口改为三开关（偷取/收自己/日常任务）任一开即放行，仍受全局总闸约束。④【v3.5.0 AI摸鱼防截胡与跑满】连摸上限 20→60、10 秒断链看门狗续摸、解救 pending 状态识别、homepage/touchfish/rescueFish 专用 rpc_af_aifish_* callbackId；本地 safeFlushBridge 门禁不变。⑤【v3.5.0 每日能量签到误报修复】energyContinuousSign 不再清除 SIGN_TODAY，无真实 signId 不盲发空 entityId 的 antiep.sign，先拉 queryTaskList 获取真实实体。⑥【v3.5.1 真后台启动后自动关闭】常驻后台状态页新增「不限制/半小时/一小时/两小时」四档，开启真后台即倒计时、到点自动关闭并记录日志，运行中切换立即重算、状态报告显示剩余时间。原作者 v3.4.4 进度持久化/已完N、v3.5.0 庄园字段优先与睡觉余粮保护、森林寻宝防截胡本地已等价或更优，不重复改；自动检查更新 API 按用户要求不移植。纯功能对齐，不改任何发包判据/成功判据/风控与去重。",
                 @"【开关介绍对齐实际功能+右上角实时文案去重「等」字】v6.5.65：①【设置页/使用说明介绍同步】按近期多次门禁与判据修复逐条核对介绍文案，消除与实际功能不符的表述：日常任务总闸由「12 项」改为「15 项」（看板 15 项、串行链 13 模块，与 v6.5.14 起一致，同步顶部提示卡/四列长按说明/使用说明/toast）；无纸化阅读补「三件套门禁（全局自动化/任务总闸/静默时段）+ 进度接入看板 x/150g + 同 token 冷却不重复开轮」；公益捐赠由「命中限流即停」改为「捐蛋/捐步分开记成功标记、回读确认才写看板、失败按各自 30 分钟冷却重试」；小鸡睡觉由「回读状态确认成功、失败每日 3 次封顶」改为「发出即算成功、占当日名额、外出跳过不占名额」（对齐 v6.0.9/v6.4.9 极简回退与 v6.5.15 在家判据）；全局自动化总控补「步数模拟按自身开关独立运行、不受总闸约束」。纯文案对齐，不动任何发包判据、门禁、成功判据、风控与去重。②【右上角实时进度文案去重「等」字】薛版格式「日常任务 %@ · 等%@ %lds」第二个 %@ 是前序模块名；旧代码等待前一步收尾时误传「等待前一步收尾」，与格式串的「等」叠成「等等待前一步收尾」（多一个等字、出现「等等待」三连字）。现改为传前序模块短名（如「等金豆」「等领奖励」），并在文案拼装处剥掉重复「等」前缀兼容当天残留轨迹；薛版逐字格式不变，纯展示、不改判据。",
@@ -6594,16 +6595,35 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     afGlassCard(statsCard, 20);
     statsCard.translatesAutoresizingMaskIntoConstraints = NO;
 
-    // 2. 顶部右侧：6 个圆形工具按钮（清空 / 复制 / 浇水 / 刷新扫描 / 日常任务状态 / 设置）
-    //    v6.4.1: 新增“日常任务状态”一键入口（从设置页移到此处），并把圆钮尺寸/间距微调，
-    //            保证 6 个按钮仍塞进原来 5 个的宽度，不挤压左侧统计数字。
+    // 2. 顶部右侧：6 个圆形工具按钮（全局开关 / 清空 / 复制 / 浇水 / 刷新扫描 / 设置）
+    //    v6.5.68: 按作者 v3.5.1 一比一还原——电源开关移到顶栏按钮最左边、样式逐字一致（power 14 bold、
+    //             32x32、圆角 16、描边 1.5、阴影 0.16）；删掉原「设置」旁的任务状态圆钮（日常任务状态仍可
+    //             长按右上角实时进度 / 从设置页进入），顶栏按钮样式与作者完全一致。
+    UIButton *powerButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImage *powerImg = [UIImage systemImageNamed:@"power" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightBold]];
+    [powerButton setImage:powerImg forState:UIControlStateNormal];
+    powerButton.tintColor = UIColor.whiteColor;
+    powerButton.backgroundColor = afAccentGreen();
+    powerButton.layer.cornerRadius = 16;
+    powerButton.layer.borderWidth = 1.5;
+    powerButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.9].CGColor;
+    powerButton.layer.shadowColor = afThemeCGColor(0x1E5670, 1.0);
+    powerButton.layer.shadowOpacity = 0.16;
+    powerButton.layer.shadowRadius = 8;
+    powerButton.layer.shadowOffset = CGSizeMake(0, 3);
+    powerButton.accessibilityLabel = @"全局自动化总开关";
+    powerButton.translatesAutoresizingMaskIntoConstraints = NO;
+    [powerButton.widthAnchor constraintEqualToConstant:32].active = YES;
+    [powerButton.heightAnchor constraintEqualToConstant:32].active = YES;
+    [powerButton addTarget:self action:@selector(toggleGlobalAutomation) forControlEvents:UIControlEventTouchUpInside];
+    self.globalPowerButton = powerButton;
+
     UIButton *clearButton = [self topBarButtonWithIcon:@"trash.fill" action:@selector(clearLogs) accessibilityLabel:@"清空日志"];
     UIButton *copyButton = [self topBarButtonWithIcon:@"doc.on.doc.fill" action:@selector(copyDiagnosticLogs:) accessibilityLabel:@"复制日志"];
     UIButton *waterButton = [self topBarButtonWithIcon:@"drop.fill" action:@selector(showQuickWater) accessibilityLabel:@"好友浇水"];
     UIButton *scanButton = [self topBarButtonWithIcon:@"arrow.clockwise" action:@selector(triggerQuickScan:) accessibilityLabel:@"立即扫描"];
-    UIButton *dailyStatusButton641 = [self topBarButtonWithIcon:@"checklist.checked" action:@selector(showDailyTaskStatusFromLog641) accessibilityLabel:@"日常任务状态"];
     UIButton *settingsButton = [self topBarButtonWithIcon:@"gearshape.fill" action:@selector(showSettings) accessibilityLabel:@"功能设置"];
-    UIStackView *rightButtons = [[UIStackView alloc] initWithArrangedSubviews:@[clearButton, copyButton, waterButton, scanButton, dailyStatusButton641, settingsButton]];
+    UIStackView *rightButtons = [[UIStackView alloc] initWithArrangedSubviews:@[powerButton, clearButton, copyButton, waterButton, scanButton, settingsButton]];
     rightButtons.axis = UILayoutConstraintAxisHorizontal;
     rightButtons.spacing = 4;
     rightButtons.alignment = UIStackViewAlignmentCenter;
@@ -6855,23 +6875,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     self.tableView.backgroundColor = [UIColor clearColor];
     self.tableView.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIButton *powerButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *powerImg = [UIImage systemImageNamed:@"power" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightBold]];
-    [powerButton setImage:powerImg forState:UIControlStateNormal];
-    powerButton.tintColor = UIColor.whiteColor;
-    powerButton.backgroundColor = afAccentGreen();
-    powerButton.layer.cornerRadius = 18;
-    powerButton.layer.borderWidth = 1.5;
-    powerButton.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.9].CGColor;
-    powerButton.layer.shadowColor = afThemeCGColor(0x1E5670, 1.0);
-    powerButton.layer.shadowOpacity = 0.18;
-    powerButton.layer.shadowRadius = 8;
-    powerButton.layer.shadowOffset = CGSizeMake(0, 3);
-    powerButton.accessibilityLabel = @"全局自动化总开关";
-    powerButton.translatesAutoresizingMaskIntoConstraints = NO;
-    [powerButton addTarget:self action:@selector(toggleGlobalAutomation) forControlEvents:UIControlEventTouchUpInside];
-    self.globalPowerButton = powerButton;
-    [self.view addSubview:powerButton];
+    // v6.5.68: 电源按钮已移入 rightButtons 最左（见上方），此处不再单独创建左上角绿钮。
     [self.view addSubview:grabber];
     [self.view addSubview:statsCard];
     [self.view addSubview:leftStats];
@@ -6904,12 +6908,9 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [statsCard.bottomAnchor constraintEqualToAnchor:leftStats.bottomAnchor constant:6],
         [statsCard.leadingAnchor constraintEqualToAnchor:leftStats.leadingAnchor constant:-8],
         [statsCard.trailingAnchor constraintEqualToAnchor:leftStats.trailingAnchor constant:8],
-        [powerButton.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],
-        [powerButton.centerYAnchor constraintEqualToAnchor:leftStats.centerYAnchor],
-        [powerButton.widthAnchor constraintEqualToConstant:36],
-        [powerButton.heightAnchor constraintEqualToConstant:36],
+        // v6.5.68: 电源移入 rightButtons 最左，统计栏回到作者式的左对齐（leading 22）
         [leftStats.topAnchor constraintEqualToAnchor:grabber.bottomAnchor constant:12],
-        [leftStats.leadingAnchor constraintEqualToAnchor:powerButton.trailingAnchor constant:8],
+        [leftStats.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:22],
         [leftStats.trailingAnchor constraintLessThanOrEqualToAnchor:rightButtons.leadingAnchor constant:-8],
 
         // v6.5.57: 一比一还原图二顶栏——「今日」行右侧放实时进度，6 圆钮下移到「累计」行右侧
@@ -6972,8 +6973,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self updateRoutineProgressLabel];
 }
 // v6.5.57: 长按右上角实时进度 → 打开图二轻量看板 AFDailyTaskStatusPanel（薛版 routineProgressLongPressed）
-//   图二薛版长按实时进度进入的「日常任务状态」即轻量看板（今日任务完成情况 + chip + 能量 + 定时收取 + 复制），
-//   与右上角 checklist 圆钮入口 showDailyTaskStatusFromLog641 完全一致，零闪退。
+//   图二薛版长按实时进度进入的「日常任务状态」即轻量看板（今日任务完成情况 + chip + 能量 + 定时收取 + 复制）。
+//   v6.5.68: 顶栏设置旁的 checklist 圆钮已删，日常任务状态统一由此长按入口与设置页进入。
 - (void)routineProgressLongPressed:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;
     [self showDailyTaskStatusFromLog641];
@@ -7179,12 +7180,13 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 
 - (UIButton *)topBarButtonWithIcon:(NSString *)iconName action:(SEL)action accessibilityLabel:(NSString *)label {
     UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold];
+    // v6.5.68: 与作者 v3.5.1 topBarButtonWithIcon 逐字一致（pointSize 13 / 圆角 16）
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
     UIImage *img = [UIImage systemImageNamed:iconName withConfiguration:config];
     [btn setImage:img forState:UIControlStateNormal];
     btn.tintColor = afDeepTeal();
     btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.80];
-    btn.layer.cornerRadius = 17.5;
+    btn.layer.cornerRadius = 16;
     btn.layer.borderWidth = 1;
     btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.92].CGColor;
     btn.layer.shadowColor = afThemeCGColor(0x1E5670, 1.0);
@@ -7194,9 +7196,9 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     btn.accessibilityLabel = label;
     if (action) [btn addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
     btn.translatesAutoresizingMaskIntoConstraints = NO;
-    // v6.4.1: 35→31，配合 spacing 6→4，6 个圆钮总宽不超过原 5 个，避免挤压左侧统计
-    [btn.widthAnchor constraintEqualToConstant:31].active = YES;
-    [btn.heightAnchor constraintEqualToConstant:31].active = YES;
+    // v6.5.68: 顶栏按钮样式按作者 v3.5.1 一比一还原（pointSize 13 / 圆角 16 / 32x32，spacing 4）
+    [btn.widthAnchor constraintEqualToConstant:32].active = YES;
+    [btn.heightAnchor constraintEqualToConstant:32].active = YES;
     return btn;
 }
 
