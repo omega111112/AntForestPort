@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.66"
+#define AF_VERSION_TAG  @"v6.5.67"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -3165,6 +3165,8 @@ static void installEarnEnergyCollector(id controller) {
 // v6.4.0: 日常任务状态看板（只读诊断页，对齐薛宇航 3.3.2）
 @interface AFDailyTaskStatusPanel : UIViewController
 @property (nonatomic, strong) UITextView *statusTextView;
+// v6.5.67: author AntForestDailyStatusPanel 复制文案（来自 dailyTaskStatusSnapshot.copyText）
+@property (nonatomic, copy) NSString *exportSummaryText;
 // v6.5.18: 任务 chip 网格容器 + 定时刷新（切号/新日志后实时更新，纯展示不发包）
 @property (nonatomic, strong) UIStackView *taskGridHost6518;
 @property (nonatomic, strong) NSTimer *dailyRefreshTimer6518;
@@ -4835,6 +4837,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【状态快照完全对齐作者 dailyTaskStatusSnapshot】v6.5.67：按用户要求把状态快照完全改成和原作者 v3.4.2 一样，删掉我之前在 PortEntry.m 自创的 afDailyStatusItemAuthorStyle/afDailyHeaderStatusAuthor 映射层与多行图例复制文案。①【AntForestManager 新增 dailyTaskStatusSnapshot】一比一移植作者六字段只读快照 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText：items 用作者 makeItem 四态（done ✓ / partial x/y 或已完N / pending 待跑 / off 关闭）、logDoneToday 按当日日志命中完成短语、completedCountForTokens 按 gDailyCompletedTasks token 回退「已完N」、headerStatus 按总闸/静默/运行中/侦察完成/待运行判定、copyText 与能量/定时收取文案逐字对齐作者；按用户此前确认保留本地 15 项（作者 12 项 + 无纸化阅读/捐蛋/捐步），进度与完成集合复用本地 UID 隔离实现，data 源零发包不改判据。②【面板与复制全吃快照】AFDailyTaskStatusPanel 的 viewDidLoad/rebuildTaskGrid6518/copyStatus 与 afDailyTaskStatusText 全部直接读快照字段，删除自定义转换函数。③【顶栏第六按钮说明】作者 v3.4.2 顶栏第六按钮=全局自动化总开关 enableGlobalAutomation，本地左上角 globalPowerButton 已等价存在；设置页「日常任务总闸（15 项）」为本地独有的日常任务分项总闸，两者是「与」关系不重复，未改按钮。右上角薛版实时进度与重度面板不动。",
                 @"【对齐原作者 linjianyi1998/AntForest-ZhiYao 最近版本】v6.5.66：严格逐版核对 v3.4.2~v3.5.1，只移植本地确实缺失的功能、已有等价实现不重复改。①【日常任务状态面板照作者口径（保留 15 项）】按作者 AntForestDailyStatusPanel 的视觉与数据源口径重写：grabber+居中标题、今日任务完成情况 3 列四态胶囊（done 绿/partial 黄/pending 红/off 灰）、能量 4 开关+定时收取卡片、底部圆角复制按钮，保留本地 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度、5 秒定时刷新；右上角薛版实时进度与重度面板不动。②【v3.4.3 海洋 RESCUE 去重】开启 AI摸鱼时海洋侧不再重复拉 ANTAIFISH_RESCUE_AND_RESTORE。③【v3.5.0 收取好友能量解耦】回包出口改为三开关（偷取/收自己/日常任务）任一开即放行，仍受全局总闸约束。④【v3.5.0 AI摸鱼防截胡与跑满】连摸上限 20→60、10 秒断链看门狗续摸、解救 pending 状态识别、homepage/touchfish/rescueFish 专用 rpc_af_aifish_* callbackId；本地 safeFlushBridge 门禁不变。⑤【v3.5.0 每日能量签到误报修复】energyContinuousSign 不再清除 SIGN_TODAY，无真实 signId 不盲发空 entityId 的 antiep.sign，先拉 queryTaskList 获取真实实体。⑥【v3.5.1 真后台启动后自动关闭】常驻后台状态页新增「不限制/半小时/一小时/两小时」四档，开启真后台即倒计时、到点自动关闭并记录日志，运行中切换立即重算、状态报告显示剩余时间。原作者 v3.4.4 进度持久化/已完N、v3.5.0 庄园字段优先与睡觉余粮保护、森林寻宝防截胡本地已等价或更优，不重复改；自动检查更新 API 按用户要求不移植。纯功能对齐，不改任何发包判据/成功判据/风控与去重。",
                 @"【开关介绍对齐实际功能+右上角实时文案去重「等」字】v6.5.65：①【设置页/使用说明介绍同步】按近期多次门禁与判据修复逐条核对介绍文案，消除与实际功能不符的表述：日常任务总闸由「12 项」改为「15 项」（看板 15 项、串行链 13 模块，与 v6.5.14 起一致，同步顶部提示卡/四列长按说明/使用说明/toast）；无纸化阅读补「三件套门禁（全局自动化/任务总闸/静默时段）+ 进度接入看板 x/150g + 同 token 冷却不重复开轮」；公益捐赠由「命中限流即停」改为「捐蛋/捐步分开记成功标记、回读确认才写看板、失败按各自 30 分钟冷却重试」；小鸡睡觉由「回读状态确认成功、失败每日 3 次封顶」改为「发出即算成功、占当日名额、外出跳过不占名额」（对齐 v6.0.9/v6.4.9 极简回退与 v6.5.15 在家判据）；全局自动化总控补「步数模拟按自身开关独立运行、不受总闸约束」。纯文案对齐，不动任何发包判据、门禁、成功判据、风控与去重。②【右上角实时进度文案去重「等」字】薛版格式「日常任务 %@ · 等%@ %lds」第二个 %@ 是前序模块名；旧代码等待前一步收尾时误传「等待前一步收尾」，与格式串的「等」叠成「等等待前一步收尾」（多一个等字、出现「等等待」三连字）。现改为传前序模块短名（如「等金豆」「等领奖励」），并在文案拼装处剥掉重复「等」前缀兼容当天残留轨迹；薛版逐字格式不变，纯展示、不改判据。",
                 @"【无纸化重复跑修复+全局总闸补齐漏网功能】v6.5.64：①【无纸化不再重复开轮/刷屏】针对系统故障期日志每 20~30 秒重复出现「从页面请求头里发现 token / 页面自带 token（JWT 形态），直接接管」并每次重新走一轮的问题：AFBookRead 新增同一张 token 的轮次冷却（本轮结束后 10 分钟内，页面重复交来的同一张 token 不再重开 startWithAuthCode，也不重复打印接管日志；换新 token 立即放行，30 分钟定时器 runFromHomeLoop 不受影响）与同 token 嗅探节流（120 秒），并在轮次结束时复位 v6.5.63「页面 token 已信任」标记、避免旧 token 长期被当新 token 跳过校验；gBRRunning 并发互斥不变。②【全局自动化总闸补齐】按核查结果堵住未受全局总闸约束的被动路径：统一发包出口 safeFlushBridge 增加总开关门禁；自动复活（入队/发送/好友扫描/回包）、1V1 能量挑战（自动开启与领奖）、神奇海洋（清理/好友海域/海洋能量/任务回包）、能量雨（后台轮次/回包/页面入口）、打地鼠、光盘绿色打卡、气泡与巡护动物能量收取、好友浇水发送、庄园/农场/游戏奖励等响应处理器均补 enableGlobalAutomation 门禁，总闸关闭后被动回包不再触发任何发包；步数模拟仍按原设计仅由自身开关控制、不受总闸约束。纯门禁收紧，不动任何发包判据/成功判据/风控与去重。",
@@ -9744,66 +9747,11 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     }
     return items;
 }
+// v6.5.67: 复制文案完全取作者 dailyTaskStatusSnapshot 的 copyText（删掉我之前自定义的多行图例文案）。
 static NSString *afDailyTaskStatusText(void) {
-    AntForestManager *mgr = AntForestManager.sharedInstance;
-    NSString *today = afDailyTaskTodayString640();
-    NSArray<NSDictionary *> *items = afDailyTaskItems();
-    NSInteger doneCount = 0, partialCount = 0, pendingCount = 0, closedCount = 0;
-    NSMutableString *taskLines = [NSMutableString string];
-    for (NSDictionary *it in items) {
-        NSInteger st = [it[@"state"] integerValue];
-        if (st == 3) doneCount++;
-        else if (st == 2) partialCount++;
-        else if (st == 1) pendingCount++;
-        else closedCount++;
-        NSString *mark = st == 3 ? @"✓" : (st == 2 ? (it[@"progress"] ?: @"部分") : (st == 1 ? @"待跑" : @"关闭"));
-        [taskLines appendFormat:@"  %@ %@\n", it[@"name"], mark];
-    }
-    NSString * (^onOff)(BOOL) = ^NSString *(BOOL v) { return v ? @"开" : @"关"; };
-    NSArray<NSString *> *times = mgr.scheduledTimes ?: @[];
-    NSString *timeText = times.count ? [times componentsJoinedByString:@"、"] : @"未设置";
-    NSMutableString *text = [NSMutableString string];
-    [text appendFormat:@"日常任务状态（%@）\n", today];
-    [text appendFormat:@"日常任务 今日已完成 %ld/%ld 项（部分 %ld · 待跑 %ld · 关闭 %ld）\n",
-        (long)doneCount, (long)items.count, (long)partialCount, (long)pendingCount, (long)closedCount];
-    [text appendString:@"说明：✓=出现全部完成日志；部分=已跑但未全完成；待跑=今日无日志；关闭=对应开关关\n\n"];
-    [text appendString:@"【今日任务完成情况】\n"];
-    [text appendString:taskLines];
-    [text appendString:@"\n【能量】\n"];
-    [text appendFormat:@"  收自己 %@ ｜ 偷取 %@ ｜ 复活 %@ ｜ 浇水 %@\n",
-        onOff(mgr.enableSelfCollect), onOff(mgr.enableAutoCollect), onOff(mgr.enableAutoRevive), onOff(mgr.enableAutoWater)];
-    [text appendFormat:@"\n【定时收取】%lu 个时刻\n  %@\n", (unsigned long)times.count, timeText];
-    [text appendFormat:@"\n全局自动化 %@ ｜ 任务总闸 %@\n", onOff(mgr.enableGlobalAutomation), onOff(mgr.enableDailyTasks)];
-    return text;
-}
-
-// 移植原作者 v3.4.2~v3.4.4 面板口径：把本地 15 项的 state 数字映射为作者四态字符串与文案，
-//   保留 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度，UI 与配色对齐 AntForestDailyStatusPanel。
-static NSDictionary *afDailyStatusItemAuthorStyle(NSDictionary *it) {
-    NSInteger st = [it[@"state"] integerValue];
-    NSString *name = it[@"name"] ?: @"";
-    NSString *prog = it[@"progress"];
-    NSString *state = @"off", *text = @"";
-    if (st == 3) {
-        state = @"done"; text = [NSString stringWithFormat:@"%@ ✓", name];
-    } else if (st == 2) {
-        state = @"partial"; text = [NSString stringWithFormat:@"%@ %@", name, prog.length ? prog : @"部分"];
-    } else if (st == 1) {
-        state = @"pending"; text = [NSString stringWithFormat:@"%@ 待跑", name];
-    } else {
-        state = @"off"; text = [NSString stringWithFormat:@"%@ 关闭", name];
-    }
-    return @{@"name": name, @"state": state, @"text": text};
-}
-
-static NSString *afDailyHeaderStatusAuthor(void) {
-    AntForestManager *mgr = AntForestManager.sharedInstance;
-    if (!mgr.enableGlobalAutomation || !mgr.enableDailyTasks) return @"已关闭";
-    NSDictionary *snap = [mgr afRoutineStatusSnapshot];
-    if ([snap[@"quiet"] boolValue]) return @"静默中";
-    if ([snap[@"running"] boolValue]) return @"运行中";
-    if ([[mgr afDailyDoneMap6518ForDay:afDailyTaskTodayString640()] count] > 0) return @"侦察完成";
-    return @"待运行";
+    NSDictionary *snap = [[AntForestManager sharedInstance] dailyTaskStatusSnapshot];
+    NSString *copyText = snap[@"copyText"];
+    return [copyText isKindOfClass:NSString.class] ? copyText : @"";
 }
 
 @implementation AFDailyTaskStatusPanel
@@ -9861,23 +9809,18 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     return pill;
 }
 
-// 移植原作者 v3.4.2 AntForestDailyStatusPanel 视觉与数据源口径，保留本地 15 项 + 5 秒定时刷新。
+// v6.5.67: 完全移植原作者 v3.4.2 AntForestDailyStatusPanel——全部数据直接从 dailyTaskStatusSnapshot 六字段取，
+//   保留本地 15 项 + 5 秒定时刷新；右上角薛版实时进度与重度面板不动。
 - (void)viewDidLoad {
     [super viewDidLoad];
     afThemeApply(self);
 
-    AntForestManager *mgr = AntForestManager.sharedInstance;
-    NSArray<NSDictionary *> *items = afDailyTaskItems();
-    NSMutableArray<NSDictionary *> *authorItems = [NSMutableArray array];
-    for (NSDictionary *it in items) [authorItems addObject:afDailyStatusItemAuthorStyle(it)];
-    NSArray<NSDictionary *> *energy = @[
-        @{@"name": @"收自己", @"on": @(mgr.enableGlobalAutomation && mgr.enableSelfCollect)},
-        @{@"name": @"偷取", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoCollect)},
-        @{@"name": @"复活", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoRevive)},
-        @{@"name": @"浇水", @"on": @(mgr.enableGlobalAutomation && mgr.enableAutoWater)}
-    ];
-    NSArray<NSString *> *schedTimes = [mgr.scheduledTimes isKindOfClass:NSArray.class] ? mgr.scheduledTimes : @[];
-    BOOL schedOn = mgr.enableGlobalAutomation && mgr.enableScheduledCollect && schedTimes.count > 0;
+    NSDictionary *snap = [[AntForestManager sharedInstance] dailyTaskStatusSnapshot];
+    NSArray<NSDictionary *> *items = [snap[@"items"] isKindOfClass:NSArray.class] ? snap[@"items"] : @[];
+    NSArray<NSDictionary *> *energy = [snap[@"energy"] isKindOfClass:NSArray.class] ? snap[@"energy"] : @[];
+    NSArray<NSString *> *schedTimes = [snap[@"scheduledTimes"] isKindOfClass:NSArray.class] ? snap[@"scheduledTimes"] : @[];
+    BOOL schedOn = [snap[@"scheduledEnabled"] boolValue];
+    self.exportSummaryText = [snap[@"copyText"] isKindOfClass:NSString.class] ? snap[@"copyText"] : @"";
 
     UIView *grabber = [[UIView alloc] init];
     grabber.backgroundColor = afAlpha(afMutedColor(), 0.35);
@@ -10032,13 +9975,15 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     self.dailyRefreshTimer6518 = [NSTimer scheduledTimerWithTimeInterval:5.0 target:self selector:@selector(rebuildTaskGrid6518) userInfo:nil repeats:YES];
 }
 
-// v6.5.18: 重建 15 项任务胶囊网格（只在状态签名变化时重绘，避免每秒影响布局；移植作者四态胶囊配色）。
+// v6.5.67: 重建 15 项任务胶囊网格——直接取作者 dailyTaskStatusSnapshot 的 items（name/state/text），
+//   只在状态签名变化时重绘，避免每秒影响布局；四态胶囊配色逐字对齐 AntForestDailyStatusPanel。
 - (void)rebuildTaskGrid6518 {
     UIStackView *host = self.taskGridHost6518;
     if (!host) return;
-    NSArray<NSDictionary *> *items = afDailyTaskItems();
+    NSArray<NSDictionary *> *items = [[[AntForestManager sharedInstance] dailyTaskStatusSnapshot][@"items"] isKindOfClass:NSArray.class]
+        ? [[AntForestManager sharedInstance] dailyTaskStatusSnapshot][@"items"] : @[];
     NSMutableString *sig = [NSMutableString string];
-    for (NSDictionary *it in items) [sig appendFormat:@"%@%@%@", it[@"name"], it[@"state"], it[@"progress"] ?: @""];
+    for (NSDictionary *it in items) [sig appendFormat:@"%@%@%@", it[@"name"] ?: @"", it[@"state"] ?: @"", it[@"text"] ?: @""];
     if ([host.accessibilityIdentifier isEqualToString:sig]) return;
     host.accessibilityIdentifier = sig;
     for (UIView *v in [host.arrangedSubviews copy]) {
@@ -10047,8 +9992,7 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     }
     NSMutableArray *taskPills = [NSMutableArray array];
     for (NSDictionary *it in items) {
-        NSDictionary *a = afDailyStatusItemAuthorStyle(it);
-        [taskPills addObject:[self statusPillWithText:a[@"text"] state:a[@"state"] height:38]];
+        [taskPills addObject:[self statusPillWithText:it[@"text"] state:it[@"state"] height:38]];
     }
     afAddChipGrid6514(host, taskPills, 3);
 }

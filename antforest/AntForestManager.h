@@ -365,6 +365,8 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读调度/轨迹/完成态单一出口，
 //   供 AFRoutineStatusPanel 重度面板与右上角 routineProgressLabel 实时进度共用，纯展示不发包。
 - (NSDictionary<NSString *, id> *)afRoutineStatusSnapshot;
+// v6.5.67: 原作者 v3.4.2 dailyTaskStatusSnapshot 六字段只读快照（纯展示，不发包、不改判据）
+- (NSDictionary<NSString *, id> *)dailyTaskStatusSnapshot;
 - (NSString *)afRoutineProgressText;
 - (NSString *)afNextRoutineRunTimePhrase;
 @end

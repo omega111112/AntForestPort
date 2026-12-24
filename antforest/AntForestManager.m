@@ -18213,6 +18213,144 @@ static NSString *sAFLogLoadedScope6545 = nil;
     afRecordDailyModuleProgress6550(moduleKey, done, total);
 }
 
+// ===== v6.5.67: 完全移植原作者 v3.4.2 dailyTaskStatusSnapshot（只读快照，纯展示、不发包、不改判据）=====
+//   六字段 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText 逐字对齐作者；
+//   items 保留本地 15 项（含无纸化阅读/捐蛋/捐步），进度/完成集合/日志复用本地 UID 隔离实现。
+- (NSDictionary<NSString *, id> *)dailyTaskStatusSnapshot {
+    initDailyTaskCache();
+    NSString *dayFull = getCurrentDateString(); // yyyy-MM-dd（本地日志与进度 key 前缀）
+    NSString *todayMD = nil;
+    {
+        NSDateFormatter *mdf = [[NSDateFormatter alloc] init];
+        mdf.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        mdf.dateFormat = @"MM-dd";
+        todayMD = [mdf stringFromDate:[NSDate date]];
+    }
+    NSDictionary *progressCopy = [self afDailyModuleProgress6550ForDay:dayFull] ?: @{};
+    NSSet<NSString *> *completedCopy = nil;
+    NSArray *logsCopy = nil;
+    @synchronized(self) {
+        completedCopy = [gDailyCompletedTasks copy] ?: [NSSet set];
+        logsCopy = [self.logRecord copy] ?: @[];
+    }
+    BOOL (^logDoneToday)(NSArray<NSString *> *) = ^BOOL(NSArray<NSString *> *keywords) {
+        if (!todayMD.length || !keywords.count) return NO;
+        for (NSInteger i = (NSInteger)logsCopy.count - 1; i >= 0; i--) {
+            NSString *line = [logsCopy[i] isKindOfClass:NSString.class] ? logsCopy[i] : nil;
+            if (!line.length || ![line hasPrefix:dayFull]) continue;
+            for (NSString *kw in keywords) {
+                if ([line containsString:kw]) return YES;
+            }
+        }
+        return NO;
+    };
+    BOOL globalOn = self.enableGlobalAutomation && self.enableDailyTasks;
+    NSInteger (^completedCountForTokens)(NSArray<NSString *> *, BOOL) = ^NSInteger(NSArray<NSString *> *tokens, BOOL excludeAIFish) {
+        if (!tokens.count || !completedCopy.count) return 0;
+        NSInteger cnt = 0;
+        for (NSString *ck in completedCopy) {
+            if (![ck isKindOfClass:NSString.class]) continue;
+            if (excludeAIFish && [ck containsString:@"AIFISH"]) continue;
+            for (NSString *tk in tokens) {
+                if ([ck containsString:tk]) { cnt++; break; }
+            }
+        }
+        return cnt;
+    };
+    NSDictionary *(^makeItem)(NSString *, NSString *, BOOL, NSArray<NSString *> *, NSArray<NSString *> *, BOOL) =
+        ^NSDictionary *(NSString *name, NSString *modKey, BOOL enabled, NSArray<NSString *> *doneLogs, NSArray<NSString *> *completedTokens, BOOL excludeAIFish) {
+        if (!enabled || !self.enableGlobalAutomation) {
+            return @{@"name": name, @"state": @"off", @"text": [NSString stringWithFormat:@"%@ 关闭", name]};
+        }
+        if (modKey.length) {
+            NSDictionary *p = progressCopy[modKey];
+            NSInteger done = [p[@"done"] integerValue];
+            NSInteger total = [p[@"total"] integerValue];
+            if (total > 0) {
+                if (done >= total) {
+                    return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
+                }
+                return @{@"name": name, @"state": @"partial", @"text": [NSString stringWithFormat:@"%@ %ld/%ld", name, (long)done, (long)total]};
+            }
+        }
+        if (logDoneToday(doneLogs)) {
+            if (modKey.length) {
+                afRecordDailyModuleProgress6550(modKey, 1, 1);
+            }
+            return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
+        }
+        NSInteger cachedDone = completedCountForTokens(completedTokens, excludeAIFish);
+        if (cachedDone > 0) {
+            return @{@"name": name, @"state": @"partial", @"text": [NSString stringWithFormat:@"%@ 已完%ld", name, (long)cachedDone]};
+        }
+        return @{@"name": name, @"state": @"pending", @"text": [NSString stringWithFormat:@"%@ 待跑", name]};
+    };
+
+    // 作者 12 项 + 本地 3 项（无纸化阅读/捐蛋/捐步），doneLogs 对齐本地 afDailyFullPhrases6543 精确日志标志
+    NSArray<NSDictionary *> *items = @[
+        makeItem(@"能量雨", @"RAIN", self.enableAutoRain, @[@"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次"], @[], NO),
+        makeItem(@"打地鼠", @"EARN", self.enableAutoEarn, @[@"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功"], @[], NO),
+        makeItem(@"光盘", @"ECOLIFE", self.enableAutoEcoLife, @[@"光盘行动：今日已完成光盘打卡"], @[], NO),
+        makeItem(@"庄园", @"MANOR", self.enableAutoManor && globalOn, @[@"蚂蚁庄园：当前有效饲料任务已全部完成"], @[@"ANTFARM_FOOD", @"MANOR"], NO),
+        makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：当前有效支金豆任务已全部完成"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
+        makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕", @"芭芭农场：当前有效肥料任务已全部完成"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
+        makeItem(@"领奖励", @"REWARD", self.enableAutoRewardTasks && globalOn, @[@"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"], @[@"VITALITY", @"DRAW", @"LOTTERY", @"LEYUAN", @"SIGN_TODAY"], NO),
+        makeItem(@"保护地", @"MONOPOLY", self.enableAutoPatrolNew && globalOn, @[@"新版保护地：当前所有任务奖励已全部领取完毕"], @[@"MONOPOLY", @"HSDWY"], NO),
+        makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前有效海洋任务与拼图已全部领取完毕", @"神奇海洋：当前有效海洋任务已全部完成"], @[@"OCEAN", @"RESCUE"], YES),
+        makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕"], @[@"AIFISH"], NO),
+        makeItem(@"物种", @"DODO", self.enableAutoDodoTasks && globalOn, @[@"神奇物种：今日免费抽卡机会已全部用完"], @[@"ANTDODO", @"DODO"], NO),
+        makeItem(@"新村", @"VILLAGE", self.enableAutoAntVillage && globalOn, @[@"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"], @[], NO),
+        makeItem(@"无纸化阅读", @"BOOKREAD", [[NSUserDefaults standardUserDefaults] boolForKey:@"enableBookRead"] && globalOn, @[@"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"], @[], NO),
+        makeItem(@"捐蛋", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐蛋成功·已核实", @"今日已捐蛋(成功)"], @[], NO),
+        makeItem(@"捐步", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐步成功", @"今日已捐步(成功)"], @[], NO),
+    ];
+
+    NSString *headerStatus = @"待运行";
+    if (!self.enableGlobalAutomation || !self.enableDailyTasks) {
+        headerStatus = @"已关闭";
+    } else if (isEnergyPriorityQuietWindow()) {
+        headerStatus = @"静默中";
+    } else if (vitalityTaskRunning || sSerialRoutineRunning) {
+        headerStatus = @"运行中";
+    } else if (progressCopy.count > 0) {
+        headerStatus = @"侦察完成";
+    }
+
+    NSArray<NSDictionary *> *energy = @[
+        @{@"name": @"收自己", @"on": @(self.enableGlobalAutomation && self.enableSelfCollect)},
+        @{@"name": @"偷取", @"on": @(self.enableGlobalAutomation && self.enableAutoCollect)},
+        @{@"name": @"复活", @"on": @(self.enableGlobalAutomation && self.enableAutoRevive)},
+        @{@"name": @"浇水", @"on": @(self.enableGlobalAutomation && self.enableAutoWater)}
+    ];
+    NSArray<NSString *> *schedTimes = [self.scheduledTimes isKindOfClass:NSArray.class] ? self.scheduledTimes : @[];
+    BOOL schedOn = self.enableGlobalAutomation && self.enableScheduledCollect && schedTimes.count > 0;
+
+    NSMutableString *copyText = [NSMutableString stringWithFormat:@"日常任务状态（%@）\n", headerStatus];
+    NSMutableArray<NSString *> *itemTexts = [NSMutableArray array];
+    for (NSDictionary *it in items) {
+        [itemTexts addObject:it[@"text"] ?: @""];
+    }
+    [copyText appendFormat:@"今日任务：%@\n", [itemTexts componentsJoinedByString:@" / "]];
+    NSMutableArray<NSString *> *energyTexts = [NSMutableArray array];
+    for (NSDictionary *e in energy) {
+        [energyTexts addObject:[NSString stringWithFormat:@"%@ %@", e[@"name"], [e[@"on"] boolValue] ? @"开" : @"关"]];
+    }
+    [copyText appendFormat:@"能量：%@\n", [energyTexts componentsJoinedByString:@" · "]];
+    if (schedOn) {
+        [copyText appendFormat:@"定时收取：%lu 个时刻（%@）", (unsigned long)schedTimes.count, [schedTimes componentsJoinedByString:@"、"]];
+    } else {
+        [copyText appendFormat:@"定时收取：未开启（共 %lu 个时刻）", (unsigned long)schedTimes.count];
+    }
+    return @{
+        @"headerStatus": headerStatus,
+        @"items": items,
+        @"energy": energy,
+        @"scheduledEnabled": @(schedOn),
+        @"scheduledTimes": schedTimes,
+        @"copyText": copyText
+    };
+}
+
 // ===== v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读快照出口（纯展示，不发包、不改判据）=====
 //   汇总现有只读调度状态 + 三件套门禁 + 完成态单一集合 + B档轨迹，供 AFRoutineStatusPanel 重度面板
 //   与 AntForestLogPanel 右上角 routineProgressLabel 共用同一份数据源。
