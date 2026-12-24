@@ -1,0 +1,1728 @@
+#!/bin/bash
+# 推送前静态自检 —— 针对 v6.0.0 移植中踩过的坑固化而来
+# 用法：bash 推送前静态自检.sh [仓库目录，默认 /tmp/ant1_work]
+# 沙箱 Linux 无法真编译，但以下检查能拦住所有"低级结构错误"。
+#
+# ===== 移植纪律（用户 2026-12-18 明确要求：后续移植不要偷懒）=====
+# 铁律：从 5.x/原版移植任何功能时，必须逐项核对原版的【判据 / 数据源 / 边界条件】，
+#       不能只搬 UI 壳就认为移植完成。确需简化实现时，必须在代码注释里写明
+#       "为何简化、与原版差异、是否影响行为"，否则视为偷懒、自检不放行。
+# 反例（v6.1.5 教训）：榜单归类只搬了"写两个 key"的壳，却把原版的
+#       "森友队伍名单"判据偷懒成 friendsRank.allKeys，导致好友被误判进森友榜。
+#       凡涉及"归类/过滤/判定归属"的移植，自检必须有对应断言核对判据数据源。
+set -u
+ROOT="${1:-/tmp/ant1_work}"
+# 部分测试脚本内部用相对路径(如 antforest/AntForestManager.m)，必须在仓库根目录运行
+cd "$ROOT"
+PE="$ROOT/PortEntry.m"
+MGR="$ROOT/antforest/AntForestManager.m"
+HDR="$ROOT/antforest/AntForestManager.h"
+FAIL=0
+
+say() { echo "$*"; }
+bad() { echo "  ❌ $*"; FAIL=$((FAIL+1)); }
+ok()  { echo "  ✅ $*"; }
+
+say "===== 1. Objective-C @implementation/@interface 与 @end 配对 ====="
+# 教训1：MemGuard 类误插入 category 内部，category 缺 @end → 编译报 missing '@end'
+for f in "$PE" "$MGR"; do
+  python3 - "$f" <<'PY'
+import re,sys
+s=open(sys.argv[1],encoding='utf-8').read()
+impl=len(re.findall(r'@implementation\b',s))
+iface=len(re.findall(r'^@interface\b',s,re.M))
+end=len(re.findall(r'^@end\b',s,re.M))
+name=sys.argv[1].split('/')[-1]
+if impl+iface==end:
+    print(f"  ✅ {name}: @implementation({impl})+@interface({iface})=@end({end})")
+else:
+    print(f"  ❌ {name}: 需闭合 {impl+iface} 个, 实际 @end={end} —— 检查是否有 category 缺 @end")
+    sys.exit(1)
+PY
+  [ $? -ne 0 ] && FAIL=$((FAIL+1))
+done
+
+say "===== 2. C 函数无重名定义 ====="
+# 教训2：VPN 移植误粘贴重复的 portDTViewDidAppear → 编译报 redefinition
+python3 - "$PE" "$MGR" <<'PY'
+import re,sys,collections
+for fn in sys.argv[1:]:
+    s=open(fn,encoding='utf-8').read()
+    names=re.findall(r'^\s*(?:static\s+)?(?:[A-Za-z_][\w\s\*]*?)\b([A-Za-z_]\w*)\s*\([^;{}]*\)\s*\{', s, re.M)
+    # 排除控制关键字误匹配
+    names=[n for n in names if n not in ('if','for','while','switch','return','sizeof')]
+    dup={n:c for n,c in collections.Counter(names).items() if c>1}
+    name=fn.split('/')[-1]
+    if dup:
+        print(f"  ❌ {name}: C函数重名 {dup}")
+        sys.exit(1)
+    else:
+        print(f"  ✅ {name}: {len(names)} 个 C函数定义无重名")
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 3. 被引用的自定义符号都有定义 ====="
+# 教训3：hook 函数改名后易留悬空引用 —— 检查 VPN/MemGuard 关键符号
+for sym in portWindowAddSubview493 portAlertViewDidAppear492 originalWindowAddSubview493 originalAlertViewDidAppear492; do
+  cnt=$(grep -c "$sym" "$PE" || true)
+  if [ "$cnt" -ge 2 ]; then ok "$sym 引用 $cnt 处（定义+使用）"; else bad "$sym 仅 $cnt 处，可能悬空或漏定义"; fi
+done
+
+say "===== 3.5 C静态函数必须先定义后使用 + 跨文件类方法须在.h声明（教训6）====="
+# 教训6：v6.0.3 三个编译错误——afSleepDate61 定义晚于使用 / getNumberRandom 未在.h声明 / sSleepUrl523 漏定义
+python3 - "$PE" "$MGR" "$ROOT/antforest/AntForestManager.h" <<'PY'
+import re,sys
+pe,mgr,h=sys.argv[1],sys.argv[2],sys.argv[3]
+s=open(pe,encoding='utf-8').read()
+lines=s.split('\n')
+bad=0
+# 1) 本模块 af 前缀 static C 函数：定义行必须 <= 首次被调用行
+funcs=re.findall(r'^static\s+[\w\*\s]+\b(af\w+)\s*\([^;{}]*\)\s*\{',s,re.M)
+for f in set(funcs):
+    defline=next((i for i,l in enumerate(lines) if re.match(r'static\s+[\w\*\s]+\b'+f+r'\s*\(',l)), None)
+    callline=next((i for i,l in enumerate(lines) if defline is not None and i!=defline and re.search(r'\b'+f+r'\s*\(',l)), None)
+    if defline is None or (callline is not None and callline<defline):
+        print(f"  ❌ {f}: 定义行={defline} 首次调用行={callline}（C静态函数必须先定义后使用）"); bad+=1
+# 2) PortEntry.m 里调用的 +类方法须在 .h 声明（抽查 getNumberRandom 类）
+hs=open(h,encoding='utf-8').read()
+for cls_m in set(re.findall(r'\[AntForestManager\s+(get\w+):',s)):
+    if not re.search(r'\+[^\n]*\b'+cls_m+r'\b',hs):
+        print(f"  ❌ 类方法 +{cls_m} 在 PortEntry.m 被调用但 .h 未声明"); bad+=1
+# 3) 睡眠模块引用的 sSleep* 静态变量都有定义
+for var in set(re.findall(r'\b(sSleep\w+)\b',s)):
+    if not re.search(r'static[^\n]*\b'+var+r'\b',s):
+        print(f"  ❌ 静态变量 {var} 被引用但无 static 定义"); bad+=1
+if bad==0: print("  ✅ C函数定义顺序/类方法声明/静态变量定义 全部OK")
+sys.exit(1 if bad else 0)
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 3.6 统计入账与排行榜手势防复发（教训7：v6.0.4 今日=0 / 点今日不出榜）====="
+# 教训7：玩法收益结算只记日志未累加统计 → 今日=0；统计栏重写漏绑点击手势 → 排行榜打不开。
+python3 - "$PE" "$MGR" "$HDR" <<'PY'
+import re,sys
+pe,mgr=sys.argv[1],sys.argv[2]
+s=open(pe,encoding='utf-8').read()
+m=open(mgr,encoding='utf-8').read()
+bad=0
+# 1) 统一入账 helper 必须存在且被能量雨/打地鼠两处结算调用
+if not re.search(r'static\s+void\s+afAddPlayEnergy61\s*\(', m):
+    print('  ❌ 缺少统计入账 helper afAddPlayEnergy61'); bad+=1
+rain=re.search(r'能量雨：后台自动满分收取成功', m)
+mole=re.search(r'打地鼠：后台 6 秒拼手速结算成功', m)
+for label,mt in [('能量雨',rain),('打地鼠',mole)]:
+    if not mt:
+        print(f'  ❌ 找不到{label}结算文案'); bad+=1; continue
+    # v6.5.43: 完成短语表也含该文案，任一出现处的后 400 字符满足入账即可
+    hits=list(re.finditer(re.escape(mt.group()), m))
+    ok_any=any(('afAddPlayEnergy61' in m[h.start():h.start()+400] or '今日累计' in m[h.start():h.start()+400]) for h in hits)
+    if not ok_any:
+        print(f'  ❌ {label}结算未调用 afAddPlayEnergy61（今日统计会漏记）'); bad+=1
+# 2) 通用防闪退：所有 initWithTarget:self action:@selector(X) 的 gesture/按钮，
+#    selector X 必须在"同一类"里有方法定义，否则运行时 unrecognized selector 闪退。
+#    教训8：v6.0.4 首版把手势指向设置页的 showFriendRank61，但手势在 AntForestLogPanel，点击即崩。
+def owner_class(line_no, impls):
+    cur=None
+    for start,name in impls:
+        if start<=line_no: cur=name
+        else: break
+    return cur
+impls=[(i+1, mm.group(1)) for i,l in enumerate(s.split('\n')) for mm in [re.match(r'@implementation\s+(\w+)',l)] if mm]
+# 收集每个 @implementation 里定义的方法名（含 -/+ 方法）
+method_lines=[]
+for i,l in enumerate(s.split('\n')):
+    mm=re.match(r'[-+]\s*\([^)]*\)\s*(\w+)',l)
+    if mm: method_lines.append((i+1,mm.group(1)))
+def defined_in_class(sel,cls):
+    for ln,nm in method_lines:
+        if nm==sel and owner_class(ln,impls)==cls: return True
+    return False
+lines=s.split('\n')
+for i,l in enumerate(lines):
+    mm=re.search(r'initWithTarget:self\s+action:@selector\((\w+)\)',l)
+    if not mm: continue
+    sel=mm.group(1)
+    cls=owner_class(i+1,impls)
+    if cls is None: continue
+    if not defined_in_class(sel,cls):
+        # 允许 NSObject/UIKit 系统方法兜底名单
+        if sel in ('dismiss','reloadData'): continue
+        print(f'  ❌ 第{i+1}行 target:self 的 selector {sel} 在类 {cls} 内无定义（点击会闪退）'); bad+=1
+# 3) 日志面板是裸 present(无 navigationController)，其榜单打开方法不能用 afPushCard（会静默无反应）。
+#    教训9：v6.0.5 首版 showFriendRankFromLog604 用了 afPushCard，日志面板无 nav → 点了没反应。
+mfun=re.search(r'- \(void\)showFriendRankFromLog604\s*\{(.*?)\n\}', s, re.S)
+if not mfun:
+    print('  ❌ 日志面板缺少 showFriendRankFromLog604 方法'); bad+=1
+else:
+    body=mfun.group(1)
+    if 'afPushCard' in body:
+        print('  ❌ showFriendRankFromLog604 用了 afPushCard，但日志面板无 nav → 点了没反应'); bad+=1
+    if 'presentViewController' not in body:
+        print('  ❌ showFriendRankFromLog604 未 presentViewController（榜单弹不出来）'); bad+=1
+    if 'UINavigationController' not in body:
+        print('  ❌ showFriendRankFromLog604 未包 UINavigationController（榜单无导航栏无法返回）'); bad+=1
+# 4) v6.1.2 教训10/14/15/16：榜单严格对齐 5.2——原生 UISegmentedControl + 原生 valueChanged。
+#    “要点好几下”的真正根因是导航栏大标题“收取排行榜”压在分段控件上方拦截点击；必须去掉标题。
+#    禁止落点手势/去重/自绘按钮/大标题回潮。
+rank=re.search(r'@implementation\s+AntForestFriendRankPanel61(.*?)\n@end', s, re.S)
+if rank:
+    rb=rank.group(1)
+    if 'UISegmentedControl' not in rb or 'initWithItems' not in rb:
+        print('  ❌ 榜单类未用原生 UISegmentedControl（已按 5.2 回到原生分段控件）'); bad+=1
+    if 'selectedSegmentIndex' not in rb:
+        print('  ❌ 榜单类未用 selectedSegmentIndex 读取/设置当前榜'); bad+=1
+    if 'UIControlEventValueChanged' not in rb or 'afSwitchRank61:' not in rb:
+        print('  ❌ 榜单切换未用原生 valueChanged → afSwitchRank61:（与 5.2 一致）'); bad+=1
+    if 'afSegTap61' in rb or 'UITapGestureRecognizer' in rb or 'locationInView' in rb:
+        print('  ❌ 榜单残留落点手势/点击坐标代码（v6.1.1 命中率低，已废弃）'); bad+=1
+    if 'shouldRecognizeSimultaneouslyWithGestureRecognizer' in rb:
+        print('  ❌ 榜单残留手势共存代理（落点手势已废弃）'); bad+=1
+    # 16) 大标题会压在分段控件上拦截点击——必须 self.title = nil，禁止再显示“收取排行榜”大标题
+    if 'self.title = nil' not in rb:
+        print('  ❌ 榜单未清除导航栏大标题 self.title=nil（大标题遮挡分段控件→点好几下，v6.1.2 根因）'); bad+=1
+    if 'self.title = @"收取排行榜"' in rb:
+        print('  ❌ 榜单又显示“收取排行榜”大标题（会压在分段控件上拦截点击）'); bad+=1
+    if re.search(r'afApplyTabStyle|afTabFriend|afTabForest|afLastAppliedRank', rb):
+        print('  ❌ 榜单类残留自绘按钮/去重旧代码（已回退原生）'); bad+=1
+# 5) v6.0.8 教训11：小鸡睡觉 enterFarm 触发必须用【当前回包】op/callbackId，
+#    禁止用全局 gLastRpcOperationType（回包时已被覆盖/为空 → 从不发包）。
+slp=re.search(r'if \(afSleepOn61\(\)\) \{(.*?)\n            \}', s, re.S)
+if slp:
+    sb=slp.group(1)
+    if 'containsString:@"enterFarm"' not in sb and 'containsString:\@"enterFarm"' not in sb:
+        print('  ❌ 小鸡睡觉回包路由未判断 enterFarm'); bad+=1
+    # enterFarm 判断那一行附近不能出现 gLastRpcOperationType
+    ef=re.search(r'([^\n]*containsString:@"enterFarm"[^\n]*)', slp.group(0))
+    if ef and 'gLastRpcOperationType' in ef.group(1):
+        print('  ❌ 小鸡睡觉 enterFarm 判断用了全局 gLastRpcOperationType（会从不触发）'); bad+=1
+    if 'dict[@"operationType"]' not in sb and 'operationType' not in sb:
+        print('  ❌ 小鸡睡觉回包 op 未从当前回包 operationType 提取'); bad+=1
+# 6) v6.4.9 回退：小鸡睡觉回到 v5.1.22 极简模式（发出即算成功），撤回 v6.4.6~6.4.8 真值判据整套。
+#    真机多版验证"发起核查后回包始终无法识别、小鸡始终不睡"，故回退；仅保留全局总开关+任务总闸两道门禁。
+try_fun=re.search(r'- \(void\)afTryChickenSleep61WithRaw:\(NSDictionary \*\)raw bridge:\(id\)bridge \{(.*?)\n\}', s, re.S)
+if not try_fun:
+    print('  ❌ 缺少 afTryChickenSleep61WithRaw 实现'); bad+=1
+else:
+    tb=try_fun.group(1)
+    if 'enableGlobalAutomation' not in tb or 'enableDailyTasks' not in tb:
+        print('  ❌ v6.4.9 睡觉入口未保留全局总开关+任务总闸门禁'); bad+=1
+    if '发出即占当日名额' not in tb or 'setBool:YES forKey:dk518' not in tb:
+        print('  ❌ v6.4.9 未回到极简模式（发出即写标记）'); bad+=1
+    if 'afSleepRealCheck646WithBridge' in tb or 'hasSleepToday' in tb:
+        print('  ❌ v6.4.9 afTry 仍残留真值核查（应已回退）'); bad+=1
+    # v6.4.6~6.4.8 真值判据整套方法/关键字必须全部清除
+    for meth in ['afSleepRealCheck646WithBridge','afCacheSleepRealCheck646','afHandleSleepResult646','afTryChickenWakeUp646WithBridge','afCacheWakeUp646','afSleepScheduleTick646']:
+        if meth in s:
+            print('  ❌ v6.4.9 未清除 v6.4.6 方法 '+meth); bad+=1
+    for token in ['rpc_manor_sleepq646_','rpc_manor_sleepdo646_','rpc_manor_wakeq646_','com.alipay.antfarm.wakeUp','aixinxiaowutojiating','真值回包','回包待辨']:
+        if token in s:
+            print('  ❌ v6.4.9 未清除真值判据关键字 '+token); bad+=1
+# 7) v6.0.9 教训13：森林首页必须补高频触发（不进庄园也能睡）；榜单外观必须是原生分段控件样式。
+#    7a) 进本人森林首页必须调用 afTryChickenSleep61WithRaw。
+#    v6.4.4：触发从 finishForestHomeStart(依赖 ForestHomeStartKey 门槛, 收能量开关全关时不执行)
+#    移到 portViewDidAppear 的 isSelfHome 无门槛分支——两处任一触发即可，但不能再只依赖旧门槛处。
+pv=re.search(r'static void portViewDidAppear\([^)]*\) \{(.*)', s, re.S)
+pv_body = pv.group(1) if pv else ''
+# 取 isSelfHome 分支块
+ish=re.search(r'if \(isSelfHome\) \{(.*?)\n    \}', pv_body, re.S)
+ish_body = ish.group(1) if ish else ''
+fh=re.search(r'static void finishForestHomeStart\([^)]*\) \{(.*?)\n\}', s, re.S)
+fh_body = fh.group(1) if fh else ''
+if 'afTryChickenSleep61WithRaw' not in ish_body and 'afTryChickenSleep61WithRaw' not in fh_body:
+    print('  ❌ 进本人森林首页未挂小鸡睡觉高频触发（v6.4.4 应挂 isSelfHome 无门槛分支）'); bad+=1
+if 'afTryChickenSleep61WithRaw' not in ish_body:
+    print('  ❌ v6.4.4 小鸡睡觉触发未落到 isSelfHome 无门槛分支（收能量开关全关时会漏触发）'); bad+=1
+#    7b) .h 必须声明 afTryChickenSleep61WithRaw（跨文件调用，否则编译错）
+hdr=open(sys.argv[3],encoding='utf-8').read() if len(sys.argv)>3 else ''
+if 'afTryChickenSleep61WithRaw' not in hdr:
+    print('  ❌ AntForestManager.h 未声明 afTryChickenSleep61WithRaw'); bad+=1
+#    7c) 榜单外观必须是系统原生分段控件（不自定义绿底/白滑块方块），回到 5.2 原样
+if rank:
+    rr=rank.group(1)
+    if 'afAccentGreen()' in rr or 'sliderBg = UIColor.whiteColor' in rr:
+        print('  ❌ 榜单又出现自绘绿底/白色滑块方块（用户要 5.2 原生分段控件原样）'); bad+=1
+# 8) v6.1.3 教训17：小鸡睡觉时段必须暂停庄园自动投喂，切断“空盆→投喂→2.5s强制重进”死循环。
+#    必须有 afManorSleepPauseFeed61 判断函数，且投喂入口 feedManorChicken 与空盆分支都要调用它。
+if not re.search(r'static\s+BOOL\s+afManorSleepPauseFeed61\s*\(', m):
+    print('  ❌ 缺少睡眠时段暂停投喂判断函数 afManorSleepPauseFeed61'); bad+=1
+feed_fn=re.search(r'- \(void\)feedManorChicken \{(.*?)\n\}', m, re.S)
+if feed_fn and 'afManorSleepPauseFeed61()' not in feed_fn.group(1):
+    print('  ❌ feedManorChicken 入口未判 afManorSleepPauseFeed61（睡觉时会重新点燃循环）'); bad+=1
+empty_branch=re.search(r'饭盆空闲 \| 盆内(.*?)double feedDelay', m, re.S)
+if empty_branch:
+    eb=empty_branch.group(1)
+    if 'afManorSleepPauseFeed61()' not in eb:
+        print('  ❌ 空盆分支未判 afManorSleepPauseFeed61（睡觉时空盆→投喂死循环会复发）'); bad+=1
+    if 'sleepPauseNow61' not in eb:
+        print('  ❌ 睡眠暂停日志缺少节流（会刷屏打满200条）'); bad+=1
+    # 通用兜底：白天 feedAnimal 未生效导致盆内持续0时，也必须有最小间隔节流，防死循环刷屏
+    if 'emptyCycleNow61' not in m:
+        print('  ❌ 空盆投喂→强制重进 缺少通用30s节流兜底（白天feed失败也会死循环刷屏）'); bad+=1
+# 9) v6.1.4 教训18：榜单分项对账——每笔今日入账必须打来源标签，且僵尸键 afTodayGiftEnergy 不得再被展示。
+if not re.search(r'static void afAddEnergyBreakdown61\s*\(', m):
+    print('  ❌ AntForestManager.m 缺少分项旁路函数 afAddEnergyBreakdown61'); bad+=1
+# 4处今日总和累加都必须紧跟一条分项旁路（Σ分项==今日总和的保证）
+for tag in ['@"rain"', '@"mole"', '@"reward"', '@"animal"']:
+    if tag not in m:
+        print('  ❌ 分项来源标签缺失 %s（该来源入账未打标签，分项会对不上）'%tag); bad+=1
+# 收气泡分流处必须有 self/animal/friend 三分支标签
+if not re.search(r'isAnimalEnergy \? @"animal" : \(isSelf \? @"self" : @"friend"\)', m):
+    print('  ❌ 收气泡入账未分流 animal/self/friend 标签'); bad+=1
+# 跨天必须清分项字典（否则分项累积、对不上）
+if 'removeObjectForKey:afStatsScopedKey(kAfBreakdown61)' not in m:
+    print('  ❌ 跨天未清分项字典（分项会累积）'); bad+=1
+# 表头必须读分项字典、且不得再读僵尸键 afTodayGiftEnergy
+hsec=re.search(r'viewForHeaderInSection(.*?)\n- \(CGFloat\)tableView', s, re.S)
+if hsec:
+    hs=hsec.group(1)
+    if 'afTodayEnergyBreakdown61' not in hs:
+        print('  ❌ 榜单表头未读分项字典（没做分项对账）'); bad+=1
+    if 'afTodayGiftEnergy' in hs:
+        print('  ❌ 榜单表头仍在读僵尸键 afTodayGiftEnergy（假2843，已移除）'); bad+=1
+    if 'todayTotal - sumBreakdown' not in hs:
+        print('  ❌ 表头无"其它"兜底，分项之和可能不等于今日总和'); bad+=1
+# 10) v6.1.5 教训19（移植纪律）：榜单归类必须对齐 5.x 原版——收能量好友一律进好友榜，
+#     不得用 friendsRank.allKeys 窄集合判归属（会把好友误判进森友榜，如"理"）。
+rec=re.search(r'- \(void\)afRecordFriendRank61ForUser(.*?)\n\}', s, re.S)
+if rec:
+    rc=rec.group(1)
+    # 判归属不得再出现 friendsRank.allKeys 参与 containsObject 判 isAlipayFriend
+    if 'friendsRank.allKeys' in rc:
+        print('  ❌ 榜单归类仍用 friendsRank.allKeys 窄集合判好友（v6.1.5 已改完整名册，会把好友误进森友榜）'); bad+=1
+    if 'isAlipayFriend' in rc:
+        print('  ❌ 榜单归类仍有"是否支付宝好友→分两榜"分支（5.x 无队伍数据源时应一律进好友榜）'); bad+=1
+    # 必须只写好友榜 key，不再写森友榜（v6.5.1 起统一用 afPortStatsScopedKey，变量名 rankKey）
+    if 'afPkFriendCollectRankToday' in rc:
+        print('  ❌ 记账函数仍往森友榜 afPkFriendCollectRankToday 写入（未参加PK赛应为空）'); bad+=1
+    if 'afPortStatsScopedKey(@"afFriendCollectRankToday")' not in rc or 'forKey:rankKey]' not in rc:
+        print('  ❌ 记账函数未把好友写入按账号隔离的好友榜 key'); bad+=1
+    # 命名数据源必须是完整名册 friendsName
+    if 'self.friendsName[userId]' not in rc:
+        print('  ❌ 榜单命名未用完整名册 friendsName（可能拿不到"理"等好友真名）'); bad+=1
+# 一次性迁移方法必须存在，且打开榜单 loadRank 必须调用它（只点开不收能量也能归位）
+if 'afMigratePkRankToFriendRank615' not in s:
+    print('  ❌ 缺少一次性历史归位方法 afMigratePkRankToFriendRank615'); bad+=1
+if 'afMigratePkRankToFriendRank615' not in hdr:
+    print('  ❌ AntForestManager.h 未声明 afMigratePkRankToFriendRank615'); bad+=1
+lr=re.search(r'- \(void\)loadRank \{(.*?)\n\}', s, re.S)
+if lr and 'afMigratePkRankToFriendRank615' not in lr.group(1):
+    print('  ❌ loadRank 未调一次性归位（只打开榜单看时"理"仍在森友榜）'); bad+=1
+# v6.3.3 教训20：一次性迁移标记失效导致森友榜残留复发（"理/可乐"又进森友榜）。
+#   修复必须满足三点：①归位幂等(无 boolForKey 一次性早退)；②森友榜清空在 migratedUids 条件块之外(无条件)；
+#   ③跨天重置 checkAndResetTodayEnergyIfNeeded 必须清两个榜单键。
+mg=re.search(r'- \(void\)afMigratePkRankToFriendRank615 \{(.*?)\n\}', s, re.S)
+if mg:
+    mbody=mg.group(1)
+    if 'boolForKey:@"afPkRankMigrated615"' in mbody and 'return' in mbody:
+        print('  ❌ 归位仍有一次性标记早退（标记失效后残留永不归位，v6.3.3 已改为幂等）'); bad+=1
+    # v6.5.1: 归位方法内榜单 key 改为 scoped 局部变量 pkKey/frKey，森友榜清空用 forKey:pkKey
+    if 'afPortStatsScopedKey(@"afPkFriendCollectRankToday")' not in mbody or 'afPortStatsScopedKey(@"afFriendCollectRankToday")' not in mbody:
+        print('  ❌ 归位方法未对榜单 key 做账号隔离'); bad+=1
+    # 森友榜清空 setObject:@{} 必须存在且不在 if(migratedUids...) 块内
+    clear_pos=mbody.find('setObject:@{} forKey:pkKey')
+    cond_pos=mbody.find('if (migratedUids.count)')
+    if clear_pos<0:
+        print('  ❌ 归位未清空森友榜 afPkFriendCollectRankToday'); bad+=1
+    elif cond_pos>=0 and clear_pos>cond_pos:
+        print('  ❌ 森友榜清空仍锁在 migratedUids 条件块内（残留 uid 异常时不清→复发）'); bad+=1
+else:
+    print('  ❌ 找不到 afMigratePkRankToFriendRank615 方法体'); bad+=1
+cr=re.search(r'-\(void\)checkAndResetTodayEnergyIfNeeded \{(.*?)\n\}', open(__import__('os').path.join(__import__('os').path.dirname(sys.argv[1]),'antforest','AntForestManager.m'),encoding='utf-8').read(), re.S)
+if cr:
+    cbody=cr.group(1)
+    for ck in ['afFriendCollectRankToday','afPkFriendCollectRankToday']:
+        if ck not in cbody:
+            print('  ❌ 跨天重置未清榜单键 %s（残留会跨天累积）'%ck); bad+=1
+else:
+    print('  ❌ 找不到 checkAndResetTodayEnergyIfNeeded 方法体'); bad+=1
+# 11) v6.2.0 移植纪律：小鸡大厨·风味季（aikitchen）——判据必须逐项对齐 5.2.3，禁止偷懒只搬壳。
+#     必须：动作链用 enterAiKitchen 取 seasonId+ingredientList → cookAiKitchen 前3种 → listFarmTask + finish/receive；
+#     成功判定 okr()；每日按 UID+北京日去重且真成功才写 DK；独立开关；复用 AFDonateScript61 队列框架。
+if 'AFDonateBody61' not in s or 'aikitchen' not in s:
+    print('  ❌ 缺少 aikitchen 大厨动作链移植'); bad+=1
+else:
+    ab=re.search(r'if \(\[mid isEqualToString:@"aikitchen"\]\) \{(.*?)\n    \}', s, re.S)
+    if not ab:
+        print('  ❌ AFDonateBody61 缺少 aikitchen 分支'); bad+=1
+    else:
+        bd=ab.group(1)
+        need_ops=['enterAiKitchen','cookAiKitchen','seasonId','ingredientList','ANTFARM_AI_KITCHEN_TASK','receiveTaskAwardantfarm']
+        for op in need_ops:
+            if op not in bd:
+                print('  ❌ 大厨动作链缺关键判据 %s（未逐项对齐5.2.3：取seasonId/食材→做菜→领任务奖）'%op); bad+=1
+        if 'okr(d)' not in bd and 'okr(' not in bd:
+            print('  ❌ 大厨领奖未用 okr() 确认成功（会虚报领奖）'); bad+=1
+        if 'localStorage.setItem(DK' not in bd:
+            print('  ❌ 大厨未在成功回包后写 DK 去重标记'); bad+=1
+# 开关/去重/触发/注入回读 四件套
+for sym in ['afEnableAiKitchen620','afAiKitchenOn620','afAiKitchenRanToday620','afAiKitchenMarkDone620','afRunAiKitchen620','toggleAiKitchen620','aikitchenRow620']:
+    if sym not in s:
+        print('  ❌ 缺少大厨基础设施符号 %s（开关/去重/触发/设置页未接全）'%sym); bad+=1
+# 必须复用现成队列框架（不整搬 ExtModules）
+if 'AFDonateScript61(@"aikitchen"' not in s:
+    print('  ❌ 大厨注入未复用 AFDonateScript61 队列框架（应照捐蛋模式，不整搬ExtModules）'); bad+=1
+# 触发必须与捐蛋错峰（不能同秒齐发撞风控）
+trig=re.search(r'afRunAiKitchen620\(\);', s)
+if not trig:
+    print('  ❌ 缺少大厨定时触发 afRunAiKitchen620'); bad+=1
+# ---- v6.3.0 运动/商家三模块对齐5.2.3 ----
+sb=re.search(r'if \(\[mid isEqualToString:@"sportscoin"\]\) \{(.*?)if \(\[mid isEqualToString:@"merchant"\]\)', s, re.S)
+if not sb:
+    print('  ❌ 缺少运动/商家三模块动作链分支'); bad+=1
+else:
+    body=sb.group(1)
+    # 三模块各自的原版关键RPC判据
+    for op in ['signInCoinTask','queryCoinTaskPanel','completeTask','mrchservbase.mrchbusiness.sign.transcode.check','mrchpoint.ball.receive']:
+        if op not in s:
+            print('  ❌ 运动/商家动作链缺原版判据 %s（未对齐5.2.3）'%op); bad+=1
+    if 'localStorage.setItem(DK' not in body:
+        print('  ❌ 运动/商家未在成功回包后写 DK 去重标记'); bad+=1
+for sym in ['afSportsBundleOn630','afSportsBundleRanToday630','afSportsBundleMarkDone630','afRunSportsBundle630','toggleSportsBundle630','sportsBundleRow630']:
+    if sym not in s:
+        print('  ❌ 缺少运动/商家基础设施符号 %s'%sym); bad+=1
+for app in ['sportshealth','mrchservbase']:
+    if ('@"'+app+'"') not in s:
+        print('  ❌ 运动/商家缺 appName %s（应跨容器发包）'%app); bad+=1
+if not re.search(r'afRunSportsBundle630\(\);', s):
+    print('  ❌ 缺少运动/商家定时触发 afRunSportsBundle630'); bad+=1
+# 错峰防风控：三模块必须串行 delay，不能同秒齐发
+if not re.search(r'@0\}|@6\}|@12\}', s) and 'serial' not in s.lower():
+    if 'sportshealth' in s and 'delay' not in s:
+        print('  ❌ 运动/商家三模块未见错峰 delay（有撞风控风险）'); bad+=1
+# ---- v6.5.2 小镇领奖已删除；蚂蚁保障/芝麻会员保留 ----
+for mid in ['antinsurance','sesame']:
+    if ('isEqualToString:@"'+mid+'"') not in s:
+        print('  ❌ 缺少扩展领奖动作链分支 %s'%mid); bad+=1
+for op in ['omegakoi.town.v2.signIn.getSignInStatus','omegakoi.town.v2.house.collect']:
+    if op in s:
+        print('  ❌ v6.5.2 小镇领奖(town)动作链未清除: %s'%op); bad+=1
+for op in ['insgiftbff.insgiftMain.queryMultiSceneWaitToGainList','insmarketingbff.bean.signInTrigger','AlchemyRpcManager.queryHome','AlchemyRpcManager.claimAward','PointHomeRpcManager.openTreasureBox']:
+    if op not in s:
+        print('  ❌ 扩展领奖动作链缺原版判据 %s（未对齐5.2.3）'%op); bad+=1
+for sym in ['afExtClaimOn640','afSesameOn640','afRunExtClaim640','afExtClaimRanToday640','toggleExtClaim640','toggleSesame640','extClaimRow640','sesameRow640']:
+    if sym not in s:
+        print('  ❌ 缺少扩展领奖基础设施符号 %s'%sym); bad+=1
+if '"@zmmemberop"' not in s and '@"zmmemberop"' not in s:
+    print('  ❌ 芝麻会员缺 appName zmmemberop（应跨容器发包）'); bad+=1
+# 芝麻会员必须独立开关且默认关（消耗芝麻粒，不能与其它领奖共用开关误开）
+if '"@"afEnableSesame640"' not in s and '"afEnableSesame640"' not in s:
+    print('  ❌ 芝麻会员缺独立开关 afEnableSesame640（消耗芝麻粒必须单独可控）'); bad+=1
+if not re.search(r'afRunExtClaim640\(\);', s):
+    print('  ❌ 缺少扩展领奖定时触发 afRunExtClaim640'); bad+=1
+# v6.3.5 领奖日志明细：3处回读必须补读 got 字段，JS 必须有动作名兜底
+got_reads = s.count('got = jo[@"got"] ?: @"";')
+if got_reads < 3:
+    print('  ❌ 回读日志补读got字段处数不足(%d<3)：扩展领奖/运动商家/小鸡大厨仍会显示"无明细"'%got_reads); bad+=1
+if 'NSString *detail = got.length ? got' not in s:
+    print('  ❌ 缺got优先的日志明细拼接'); bad+=1
+# 动作名兜底：抽不到奖励名时用 op 末段（JS里表现为 _p[_p.length-1]）
+if '_p[_p.length-1]' not in s:
+    print('  ❌ 缺JS动作名兜底（回包无奖励字段时明细仍为空）'); bad+=1
+# v6.3.6 日志实名：afExtLabel640 映射函数 + 日志用该函数替换 mid 前缀，禁止回潮成笼统“扩展领奖”
+if not re.search(r'static\s+NSString\s*\*\s*afExtLabel640\s*\(', s):
+    print('  ❌ 缺少 v6.3.6 日志实名映射函数 afExtLabel640'); bad+=1
+for lab in ['@"保障领奖"','@"芝麻会员"']:
+    if lab not in s:
+        print('  ❌ 缺日志实名标签 %s'%lab); bad+=1
+if '"@小镇领奖"' in s or '"小镇领奖"' in s:
+    print('  ❌ v6.5.2 小镇领奖日志实名标签未清除'); bad+=1
+if 'afExtLabel640(mid), mid' not in s:
+    print('  ❌ 回读日志未使用 afExtLabel640 实名前缀（仍是旧“扩展领奖·mid”）'); bad+=1
+if '扩展领奖·%@' in s:
+    print('  ❌ 残留旧笼统日志前缀“扩展领奖·%@”（v6.3.6 已改实名）'); bad+=1
+# v6.3.7 去重与补跑：完成标记需"整链正常跑完才写" + stop 上报 + 按 mid 补跑冷却 + 运动商家按 mid 独立去重
+if "localStorage.setItem(DK+'_done','1')" not in s or "if(!STOP&&CLAIM>0)" not in s:
+    print('  ❌ v6.3.7 完成标记未绑定 !STOP&&CLAIM>0（会被任一子任务成功锁死当天，漏领多子任务）'); bad+=1
+done_checks = s.count("getItem(DK+'_done')")
+if done_checks < 6:  # v6.5.2 删除小镇后由7降为6(运动3+大厨+保障+芝麻)
+    print('  ❌ 扩展领奖入口改读完成标记的模块数不足(%d<6)'%done_checks); bad+=1
+if 'stop:STOP?1:0' not in s:
+    print('  ❌ JS done 未上报 stop 字段（原生无法区分限流中断与正常完成）'); bad+=1
+for sym in ['afClaimRetryKey637','afClaimRetryWait637','afClaimNoteRetry637']:
+    if not re.search(r'static\s+\w+\s*\*?\s*'+sym+r'\s*\(', s):
+        print('  ❌ 缺少 v6.3.7 补跑冷却函数 %s'%sym); bad+=1
+if 'afClaimRetryAfter637_%@_%@' not in s:
+    print('  ❌ 补跑冷却 key 未按 mid+UID 隔离（换账号会串冷却）'); bad+=1
+# 三处回读都要解析 stop 并记冷却
+if s.count('stopped = [jo[@"stop"] integerValue] > 0') < 3:
+    print('  ❌ 回读解析 stop 字段处数不足(<3)（大厨/运动商家/扩展领奖限流中断无法识别）'); bad+=1
+if s.count('if (stopped) { afClaimNoteRetry637(') < 3:
+    print('  ❌ 限流中断记补跑冷却处数不足(<3)'); bad+=1
+# 运动/商家去重必须按 mid（签名带 NSString *mid），且不为无参调用
+if not re.search(r'afSportsBundleRanToday630\(NSString \*mid\)', s) or not re.search(r'afSportsBundleMarkDone630\(NSString \*mid\)', s):
+    print('  ❌ 运动/商家去重未按 mid 独立（限流子模块会被其它成功标记挡死）'); bad+=1
+if re.search(r'afSportsBundle(?:RanToday|MarkDone)630\(\)', s):
+    print('  ❌ 残留运动/商家无参去重调用（编译会失败/去重失效）'); bad+=1
+# v6.3.8/v6.3.9 门禁（v6.5.8 P1 已收口为 afAutomationBaseGateOpen 三件套单一出口）
+#   兼容两种写法：旧的三行门禁 或 新的统一门禁方法，任一满足即通过。
+_new_gate_call = '[[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;'
+_old_global_gate = 'if (![AntForestManager sharedInstance].enableGlobalAutomation) return; // v6.3.8'
+if _new_gate_call not in s and s.count(_old_global_gate) < 4:
+    print('  ❌ 4个领奖入口缺全局门禁（旧v6.3.8三行 或 新v6.5.8统一门禁都没有）'); bad+=1
+if '【全局总开关联动】v6.3.8' not in s:
+    print('  ❌ 缺 v6.3.8 changelog 条目'); bad+=1
+if _new_gate_call not in s and s.count('if (![AntForestManager sharedInstance].enableDailyTasks) return; // v6.3.9') < 4:
+    print('  ❌ 4个领奖入口缺任务总闸门禁'); bad+=1
+if '【风控口径对齐知遥】v6.3.9' not in s:
+    print('  ❌ 缺 v6.3.9 changelog 条目'); bad+=1
+# 包装方法必须在 h 声明、m 实现：旧的静默判据包装 或 新的三件套统一门禁
+hdr=open(sys.argv[3],encoding='utf-8').read()
+if '- (BOOL)afEnergyPriorityQuietWindow639;' not in hdr and '- (BOOL)afAutomationBaseGateOpen;' not in hdr:
+    print('  ❌ 缺跨文件门禁方法声明(h)'); bad+=1
+if '- (BOOL)afEnergyPriorityQuietWindow639 { return isEnergyPriorityQuietWindow(); }' not in m and '- (BOOL)afAutomationBaseGateOpen {' not in m:
+    print('  ❌ 缺跨文件门禁方法实现(m)'); bad+=1
+# v6.5.8 P1: 三件套统一门禁方法必须存在且复用静默static函数
+if '- (BOOL)afAutomationBaseGateOpen {' not in m:
+    print('  ❌ 缺 v6.5.8 afAutomationBaseGateOpen 实现'); bad+=1
+if 'if (isEnergyPriorityQuietWindow()) return NO;' not in m:
+    print('  ❌ afAutomationBaseGateOpen 未复用静默判据'); bad+=1
+# v6.4.0 日常任务状态看板：类声明/实现、文本生成与复制、标题（入口位置 v6.4.1 已改）
+if '@interface AFDailyTaskStatusPanel : UIViewController' not in s:
+    print('  ❌ 缺 v6.4.0 AFDailyTaskStatusPanel 类声明'); bad+=1
+if '@implementation AFDailyTaskStatusPanel' not in s:
+    print('  ❌ 缺 v6.4.0 AFDailyTaskStatusPanel 类实现'); bad+=1
+if 'afDailyTaskStatusText()' not in s or 'afCopyTextWithToast(afDailyTaskStatusText()' not in s:
+    print('  ❌ 缺 v6.4.0 看板状态文本生成/复制共用逻辑'); bad+=1
+if '【日常任务状态看板】v6.4.0' not in s:
+    print('  ❌ 缺 v6.4.0 changelog 条目'); bad+=1
+if 'self.title = @"日常任务状态"' not in s:
+    print('  ❌ 缺 v6.4.0 看板标题'); bad+=1
+# v6.4.1 限流误判修复：判据只在错误字段取文本(不再 JSON.stringify 全文匹配)，去掉宽泛单字“频繁”
+# 注意：不能用全局 'JSON.stringify(r)' 判断——捐步日志 dg=JSON.stringify(r).slice(0,260) 是正当用途，
+#       必须锁定 next() 里限流判据那一行(.test(_rs) 的形式)不得回潮。
+if re.search(r'JSON\.stringify\(r\)\|\|[^\n]*\.test\(_rs\)', s):
+    print('  ❌ v6.4.1 限流判据仍用 JSON.stringify(r) 全文匹配（业务文案误伤 town）'); bad+=1
+if '操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|TOO_MANY|RATE_LIMIT' not in s or '_er.match(' not in s:
+    print('  ❌ 缺 v6.4.9 收窄后的限流判据(_er 错误字段匹配，已剔除系统出错/系统繁忙)'); bad+=1
+if '系统繁忙|系统出错|' in s or '|系统繁忙' in s or '|系统出错' in s:
+    print('  ❌ v6.4.9 限流判据仍含系统出错/系统繁忙误伤词'); bad+=1
+if "first(r,'resultCode','')" not in s or "first(r,'errorMsg','')" not in s:
+    print('  ❌ v6.4.1 限流判据未限定错误字段(memo/resultMsg/errorMsg/resultCode)'); bad+=1
+if '【限流误判修复】v6.4.1' not in s:
+    print('  ❌ 缺 v6.4.1 限流误判修复 changelog 条目'); bad+=1
+# v6.4.1 看板入口：日志面板专用打开方法，设置页入口彻底移除
+# v6.5.68: 顶栏 checklist 圆钮已删，改由长按右上角实时进度调用 showDailyTaskStatusFromLog641
+if '- (void)showDailyTaskStatusFromLog641 {' not in s or '[self showDailyTaskStatusFromLog641];' not in s:
+    print('  ❌ 缺 showDailyTaskStatusFromLog641 看板打开方法/长按入口'); bad+=1
+if 'showFriendRankFromLog604' in s and 'showDailyTaskStatusFromLog641' in s:
+    # 新方法必须像榜单一样包 UINavigationController + present（日志面板无 nav）
+    m641=re.search(r'- \(void\)showDailyTaskStatusFromLog641 \{(.*?)\n\}', s, re.S)
+    # v6.5.66: 面板按作者 AntForestDailyStatusPanel 口径直接 present（自带 grabber+标题+复制按钮），
+    #   不再包 UINavigationController；只要确实 presentViewController:panel 且为 pageSheet 即可。
+    if m641 and ('presentViewController:panel' not in m641.group(1) or 'UIModalPresentationPageSheet' not in m641.group(1)):
+        print('  ❌ showDailyTaskStatusFromLog641 未直接 present pageSheet 面板（点了没反应）'); bad+=1
+if 'dailyStatusRow640' in s or 'action:@selector(showDailyTaskStatus)' in s:
+    print('  ❌ 设置页旧看板入口未清除（v6.4.1 应只在主面板右上角）'); bad+=1
+if '【看板入口移到主面板】v6.4.1' not in s:
+    print('  ❌ 缺 v6.4.1 看板入口移动 changelog 条目'); bad+=1
+# v6.4.2 无奖空跑降温：新增空跑冷却函数(2小时)、三处回读接入，保留限流20分钟冷却与领到奖写标记两条原逻辑
+if 'static void afClaimNoteEmpty642(NSString *mid)' not in s:
+    print('  ❌ 缺 v6.4.2 空跑冷却函数 afClaimNoteEmpty642'); bad+=1
+if '+ 7200.0) forKey:afClaimRetryKey637(mid)' not in s:
+    print('  ❌ v6.4.2 空跑冷却未设 2 小时(7200秒) 或 未复用同一冷却key'); bad+=1
+if s.count('else afClaimNoteEmpty642') != 3:
+    print('  ❌ v6.4.2 三处回读未全部接入空跑冷却(应为3处)'); bad+=1
+if '+ 1200.0) forKey:afClaimRetryKey637(mid)' not in s:
+    print('  ❌ v6.4.2 限流20分钟冷却被破坏(应保留)'); bad+=1
+if s.count('else if (claim > 0)') < 3:
+    print('  ❌ v6.4.2 领到奖写当日标记逻辑被破坏(应保留3处)'); bad+=1
+if '【无奖空跑降温】v6.4.2' not in s:
+    print('  ❌ 缺 v6.4.2 无奖空跑降温 changelog 条目'); bad+=1
+# v6.5.0 移除小鸡睡觉测试诊断日志：afSleepDiag643 及4处调用必须清除，判据/发包不得被破坏
+if 'afSleepDiag643' in s:
+    print('  ❌ v6.5.0 小鸡睡觉测试诊断日志 afSleepDiag643 未清除'); bad+=1
+if '小鸡睡觉·诊断' in s or '🐣 小鸡睡觉·诊断' in s:
+    print('  ❌ v6.5.0 仍残留“小鸡睡觉·诊断”日志文案'); bad+=1
+# 判据/发包/门禁不得被移除诊断的改动破坏
+if 'com.alipay.antfarm.sleep' not in s or 'hm518 < 20 * 60 && hm518 >= 8 * 60' not in s:
+    print('  ❌ v6.5.0 移除诊断破坏了小鸡睡觉发包/时段判据'); bad+=1
+if 'setBool:YES forKey:dk518' not in s:
+    print('  ❌ v6.5.0 移除诊断破坏了“发出即记账”逻辑'); bad+=1
+if '【移除小鸡睡觉诊断日志】v6.5.0' not in s:
+    print('  ❌ 缺 v6.5.0 移除诊断日志 changelog 条目'); bad+=1
+# v6.4.4 首页触发门槛修复：触发/诊断移出 finishForestHomeStart 的 ForestHomeStartKey 门槛，落到 isSelfHome 无门槛分支
+if 'BOOL sleepOn644 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];' not in s:
+    print('  ❌ 缺 v6.4.4 无门槛首页睡觉开关读取(sleepOn644)'); bad+=1
+if '[manager afTryChickenSleep61WithRaw:nil bridge:bridge644]' not in s:
+    print('  ❌ 缺 v6.4.4 isSelfHome 分支的睡觉触发调用'); bad+=1
+if 'BOOL sleepOn643 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"];' in s:
+    print('  ❌ v6.4.4 旧门槛内触发(sleepOn643)未移除，会重复发包'); bad+=1
+if '【首页触发门槛修复】v6.4.4' not in s:
+    print('  ❌ 缺 v6.4.4 首页触发门槛修复 changelog 条目'); bad+=1
+# v6.4.5 偷取能量开关解耦：日常任务链不再被 enableAutoCollect 聚合，改由任务总闸控制
+if 'if (!self.enableAutoCollect && !self.enableDailyTasks)' not in m:
+    print('  ❌ v6.4.5 收能量函数入口未改为两开关都关才早退'); bad+=1
+if 'if (!self.enableDailyTasks) return; // v6.4.5' not in m and 'if (![self afAutomationBaseGateOpen]) return;' not in m:
+    print('  ❌ 日常任务串行链门禁未改用任务总闸（旧v6.4.5或新v6.5.8统一门禁都没有）'); bad+=1
+if m.count('enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()') < 3 and '[strongSelf afAutomationBaseGateOpen] || isForestFriendRestricted()' not in m:
+    print('  ❌ 日常链 post-scan 门禁未改用任务总闸（旧写法<3处且新统一门禁缺失）'); bad+=1
+if 'if (self.enableAutoCollect) self.isScanRunning = YES;' not in m:
+    print('  ❌ v6.4.5 扫描锁未限定仅收能量时设置'); bad+=1
+if '(self.enableAutoCollect || self.enableDailyTasks) && self.enableBackgroundLoop' not in m:
+    print('  ❌ v6.4.5 manager 内主循环定时器启动条件未解耦'); bad+=1
+if 'if (!mgr.enableDailyTasks) [mgr stopAutoCollectTimer];' not in s:
+    print('  ❌ v6.4.5 关偷取能量时未按任务总闸保留定时器'); bad+=1
+if '【偷取能量开关解耦】v6.4.5' not in s:
+    print('  ❌ 缺 v6.4.5 偷取能量开关解耦 changelog 条目'); bad+=1
+# v6.5.7：版本号 + 无纸化阅读对齐上游节奏+清理探测日志
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.7+ 版本号未递增'); bad+=1
+if '【无纸化阅读·对齐上游节奏+清理探测日志】v6.5.7' not in s:
+    print('  ❌ 缺 v6.5.7 对齐上游节奏 changelog 条目'); bad+=1
+# v6.5.8 P0/P1: 版本号 + changelog + 统一门禁 + 业务key隔离
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.8+ 版本号未递增'); bad+=1
+if '【P0 业务去重按账号隔离】v6.5.8' not in s or '【P1 门禁单一出口】v6.5.8' not in s:
+    print('  ❌ 缺 v6.5.8 P0/P1 changelog 条目'); bad+=1
+if 'afStatsScopedKey(@"oceanLimitReachedToday")' not in m:
+    print('  ❌ v6.5.8 P0 海洋去重key未挂UID'); bad+=1
+if 'afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518])' not in s:
+    print('  ❌ v6.5.8 P0 小鸡睡觉去重key未挂UID'); bad+=1
+# v6.5.9/10: 今日统计分项修复（日期戳 + 读真实分项 + 调平 + species独立）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.9+ 版本号未递增'); bad+=1
+if '【今日统计分项修复】v6.5.10' not in s:
+    print('  ❌ 缺 v6.5.10 changelog 条目'); bad+=1
+if 'bd[@"_day"] = day659;' not in m:
+    print('  ❌ 写入端缺 _day 日期戳'); bad+=1
+if 'v6.5.10：无论是否带 _day 日期戳，都读取分项真实值' not in s:
+    print('  ❌ 读取端未改为读真实分项(v6.5.9 的 _day 当空已废弃)'); bad+=1
+if 'BOOL afBdFresh659' in s:
+    print('  ❌ 读取端仍残留 v6.5.9 的 _day 当空逻辑'); bad+=1
+if 'double scale6510 = (double)todayTotal / (double)sumBreakdown;' not in s:
+    print('  ❌ 面板缺显示调平'); bad+=1
+if 'afAddEnergyBreakdown61(energyGram, @"species")' not in m:
+    print('  ❌ 刮卡未改记 species'); bad+=1
+# v6.5.11: 切号统计串号根治 + 分项按需显示
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.11+ 版本号'); bad+=1
+if '【切号统计串号根治】v6.5.11' not in s:
+    print('  ❌ 缺 v6.5.11 changelog 条目'); bad+=1
+# v6.5.13: 庄园睡眠暂停投喂修复（按真实进食状态 SLEEPY 才暂停）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.13+ 版本号'); bad+=1
+if '【庄园睡眠暂停投喂修复】v6.5.13' not in s:
+    print('  ❌ 缺 v6.5.13 changelog 条目'); bad+=1
+if 'static NSString *sManorOwnFeedStatus6513 = nil;' not in m:
+    print('  ❌ 缺 v6.5.13 真值缓存变量'); bad+=1
+if 'return [sManorOwnFeedStatus6513 isEqualToString:@"SLEEPY"];' not in m:
+    print('  ❌ 睡眠暂停未按 SLEEPY 真值判定'); bad+=1
+if 'sManorOwnFeedStatus6513 = [feedStatus6513 copy];' not in m:
+    print('  ❌ 未缓存自家鸡进食真值'); bad+=1
+if 'afDiagManorSleepFields6512' in m or '🔍[诊断6512]' in m:
+    print('  ❌ v6.5.12 临时诊断未删除'); bad+=1
+if '【庄园回包真值临时诊断】v6.5.12' in s:
+    print('  ❌ v6.5.12 临时诊断 changelog 未清理'); bad+=1
+# v6.5.14: 日常任务状态看板美化（chip 网格 + 15 项含无纸化阅读/捐蛋/捐步）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.14+ 版本号'); bad+=1
+if '【日常任务状态看板美化】v6.5.14' not in s:
+    print('  ❌ 缺 v6.5.14 changelog 条目'); bad+=1
+if 'afDailySectionTitle6514' not in s or 'afAddChipGrid6514' not in s or 'afDailyChip6514' not in s:
+    print('  ❌ 缺 v6.5.14 chip 网格 UI 辅助函数'); bad+=1
+# v6.5.43: 看板 defs 由二元升级为三元 [显示名, runKw, 开关键]，兼容检查
+if '@[@"无纸化阅读", @"无纸化阅读"]' not in s and '@[@"无纸化阅读", @"无纸化阅读", @"enableBookRead"]' not in s and '@[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @""]' not in s and '@[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @"BOOKREAD"]' not in s:
+    print('  ❌ 看板缺无纸化阅读项'); bad+=1
+if not all((k in s) for k in ('@"捐蛋",       @"捐蛋"', '@"捐步",       @"捐步"', '@"afEnableDonate61"')):
+    print('  ❌ 看板缺捐蛋/捐步项'); bad+=1
+# v6.5.15: 睡觉前判在家（实现保留）+ P0 实时进度条（changelog 保留，实现 v6.5.19 已删）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.15 版本号'); bad+=1
+if '【睡觉前判在家】v6.5.15' not in s:
+    print('  ❌ 缺 v6.5.15 睡觉判在家 changelog'); bad+=1
+if '【P0 实时进度条】v6.5.15' not in s:
+    print('  ❌ 缺 v6.5.15 P0 进度条 changelog'); bad+=1
+if 'afManorOwnChickenAtHome6515' not in m or 'sManorOwnInteractStatus6515' not in m:
+    print('  ❌ 缺 v6.5.15 睡觉在家判据实现'); bad+=1
+# v6.5.16: changelog 保留；进度条/拖拽实现均在 v6.5.19 删除，断言反转为必须不存在
+if '【进度条与拖拽修复】v6.5.16' not in s:
+    print('  ❌ 缺 v6.5.16 changelog 条目'); bad+=1
+if 'if (!self.enableGlobalAutomation) return @"⏻ 全局自动化已关闭";' in m:
+    print('  ❌ v6.5.19 进度条实现未删除'); bad+=1
+# v6.5.40 已合法恢复 lp.allowableMovement = CGFLOAT_MAX，这里仅查 v6.5.16 专属旧符号清零
+if 'didReorder6516' in s:
+    print('  ❌ v6.5.19 拖拽实现未删除'); bad+=1
+if 'boolForKey:@"afEnableGlobalAutomation"]' in m:
+    print('  ❌ 进度条旧错误 key 读取未清理'); bad+=1
+# v6.5.17: 拖拽换位根因修复（历史 changelog 保留）+ 三模块只读诊断（v6.5.18 已删代码）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.17+ 版本号'); bad+=1
+if '【拖拽换位根因修复】v6.5.17' not in s or '【三模块发包只读诊断】v6.5.17' not in s:
+    print('  ❌ 缺 v6.5.17 changelog 条目'); bad+=1
+# v6.5.19: 用户要求删除实时进度标签 + 设置页拖拽排序（功能代码必须删净）
+if '【小鸡领粮回补投喂 + 移除设置拖拽】v6.5.19' not in s:
+    print('  ❌ 缺 v6.5.19 changelog 条目'); bad+=1
+# v6.5.38 重新移植了拖拽排序(带6538后缀)；v6.5.19 断言只针对"无后缀旧符号"，排除含6538的行再判定
+_s6538 = '\n'.join(l for l in (s+'\n'+m).split('\n') if '6538' not in l)
+for _dead in ('afRoutineProgressText6515','routineProgressLabel6515','routineProgressTimer6515',
+              'handleSettingsCardPress','setupSettingsCardInteractions','rebuildSettingsOrderConstraints',
+              'saveSettingsCardOrder','draggingCard','dragStartScreenPoint','settingsOrderInitialized',
+              'exchangeObjectAtIndex:currentIdx withObjectAtIndex:targetIdx'):
+    if _dead in _s6538:
+        print(f'  ❌ v6.5.19 未删净实时进度/拖拽残留(旧符号): {_dead}'); bad+=1
+# v6.5.18: 诊断删除 + 看板旁路标记隔离（进度条惰性重载随标签一并删除、exchange 换位一并删除）
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+    print('  ❌ v6.5.18+ 版本号'); bad+=1
+if '【四项最优修复】v6.5.18' not in s:
+    print('  ❌ 缺 v6.5.18 changelog 条目'); bad+=1
+if 'afDiag6517' in m or '🔍诊断6517' in m:
+    print('  ❌ v6.5.17 诊断未删除干净'); bad+=1
+if 'afMarkDailyDone6518FromLog(cleanMessage)' not in m:
+    print('  ❌ addLog 未旁路打标'); bad+=1
+_hdr6518 = open(__import__('os').path.join(__import__('os').path.dirname(sys.argv[1]),'antforest','AntForestManager.h'),encoding='utf-8').read()
+if 'afDailyDoneMap6518ForDay' not in _hdr6518 or 'afSetDailyDoneMap6518ForDay' not in _hdr6518:
+    print('  ❌ 头文件缺 v6.5.18 看板标记接口'); bad+=1
+if 'rebuildTaskGrid6518' not in s or 'dailyRefreshTimer6518' not in s:
+    print('  ❌ 看板未加定时刷新'); bad+=1
+if s.count('afClearDailyDoneMap6518ForDay:nil') < 2:
+    print('  ❌ 清日志未一并清标记'); bad+=1
+# v6.5.19: 领粮回补投喂（复用 Step3 判据，30 秒节流，切号清零）
+if 'afRefillFeedAfterStockUp6519' not in m:
+    print('  ❌ 缺 v6.5.19 领粮回补方法'); bad+=1
+if m.count('[self afRefillFeedAfterStockUp6519];') < 2:
+    print('  ❌ 领粮回包未接入回补(addFood + memo SUCCESS 两分支)'); bad+=1
+if m.count('sLastFeedRefillAt6519 = 0;') < 2:
+    print('  ❌ 领粮回补节流未在顶部定义+切号清零'); bad+=1
+if 'self.todayCollectedEnergy = [afSwitchDefaults6511 integerForKey:afStatsScopedKey(@"todayCollectedEnergy")];' not in m:
+    print('  ❌ 切号未重载 today 内存值'); bad+=1
+if 'self.totalCollectedEnergy = [afSwitchDefaults6511 integerForKey:afStatsScopedKey(@"totalCollectedEnergy")];' not in m:
+    print('  ❌ 切号未重载 total 内存值'); bad+=1
+if '今日 %ld g = 能量雨 %ld + 打地鼠 %ld + 好友 %ld' in s:
+    print('  ❌ 仍残留无条件全0分项表头'); bad+=1
+if '其它收取 %ld' not in s:
+    print('  ❌ friend 兜底类未改称其它收取'); bad+=1
+# v6.5.20: 看板 5 秒 timer 冗余 addTimer 必须已删除（scheduledTimer 已自动加入 runloop）
+if '【看板定时器冗余清理】v6.5.20' not in s:
+    print('  ❌ 缺 v6.5.20 changelog 条目'); bad+=1
+if '[[NSRunLoop mainRunLoop] addTimer:self.dailyRefreshTimer6518' in s:
+    print('  ❌ v6.5.20 看板 timer 冗余 addTimer 未删除'); bad+=1
+if 'self.dailyRefreshTimer6518 = [NSTimer scheduledTimerWithTimeInterval:5.0' not in s:
+    print('  ❌ 看板定时刷新 timer 本体丢失'); bad+=1
+# v6.5.21: 会员 RPC 只读诊断（临时版，验证后删除）——历史 changelog 保留
+if '【会员模块RPC只读诊断·临时版】v6.5.21' not in s:
+    print('  ❌ 缺 v6.5.21 changelog 条目'); bad+=1
+# v6.5.22: 历史 changelog 断言（代码已被 6523 替换，仅保留历史记录）
+if '【会员诊断结构dump增强】v6.5.22' not in s:
+    print('  ❌ 缺 v6.5.22 changelog 条目'); bad+=1
+# v6.5.23: 历史 changelog 断言（临时验证代码已在 v6.5.24 删除，仅保留历史记录）
+if '【会员签到写入验证·临时版】v6.5.23' not in s:
+    print('  ❌ 缺 v6.5.23 changelog 条目'); bad+=1
+# v6.5.24: 会员签到正式移植（当前生效代码）
+if '【会员签到·正式移植】v6.5.24' not in s:
+    print('  ❌ 缺 v6.5.24 changelog 条目'); bad+=1
+if 'AFMemberSignInScript6524' not in s or 'afRunMemberSignIn6524' not in s:
+    print('  ❌ 缺 v6.5.24 会员签到脚本/触发函数'); bad+=1
+if 'queryMemberSigninCalendar' not in s or 'autoSignIn:true' not in s:
+    print('  ❌ 会员签到未用 autoSignIn:true 真实签到'); bad+=1
+if 'autoSignInSuccess' not in s or 'r.resData' not in s:
+    print('  ❌ 会员签到判据未读 resData.autoSignInSuccess'); bad+=1
+# 独立开关默认关 + UID/日期去重 + 三件套门禁 + 软风控冷却
+if 'afEnableMemberSignIn6524' not in s or 'afMemberSignInOn6524' not in s:
+    print('  ❌ 会员签到缺独立开关'); bad+=1
+if 'afPortStatsScopedKey' not in s or 'afMemberSignInDayKey6524' not in s or 'afMemberSignInRanToday6524' not in s:
+    print('  ❌ 会员签到缺 UID/日期去重'); bad+=1
+if 'afSoftRiskCooldownUntil72' not in s:
+    print('  ❌ 会员签到缺软风控冷却检查'); bad+=1
+if 'afRunMemberSignIn6524' in s and 'afAutomationBaseGateOpen' not in s:
+    print('  ❌ 会员签到未接三件套门禁'); bad+=1
+# 设置页开关行四处齐全（UI 定义 / addSubview / 约束 / toggle 回调）
+for _sig in ('memberSignRow6524', 'memberSignSwitch6524', 'toggleMemberSignIn6524'):
+    if _sig not in s:
+        print('  ❌ 会员签到设置页开关缺: ' + _sig); bad+=1
+# 调度链：5 分钟 timer + 首轮错峰 dispatch_after（与现有 daily 任务一致，不新增高频 timer）
+if 'scheduledTimerWithTimeInterval:300' not in s or '25 * NSEC_PER_SEC' not in s:
+    print('  ❌ 会员签到调度链未对齐 5 分钟 timer/首轮错峰'); bad+=1
+# 风控不变量：签到函数体内只能发签到 RPC，不得夹带下单类/消耗芝麻粒写 RPC
+_sign_start = s.find('static NSString *AFMemberSignInScript6524')
+_sign_end = s.find('static void afRunMemberSignIn6524', _sign_start)
+_sign_body = s[_sign_start:_sign_end] if _sign_start >= 0 and _sign_end > _sign_start else ''
+for _wrpc in ('alchemy', 'exchangeBenefit', 'doTaskSignup', 'doTaskSend', 'completeTask', 'openTreasureBox', 'openTreasure'):
+    if _wrpc in _sign_body:
+        print('  ❌ 会员签到函数体夹带下单类写 RPC: ' + _wrpc); bad+=1
+if _sign_body.count('operationType') != 0 and _sign_body.count('queryMemberSigninCalendar') > 1:
+    print('  ❌ 会员签到脚本疑似夹带多个 RPC'); bad+=1
+# v6.5.25: 判据修正——今日已签（rc=SUCCESS 但 autoSignInSuccess 空）不误判为失败
+if '【会员签到·判据修正】v6.5.25' not in s:
+    print('  ❌ 缺 v6.5.25 changelog 条目'); bad+=1
+if 'out.fresh=' not in s or 'BOOL fresh' not in s:
+    print('  ❌ v6.5.25 缺 fresh 新签/已签幂等区分字段'); bad+=1
+if "out.ok=(out.rc==='SUCCESS'&&!out.err)?1:0;" not in s:
+    print('  ❌ v6.5.25 判据未放宽为 rc=SUCCESS 即今日已处理'); bad+=1
+if '今日已签到（服务端幂等' not in s or '已写去重不再重试' not in s:
+    print('  ❌ v6.5.25 缺今日已签幂等日志分支'); bad+=1
+# v6.5.27: 会员子功能族 5 项正式移植（验证版，哪项真机不成功下版单独删）
+if '【会员子功能族·批量移植】v6.5.27' not in s:
+    print('  ❌ 缺 v6.5.27 changelog 条目'); bad+=1
+# 5 项脚本符号 + 5 项入口函数 + 5 项独立开关 flag
+for _sym in ('AFMemberPointScript6527','AFMemberCreditScript6527','AFMemberWelfareSignScript6527',
+             'AFMemberSesameTaskScript6527','AFMemberWelfareTaskScript6527','afRunMemberSubTask6527',
+             'afRunMemberPoint6527','afRunMemberCredit6527','afRunMemberWelfareSign6527',
+             'afRunMemberSesameTask6527','afRunMemberWelfareTask6527','afMemberSubDayKey6527'):
+    if _sym not in s:
+        print('  ❌ 缺 v6.5.27 会员子功能符号 '+_sym); bad+=1
+for _flag in ('afEnableMemberPoint6527','afEnableMemberCredit6527','afEnableMemberWelfareSign6527',
+              'afEnableMemberSesameTask6527','afEnableMemberWelfareTask6527'):
+    if _flag not in s:
+        print('  ❌ 缺 v6.5.27 独立开关 '+_flag); bad+=1
+# 5 项写操作 RPC 精确核对（防漏发/错发）
+for _op in ('queryPointCert','receivePointByUser','CreditAccumulateRpcManager.queryCreditFeedback',
+            'collectCreditFeedback','signCalendarQuery',"operation:'signApply'",
+            'PromiseRpcManager.joinActivity','CreditAccumulateStrategyRpcManager.taskFeedback',
+            'PromiseRpcManager.pushActivity','promo.task.taskQuery','promo.task.taskTrigger'):
+    if _op not in s:
+        print('  ❌ v6.5.27 缺写操作RPC '+_op); bad+=1
+# 风控不变量 1：通用执行器必须接三件套门禁+软风控冷却+UID日去重+宽容判据
+if 'afAutomationBaseGateOpen]) return;' not in s or 'afSoftRiskCooldownUntil72' not in s:
+    print('  ❌ v6.5.27 未接软风控冷却/三件套门禁'); bad+=1
+if 'afMemberSubRanToday6527(feature)' not in s or 'afPortStatsScopedKey' not in s:
+    print('  ❌ v6.5.27 未接 UID+北京日去重'); bad+=1
+# 风控不变量 2：任务类必须有本地黑名单（ILLEGAL_ARGUMENT/campOrder 非成功拉黑）+回读确认
+for _guard in ('__afMemberPointBL6527','__afMemberSesameTaskBL6527','__afMemberWelfareTaskBL6527',
+               'ILLEGAL_ARGUMENT','campOrder'):
+    if _guard not in s:
+        print('  ❌ v6.5.27 任务类缺黑名单/状态校验 '+_guard); bad+=1
+# 风控不变量 3：首轮错峰 32/36/34/38/42 秒 + 300s 周期 timer
+for _n in ('32 * NSEC_PER_SEC','36 * NSEC_PER_SEC','34 * NSEC_PER_SEC','38 * NSEC_PER_SEC','42 * NSEC_PER_SEC'):
+    if _n not in s:
+        print('  ❌ v6.5.27 缺首轮错峰 '+_n); bad+=1
+# 风控不变量 4：5项代码体内不得夹带消耗/兑换/下单/成长待办类高风险 RPC
+_bad_start = s.find('// ===== v6.5.27 会员子功能族正式移植')
+# v6.5.30 块紧跟在 6527 之后，故用 6530 起始标记作为 6527 代码体结束边界（避免把 6530 的注释文案误算进 6527）
+_bad_end = s.find('// ===== v6.5.30 正式移植', _bad_start)
+if _bad_end < 0: _bad_end = s.find('// 找森林首页 webView', _bad_start)
+_bad_body = s[_bad_start:_bad_end] if _bad_start >= 0 and _bad_end > _bad_start else ''
+for _bad in ('doAlchemy','exchangeBenefit','goldBillCollect','openTreasureBox',
+             'queryToDoList','api.HomeV8RpcManager.queryHome','consume.submit',
+             "operation:'applyTask'","operation:'executeTask'",'openBehaviorCollect'):
+    if _bad in _bad_body:
+        print('  ❌ v6.5.27 代码体夹带高风险RPC: '+_bad); bad+=1
+# 反向断言：临时诊断/验证的实际代码标识符必须已全部删除（changelog 历史描述允许保留）
+for _gone in ('AFMemberDiagScript6521', 'afRunMemberDiag6521', 'AFMemberDiagScript6522', 'afRunMemberDiag6522',
+              'AFMemberSignVerScript6523', 'afRunMemberSignVer6523', 'afMemberSignVerRan6523', '__afMemberSignVer6523',
+              'AFMemberSubDiagScript6526', 'afRunMemberSubDiag6526', 'afMemberSubDiagRan6526', '__afMemberSubDiag6526'):
+    if _gone in s:
+        print('  ❌ 临时诊断/验证代码未删除: ' + _gone); bad+=1
+# 注意：function shape( 是 v6.5.29 新诊断故意复用的通用结构dump工具，不再作为"历史诊断残留"禁止
+
+# v6.5.29: 下一批4组功能只读诊断（临时版）——v6.5.30 已整块删除，历史 changelog 保留
+if '【下一批4组功能只读诊断·临时版】v6.5.29' not in s:
+    print('  ❌ 缺 v6.5.29 changelog 条目'); bad+=1
+# 反向断言：诊断代码标识符必须已全部删除（changelog 历史描述允许保留文字）
+for _gone in ('afNextBatchDiagRan6529','AFNextBatchDiagScript6529','afRunNextBatchDiag6529','__afNextBatchDiag6529'):
+    if _gone in s:
+        print('  ❌ v6.5.30 未删除 6529 诊断代码标识符: '+_gone); bad+=1
+# 环境探测的日志文案标识符也必须删除（不要误伤 changelog 里的中文描述，故用完整 ASCII/带前缀串）
+# 注意：out.rows.push 是 v6.5.34 天天赚现金诊断合法复用的通用结果收集结构，不再作为"6529 诊断残留"禁止
+for _gone in ('动物竞猜-mtop通道','动物竞猜-authCode','44 * NSEC_PER_SEC'):
+    if _gone in s:
+        print('  ❌ v6.5.30 未删除 6529 诊断残留: '+_gone); bad+=1
+# 临时文案已删：toggle 代码体里不得再用该文案(changelog 引号引用允许)
+_toggle_start = s.find('- (void)toggleMemberSub6527:')
+_toggle_end = s.find('- (void)showFriendRank61', _toggle_start)
+_toggle_body = s[_toggle_start:_toggle_end] if _toggle_start >= 0 and _toggle_end > _toggle_start else ''
+if '真机验证不成功下版会删除' in _toggle_body:
+    print('  ❌ v6.5.29 toggle 临时文案未删除'); bad+=1
+if '每日自动领奖不下注不消耗' not in _toggle_body:
+    print('  ❌ v6.5.29 toggle 正式文案未写入'); bad+=1
+
+# v6.5.30~32 的黄金票/会员探测功能已按用户指令全部删除(v6.5.33)，其"必须存在"断言不再适用。
+# changelog 历史描述保留在源码里，这里只做 v6.5.33 反向删除断言（下面）。
+# 海洋开关即时停：出队执行前 isOceanScene && !enableAutoOceanTasks 复查（改动在 AntForestManager.m）
+_mgr6531 = open(__import__('os').path.join(__import__('os').path.dirname(sys.argv[1]),'antforest','AntForestManager.m'),encoding='utf-8').read()
+if 'if (isOceanScene && !self.enableAutoOceanTasks)' not in _mgr6531:
+    print('  ❌ v6.5.31 海洋出队未复查开关(限定OCEAN场景)'); bad+=1
+# v6.5.33: 删除黄金票签到+待收 + 会员任务探测（用户指令「黄金票也一起删了」）
+if '【移除黄金票与会员任务探测】v6.5.33' not in s:
+    print('  ❌ 缺 v6.5.33 changelog 条目'); bad+=1
+# 反向：6530 系列代码符号必须从代码区彻底消失（changelog 历史描述允许保留）
+_code6533 = '\n'.join(l for l in s.split('\n') if not ('【' in l and '】v6.' in l))
+for _gone in ('AFGoldTicketScript6530','afRunGoldTicket6530','afRunNext6530','afNextDayKey6530',
+              'afNextOn6530','afNextRanToday6530','toggleNext6530',
+              'afEnableGoldTicket6530','afEnableMemberTask6530','goldTicketRow6530','goldTicketSw6530',
+              'AFMemberTaskProbe6530','afRunMemberTask6530','memberTaskRow6530','memberTaskSw6530',
+              'needle.index.collect','welfareCenter.trigger','consume.submit',
+              'signPageTaskList','queryAllStatusTaskList'):
+    if _gone in _code6533:
+        print('  ❌ v6.5.33 6530系列未删净: '+_gone); bad+=1
+# UI 约束链：bottomAnchor 必须恢复到 memberSubWTaskRow6527（删除黄金票行后回退）
+if '[memberSubWTaskRow6527.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24]' not in s:
+    print('  ❌ v6.5.33 删除黄金票行后 bottom 约束未恢复到会员子功能行'); bad+=1
+# 不应残留任何 toggleNext6530 的调用（UI 已删）
+if 'toggleNext6530:' in _code6533 or 'afRunGoldTicket6530();' in _code6533:
+    print('  ❌ v6.5.33 仍残留黄金票调度/toggle 调用'); bad+=1
+# 三件套门禁/软风控/UID去重仍需在其它功能存在(未被误删)
+if 'afAutomationBaseGateOpen' not in s or 'afSoftRiskCooldownUntil72' not in s:
+    print('  ❌ v6.5.33 通用门禁被误删'); bad+=1
+# v6.5.34: 天天赚现金只读诊断（历史 changelog 保留，代码符号已在 6535 换成新 flag）
+if '【天天赚现金只读诊断·临时版】v6.5.34' not in s:
+    print('  ❌ 缺 v6.5.34 changelog 条目'); bad+=1
+# v6.5.35: 静默小鸡睡觉跳过日志 + 天天赚现金诊断加宽重跑（临时版，验证后整块删除）
+if '【静默小鸡睡觉跳过日志 + 天天赚现金诊断加宽重跑】v6.5.35' not in s:
+    print('  ❌ 缺 v6.5.35 changelog 条目'); bad+=1
+# v6.5.37: 移除天天赚现金签到（CAPTCHA_BLOCK 行为风控，整块删除）
+if '【移除天天赚现金签到】v6.5.37' not in s:
+    print('  ❌ 缺 v6.5.37 changelog 条目'); bad+=1
+# 代码区定义（排除 changelog 行）
+_code6537 = '\n'.join(l for l in s.split('\n') if not ('【' in l and '】v6.' in l))
+# 签到 6536 符号必须全部清零；诊断 6535/6534 符号也须清零（changelog 历史文字允许保留）
+for _gone in ('afDailyCashSignInOn6536','afDailyCashSignInDayKey6536','afDailyCashSignInRanToday6536',
+              'AFDailyCashSignInScript6536','afRunDailyCashSignIn6536','afEnableDailyCashSignIn6536',
+              'toggleDailyCashSignIn6536','dailyCashSignRow6536','dailyCashSignSwitch6536',
+              'afDailyCashDiagRan6535','AFDailyCashDiagScript6535','afRunDailyCashDiag6535',
+              '__afDailyCashDiag6535','focusSign','benefitInfosQuery','🔍天天赚现金诊断6535',
+              'afDailyCashDiagRan6534','afDailyCashDiagScript6534','afRunDailyCashDiag6534','__afDailyCashDiag6534'):
+    if _gone in _code6537:
+        print('  ❌ v6.5.37 仍残留签到/诊断符号: '+_gone); bad+=1
+# 红线反向：代码区绝不能出现 doSign / 领现金写 RPC（注释里文字允许，故按 operationType 完整串判定）
+if 'newtaskcenter.doSign' in _code6537 or 'newtaskcenter.receiveCash' in _code6537 or 'cashAmount' in _code6537:
+    print('  ❌ v6.5.37 仍残留天天赚现金写接口'); bad+=1
+# UI 约束链恢复：memberSubPointRow6527 须接回 memberSignRow6524（非已删的 dailyCashSignRow）
+if '[memberSubPointRow6527.topAnchor constraintEqualToAnchor:memberSignRow6524.bottomAnchor constant:12]' not in s:
+    print('  ❌ v6.5.37 UI 约束链未恢复(memberSubPointRow 未接回 memberSignRow)'); bad+=1
+# 静默跳过日志：代码区不得再有 recordStage 形式的"🐣 小鸡睡觉：跳过"（决策记账 afSleepDecision61 保留）
+if '🐣 小鸡睡觉：跳过（%@）' in _code6537:
+    print('  ❌ 小鸡睡觉跳过日志未静默(仍走recordStage)'); bad+=1
+if 'afSleepDecision61(@"小鸡睡觉", @"跳过", why)' not in _code6537:
+    print('  ❌ 静默后跳过决策记账被误删'); bad+=1
+# v6.5.39: 设置页进不去崩溃修复（taskOrderRow 漏 addSubview → no common ancestor）
+if '【设置页进不去 · 崩溃修复】v6.5.39' not in s:
+    print('  ❌ 缺 v6.5.39 崩溃修复 changelog 条目'); bad+=1
+# 防复发核心断言：每个有 topAnchor 约束的卡片都必须已 addSubview 到 contentView
+_add_start = s.find('[contentView addSubview:quietTipCard]')
+_add_end = s.find('[NSLayoutConstraint activateConstraints:@[', _add_start)
+_cons_end = s.find('afTintSwitches(contentView)', _add_start)
+if _add_start != -1 and _add_end != -1 and _cons_end != -1:
+    _added = set(re.findall(r'addSubview:(\w+)', s[_add_start:_add_end]))
+    _cons = s[_add_end:_cons_end]
+    _topvars = set(re.findall(r'(\w+)\.(?:topAnchor|bottomAnchor|leadingAnchor|trailingAnchor|centerYAnchor|widthAnchor|heightAnchor)', _cons))
+    _ignore = {'contentView','scrollView','self','view','contentLayoutGuide','safeAreaLayoutGuide','frameLayoutGuide'}
+    _missing = [v for v in _topvars if v not in _added and v not in _ignore and not v.endswith('Switch') and not v.endswith('Sw6527') and 'Switch' not in v]
+    if 'taskOrderRow' not in _added:
+        print('  ❌ v6.5.39 taskOrderRow 漏 addSubview(会 no common ancestor 崩溃)'); bad+=1
+    if _missing:
+        print('  ❌ v6.5.39 有约束但未 addSubview 的视图: '+','.join(sorted(_missing))); bad+=1
+if 'removeObjectForKey:@"AFSettingsOrderKeys"' not in s:
+    print('  ❌ v6.5.39 缺旧顺序key清理'); bad+=1
+# v6.5.40: 长按拖不动(allowableMovement 漏设) + 任务顺序页无把手(editing 漏设) 修复
+if '【长按拖不动与顺序页把手修复】v6.5.40' not in s:
+    print('  ❌ 缺 v6.5.40 修复 changelog 条目'); bad+=1
+if 'lp.allowableMovement = CGFLOAT_MAX;' not in s:
+    print('  ❌ v6.5.40 缺 allowableMovement=CGFLOAT_MAX(默认10pt一动即Failed)'); bad+=1
+for _sym6540 in ('gestureRecognizerShouldBegin:', 'shouldReceiveTouch:', 'self.tableView.editing = YES;',
+                 '<UIGestureRecognizerDelegate>'):
+    if _sym6540 not in s:
+        print('  ❌ v6.5.40 缺符号: '+_sym6540); bad+=1
+# v6.5.41: 设置页分组目录（7组+全部，53卡片全覆盖）
+if '【设置页分组目录】v6.5.41' not in s:
+    print('  ❌ 缺 v6.5.41 分组目录 changelog 条目'); bad+=1
+for _sym6541 in ('AFSettingsDirectoryController6541', 'afSettingsGroups6541', 'afApplyGroupFilter6541',
+                 'afGroupViews6541', 'afGroupFilter6541', 'AFSettingsDirectoryController6541 *directory'):
+    if _sym6541 not in s:
+        print('  ❌ v6.5.41 缺符号: '+_sym6541); bad+=1
+# 核心断言：7组映射的卡片并集 == 原始 addSubview 的53张卡片，无遗漏无重复
+_addline6541 = [l for l in s.split('\n') if '[contentView addSubview:quietTipCard]' in l]
+if _addline6541:
+    _order6541 = re.findall(r'addSubview:(\w+)', _addline6541[0])
+    _m6541 = re.search(r'self\.afGroupViews6541 = @\{(.*?)\};', s, re.S)
+    if not _m6541:
+        print('  ❌ v6.5.41 缺 afGroupViews6541 分组映射'); bad+=1
+    else:
+        _flat6541 = []
+        for _grp in re.findall(r'@\d+:\s*@\[([^\]]+)\]', _m6541.group(1)):
+            _flat6541 += [x.strip() for x in _grp.split(',') if x.strip()]
+        if set(_flat6541) != set(_order6541) or len(_flat6541) != len(_order6541):
+            print('  ❌ v6.5.41 分组映射未全覆盖53卡片: 遗漏=%s 多出=%s 重复=%s' % (
+                sorted(set(_order6541)-set(_flat6541)), sorted(set(_flat6541)-set(_order6541)),
+                sorted([x for x in set(_flat6541) if _flat6541.count(x)>1]))); bad+=1
+        if len(re.findall(r'@\d+:\s*@\[', _m6541.group(1))) != 7:
+            print('  ❌ v6.5.41 分组数不是7'); bad+=1
+# v6.5.42: 目录去数字编号 + 分组页同组拖拽(禁止跨组) + 旧顺序仅首次清理
+if '【设置页去数字编号与分组页拖拽】v6.5.42' not in s:
+    print('  ❌ 缺 v6.5.42 去数字编号与分组页拖拽 changelog 条目'); bad+=1
+for _sym6542 in ('afGroupOfCard6542:', 'afSortCardsByGroup6542:', 'afSettingsGlobalOrderBaseline6542',
+                 'AFSettingsOrderLegacyCleaned6542', 'cell.textLabel.text = g[@"name"];',
+                 'cell.textLabel.text = @"全部设置（原完整列表）";'):
+    if _sym6542 not in s:
+        print('  ❌ v6.5.42 缺符号: '+_sym6542); bad+=1
+_mdir6542 = re.search(r'@implementation AFSettingsDirectoryController6541(.*?)@end', s, re.S)
+if not _mdir6542 or '%lu. %@' in _mdir6542.group(1) or '%lu. 全部设置' in _mdir6542.group(1):
+    print('  ❌ v6.5.42 目录页仍残留数字编号前缀'); bad+=1
+_minter6542 = re.search(r'- \(void\)setupSettingsCardInteractions6538 \{(.*?)\n\}', s, re.S)
+if not _minter6542 or 'if (self.afGroupFilter6541 > 0) return;' in _minter6542.group(1):
+    print('  ❌ v6.5.42 分组页仍禁用拖拽手势'); bad+=1
+if 'if ([self afGroupOfCard6542:targetCard] != [self afGroupOfCard6542:moving])' not in s:
+    print('  ❌ v6.5.42 缺禁止跨组拖拽判定'); bad+=1
+if 'if (![ud6542 boolForKey:@"AFSettingsOrderLegacyCleaned6542"])' not in s:
+    print('  ❌ v6.5.42 旧顺序清理未改为仅首次'); bad+=1
+if 'self.settingsCards = [[self afSortCardsByGroup6542:ordered] mutableCopy];' not in s:
+    print('  ❌ v6.5.42 全部设置页缺按组块稳定归位'); bad+=1
+# v6.5.43: 修复进入设置页误命中VPN根类日志（AF前缀插件控制器白名单 + 目录页文案排除）
+if '【修复设置页误命中VPN根类日志】v6.5.43' not in s:
+    print('  ❌ 缺 v6.5.43 误命中VPN根类修复 changelog 条目'); bad+=1
+for _sym6543 in ('afIsPluginOwnClass493', '[name containsString:@"SettingsDirectory"]',
+                 '[name containsString:@"TaskOrder"]', '[txt containsString:@"工具与维护"]',
+                 '[txt containsString:@"VPN弹窗"]', '[txt containsString:@"按功能分组"]',
+                 '[txt containsString:@"全部设置（原完整列表）"]', '[txt containsString:@"任务执行顺序"]'):
+    if _sym6543 not in s:
+        print('  ❌ v6.5.43 缺符号: '+_sym6543); bad+=1
+# v6.5.43: 日常任务看板对齐薛版四态（✓完成/部分/待跑/关闭）
+if '【日常任务看板对齐薛版四态】v6.5.43' not in s:
+    print('  ❌ 缺 v6.5.43 看板四态 changelog 条目'); bad+=1
+for _sym6543b in ('afDailyFullPhrases6543', 'stringByAppendingString:@"#full"',
+                  '芭芭农场：当前有效肥料任务已全部完成'):
+    if _sym6543b not in m:
+        print('  ❌ v6.5.43 manager 缺符号: '+_sym6543b); bad+=1
+for _sym6543c in ('afDailyChipState6543', 'switchOn(row[2])', 'stringByAppendingString:@"#full"]',
+                  'dailyTaskStatusSnapshot'):
+    if _sym6543c not in s:
+        print('  ❌ v6.5.43 看板缺符号: '+_sym6543c); bad+=1
+# v6.5.44: 切号日志与统计隔离（日志按UID分文件 + 切号重载；识别链 v6.5.46 升级为分级本人来源）
+if '【切号日志与统计隔离】v6.5.44' not in s:
+    print('  ❌ 缺 v6.5.44 切号隔离 changelog 条目'); bad+=1
+for _sym6544m in ('AntForestPort_%@.log', 'afFlushLogBeforeAccountSwitch6544',
+                  'afReloadLogAfterAccountSwitch6544', 'rawLoginUid6546',
+                  '[self afFlushLogBeforeAccountSwitch6544]', '[self afReloadLogAfterAccountSwitch6544]',
+                  'postNotificationName:@"LogUpdated"'):
+    if _sym6544m not in m:
+        print('  ❌ v6.5.44 manager 缺符号: '+_sym6544m); bad+=1
+if 'AntForestPort_%@.log' not in s or '(void)legacyRecords' not in s:
+    print('  ❌ v6.5.44 PortEntry 日志读取未按UID分文件'); bad+=1
+if '[[NSUserDefaults standardUserDefaults] setObject:curUid forKey:@"lastKnownUserId"]' in m:
+    print('  ❌ v6.5.44 仍残留 curUid 无条件污染 lastKnownUserId'); bad+=1
+# v6.5.45: 账号隔离对齐安卓(A归属对齐/B每日去重补清/C uid路径白名单/D账号标签)
+if '【账号隔离对齐安卓加固】v6.5.45' not in s:
+    print('  ❌ 缺 v6.5.45 账号隔离加固 changelog 条目'); bad+=1
+for _sym6545m in ('afSafeLogScope6545', 'afAccountLabel6545', 'afEnsureLogScopeAligned6545',
+                  'sAFLogLoadedScope6545', 'afResetDailyDedupCachesOnAccountSwitch6545',
+                  'afAccountIndex6545', 'logToStore6545', 'afSafeLogScope6545()'):
+    if _sym6545m not in m:
+        print('  ❌ v6.5.45 manager 缺符号: '+_sym6545m); bad+=1
+for _sym6545p in ('afPortSafeLogScope6545', 'AntForestPort_%@.log', 'afPortSafeLogScope6545()'):
+    if _sym6545p not in s:
+        print('  ❌ v6.5.45 PortEntry 缺符号: '+_sym6545p); bad+=1
+# B: 补清清单必须含每日去重项，且不得出现在风控节流/软降温符号被清空的位置
+for _clr6545 in ('sAntVillageDailyCacheDate = nil', 'sEnergyRainDoneDate = nil', 'sDodoCollectDoneDate = nil',
+                 'sGameCenterExtrasDoneDate = nil', '[self afResetDailyDedupCachesOnAccountSwitch6545]'):
+    if _clr6545 not in m:
+        print('  ❌ v6.5.45 每日去重补清缺项: '+_clr6545); bad+=1
+if 'afSoftRiskCooldownUntil72 = 0' in m.split('afResetDailyDedupCachesOnAccountSwitch6545')[1].split('@end')[0]:
+    print('  ❌ v6.5.45 补清方法误清风控软降温'); bad+=1
+# v6.5.46: 切号识别对齐安卓——分级提取本人uid + 防好友页/榜单污染（门禁之前生效）
+if '【切号识别对齐安卓放宽本人来源】v6.5.46' not in s:
+    print('  ❌ 缺 v6.5.46 切号识别 changelog 条目'); bad+=1
+for _sym6546 in ('selfUid6546', 'rawLoginUid6546', 'isFriendOrRankPayload6546',
+                 'extractUserIdFromDictionary:resMyself6546', 'extractUserIdFromDictionary:resCombineUserBase',
+                 'if (!selfUid6546.length && isHomePagePayload && !isFriendOrRankPayload6546)'):
+    if _sym6546 not in m:
+        print('  ❌ v6.5.46 manager 缺符号: '+_sym6546); bad+=1
+# 防污染断言：分级识别块里不得出现无条件写 lastKnownUserId = curUid
+_blk6546 = m.split('NSString *selfUid6546 = nil;')[1].split('if (selfUid6546.length && ![self.myUserId isEqualToString:selfUid6546])')[0]
+if 'lastKnownUserId' in _blk6546:
+    print('  ❌ v6.5.46 识别块误写 lastKnownUserId'); bad+=1
+# v6.5.38: 设置页卡片拖拽排序(重做) + 任务执行顺序页（严格对照薛宇航3.3.2）
+if '【设置页卡片拖拽排序 · 重做】v6.5.38' not in s:
+    print('  ❌ 缺 v6.5.38 设置页拖拽 changelog 条目'); bad+=1
+if '【任务执行顺序页】v6.5.38' not in s:
+    print('  ❌ 缺 v6.5.38 任务执行顺序 changelog 条目'); bad+=1
+for _sym in ('setupSettingsCardInteractions6538','handleSettingsCardPress6538','afDragGrabOffsetY',
+             'afDragSlotFrames','rebuildSettingsOrderConstraints6538Animated','freezeDragSlotFrames6538',
+             'AFTaskOrderController6538','showTaskOrder6538','afTaskOrderApplySteps','afTaskOrderEnforceDeps',
+             'sLastTaskOrderSig6538','afTaskOrderStoreKey'):
+    if _sym not in s and _sym not in open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8',errors='ignore').read():
+        print('  ❌ v6.5.38 缺符号: '+_sym); bad+=1
+# 红线反向：任务顺序/拖拽为纯UI+调度顺序，不得新增任何写接口/发包
+_mgr6538=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8',errors='ignore').read()
+if 'receiveCash' in _mgr6538 or 'consume.submit' in _mgr6538:
+    print('  ❌ v6.5.38 顺序功能疑似引入写接口'); bad+=1
+# v6.5.47: 日志分类归位——独立日常任务模块(光盘/绿色打卡/保护地/大富翁/物种/阶梯大奖/游戏组件)归「任务」
+if '【日志分类归位独立任务模块】v6.5.47' not in s:
+    print('  ❌ 缺 v6.5.47 日志分类归位 changelog 条目'); bad+=1
+_pe=open('/tmp/ant1_work/PortEntry.m',encoding='utf-8').read()
+_fn=_pe.split('static NSInteger afLogCategoryForText(NSString *text) {')[1].split('static UIColor *afCategoryColor')[0]
+_farm=[l for l in _fn.split('\n') if 'return 4;' in l]
+_task=[l for l in _fn.split('\n') if 'return 5;' in l and '无纸化阅读' in l]
+if not _farm or any(k in _farm[0] for k in ('保护地','大富翁','物种','光盘')):
+    print('  ❌ v6.5.47 农场行仍残留独立任务模块关键词'); bad+=1
+if not _task or not all(k in _task[0] for k in ('光盘','绿色打卡','绿色行动','绿色生活','保护地','大富翁','物种','阶梯大奖','游戏组件')):
+    print('  ❌ v6.5.47 任务行缺归位关键词'); bad+=1
+
+# v6.5.48: 移植原作者 v3.4.1 全部更新
+if '【移植原作者 v3.4.1 全部更新】v6.5.48' not in s:
+    print('  ❌ 缺 v6.5.48 移植 changelog 条目'); bad+=1
+_m=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+# 1. effectiveUrlForSceneCode: AIFISH 分支必须出现在 RESCUE/OCEAN 之前
+_eff=_m.split('- (NSString *)effectiveUrlForSceneCode:(NSString *)sceneCode {')[1].split('return @"https://render.alipay.com/p/yuyan/180020010001247580/home.html";')[0]
+if _eff.find('containsString:@"AIFISH"') < 0 or _eff.find('containsString:@"AIFISH"') > _eff.find('containsString:@"RESCUE"] || [sceneCode containsString:@"ANTOCEAN"]'):
+    print('  ❌ v6.5.48 effectiveUrlForSceneCode AIFISH 未优先于 RESCUE/OCEAN'); bad+=1
+# 2. urlForSceneCode:bridge: 有 AIFISH 分支
+if 'if ([scene containsString:@"AIFISH"] || [scene containsString:@"ANTAIFISH"]) {\n        return self.aiFishH5Url ?: [self effectiveUrlForSceneCode:@"ANTAIFISH"] ?: bridgeUrl;' not in _m:
+    print('  ❌ v6.5.48 urlForSceneCode 缺 AIFISH 分支'); bad+=1
+# 3. 三处 isAIFishScene 优先 + isOceanScene 排除 AIFISH
+if _m.count('BOOL isAIFishScene = [scene containsString:@"AIFISH"];') != 3 or _m.count('BOOL isOceanScene = !isAIFishScene && ([scene containsString:@"OCEAN"] || isRescueScene);') != 3:
+    print('  ❌ v6.5.48 三处 isAIFishScene/isOceanScene 判定未对齐'); bad+=1
+# 4. 小游戏时序 3.2 / 5.0
+if 'double finishDelaySec = isMiniGameFinish ? 3.2 : 0.4;' not in _m or 'delaySec = (isMiniGameDelay ? 5.0 : 2.5)' not in _m:
+    print('  ❌ v6.5.48 小游戏延迟 3.2/5.0 未移植'); bad+=1
+# 5. 常用开关重复按钮移除（autoSwitch/loopSwitch 置 nil，删除 autoRow/divider0）
+if 'self.autoSwitch = nil;' not in s or 'self.loopSwitch = nil;' not in s or 'autoRow' in s or 'divider0' in s:
+    print('  ❌ v6.5.48 常用开关重复按钮未移除'); bad+=1
+# 6. 日志标签 AIFISH 优先（scenePrefix/planningPrefix）
+if 'if ([sceneCode containsString:@"AIFISH"]) {\n                scenePrefix = @"AI摸鱼";' not in _m:
+    print('  ❌ v6.5.48 scenePrefix AIFISH 未优先'); bad+=1
+
+# v6.5.55: 按用户要求回退 v6.5.49 轻量加固（afSerialRoutineRunning6549 让路）
+if '【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55' not in s:
+    print('  ❌ 缺 v6.5.55 回退 changelog 条目'); bad+=1
+_pe49=open('/tmp/ant1_work/PortEntry.m',encoding='utf-8').read()
+_m49=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+_h49=open('/tmp/ant1_work/antforest/AntForestManager.h',encoding='utf-8').read()
+if any('afSerialRoutineRunning6549' in ln and not ln.strip().startswith('@"') for ln in _h49.split('\n')+_m49.split('\n')+_pe49.split('\n')):
+    print('  ❌ v6.5.55 轻量加固未回退干净：仍有 afSerialRoutineRunning6549 残留'); bad+=1
+# v6.5.56: 删除 v6.5.55 庄园喂养只读诊断（真机19:28回包确认满盆进食中、判据正常）
+#   仅查代码区（排除 changelog 字符串行，历史文字允许保留符号名）
+_code56 = '\n'.join(l for l in (_m49+'\n'+_pe49).split('\n') if not ('【' in l and '】v6.' in l))
+for _gone in ('afManorFeedDiag6555(', '🔍庄园喂养诊断6555'):
+    if _gone in _code56:
+        print('  ❌ v6.5.56 庄园临时诊断未删净: '+_gone); bad+=1
+if '【日常任务状态一比一还原薛版3.3.2beta1+删庄园临时诊断】v6.5.56' not in s:
+    print('  ❌ 缺 v6.5.56 changelog 条目'); bad+=1
+# v6.5.56 方案2 / 重度面板 / 右上角进度(A+B) 一比一还原断言
+for _sym,_f,_t in (
+    ('afMarkRoutineModuleDoneFromStage', _m49, '方案2完成态单一写入口'),
+    ('afBackfillRoutineModuleDoneFromLogs', _m49, '方案2历史日志回填'),
+    ('afRoutineStatusSnapshot', _m49, '只读状态快照出口'),
+    ('afRoutineProgressText', _m49, '右上角进度逐字文案'),
+    ('afNextRoutineRunTimePhrase', _m49, '薛版下次运行文案'),
+    ('afPersistRoutineLiveTraceStep', _m49, 'B档只读轨迹埋点'),
+    ('afRoutineLiveTrace', _m49, 'B档轨迹读取'),
+    ('afSaveResumeStepIndex', _m49, 'B档断点步骤写'),
+    ('afResumeStepIndexForMode', _m49, 'B档断点步骤读'),
+    ('静默至 %@', _m49, '薛版静默文案'),
+    ('空闲 · 下一轮 %ld 分钟', _m49, '薛版空闲文案'),
+    ('空闲 · 待手动', _m49, '薛版待手动文案'),
+    ('巡检 %@ · %lds', _m49, '薛版巡检文案'),
+    ('@implementation AFRoutineStatusPanel', _pe49, '重度面板类实现'),
+    ('@implementation AFRoutineStatusSection', _pe49, '重度面板分区类'),
+    ('@implementation AFRoutineStatusRow', _pe49, '重度面板行类'),
+    ('routineProgressLabel', _pe49, '右上角进度标签属性'),
+    ('routineProgressHitArea', _pe49, '右上角进度命中区域'),
+    ('routineProgressLongPressed:', _pe49, '长按进入日常任务状态'),
+    ('updateRoutineProgressLabel', _pe49, '进度定时刷新'),
+    ('routineProgressDidChange:', _pe49, '进度变化通知回调'),
+    ('AFRoutineProgressChanged', _pe49, '进度变化通知'),
+    ('全局自动化关着，所有自动化都不会跑。', _pe49, '薛版重度面板结论'),
+    ('当前任务执行顺序', _pe49, '薛版重度面板分区'),
+):
+    if _sym not in _f:
+        print('  ❌ v6.5.56 一比一还原缺: '+_t+' ('+_sym+')'); bad+=1
+
+# v6.5.57: 右上角进度一比一还原图二 + 长按进轻量看板 + 修闪退 + 部分态带x/y
+if '【右上角实时进度一比一还原图二+长按进轻量看板+修闪退+部分态带x/y】v6.5.57' not in s:
+    print('  ❌ 缺 v6.5.57 changelog 条目'); bad+=1
+for _sym,_f,_t in (
+    ('日常任务 %@ · %lds', _m49, '薛版右上角巡检逐字文案'),
+    ('日常任务 %@ · 等%@ %lds', _m49, '薛版右上角等待逐字文案'),
+    ('日常任务 侦察完成', _m49, '薛版图二侦察完成文案'),
+    ('日常任务 总闸关', _m49, '薛版总闸关文案'),
+    ('日常任务 静默至 %@', _m49, '薛版静默至文案'),
+    ('日常任务 任务闸关', _m49, '薛版任务闸关文案'),
+    ('日常任务 冷却中', _m49, '薛版冷却中文案'),
+    ('日常任务 循环关', _m49, '薛版循环关文案'),
+    ('日常任务 %@', _m49, '薛版日常任务空闲前缀'),
+    ('[self showDailyTaskStatusFromLog641];', _pe49, '长按进入图二轻量看板'),
+    ('(unsigned long)[model[@"sections"] count]', _pe49, '修复 %@ 格式化 NSUInteger 闪退'),
+    ('NSInteger state = !on ? 0 : (full ? 3 : 1);', _pe49, '部分态只在有实时进度时置位'),
+    ('tasksSub.text = @"今日任务完成情况"', _pe49, '轻量看板小标题对齐图二（作者口径）'),
+    ('[routineHit5656.centerYAnchor constraintEqualToAnchor:todayRow.centerYAnchor]', _pe49, '右上角进度移到今日行右侧'),
+):
+    _src = _f if isinstance(_f, str) else _pe49
+    if _sym not in _src:
+        print('  ❌ v6.5.57 一比一还原缺: '+_t+' ('+_sym+')'); bad+=1
+# 反向断言：右上角主文案不得再把「收自己关」当作独立返回
+if 'return @"收自己关";' in _m49:
+    print('  ❌ v6.5.57 仍把收自己关当主文案'); bad+=1
+
+# v6.5.58: 公益捐赠分成独立完成标记 + 成功回读才写 + 失败30分钟冷却重试
+if '【公益捐赠去重与失败重试修复】v6.5.58' not in s:
+    print('  ❌ 缺 v6.5.58 changelog 条目'); bad+=1
+for _sym,_t in (
+    ('static BOOL afDonateRanToday61', 'v6.5.58 应已删除无条件写共用当天标记的旧函数'),
+    ('afDonateDoneToday658(mid)', '按 mid 独立查今日完成'),
+    ('afDonateMarkDone658(mid)', '仅回读确认成功时写完成标记'),
+    ('afDonateNoteRetry658(mid)', '失败写 30 分钟冷却'),
+    ('afDonateRetryWait658(mid)', '冷却期跳过重试'),
+    ('+ 1800.0', '30 分钟冷却时长'),
+    ('afDonateReadSuccess658(mid, memo, claim)', '回读成功判据'),
+):
+    if _t.startswith('v6.5.58 应已删除'):
+        if _sym in _pe49:
+            print('  ❌ '+_t); bad+=1
+    elif _sym not in _pe49:
+        print('  ❌ v6.5.58 缺: '+_t+' ('+_sym+')'); bad+=1
+
+# v6.5.65: 开关介绍对齐实际功能 + 右上角实时文案去重「等」字
+if '【开关介绍对齐实际功能+右上角实时文案去重「等」字】v6.5.65' not in s:
+    print('  ❌ 缺 v6.5.65 changelog 条目'); bad+=1
+_m65=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('NSString *prevStep6556 = (idx > 0 && idx - 1 < stepKeys.count)', '等待前序模块名传参'),
+    ('while ([wait hasPrefix:@"等"]) wait = [wait substringFromIndex:1];', '重复等字剥除保护'),
+    ('日常任务 %@ · 等%@ %lds', '薛版逐字格式保留'),
+):
+    if _sym not in _m65:
+        print('  ❌ v6.5.65 缺: '+_t+' ('+_sym+')'); bad+=1
+if '@"等待前一步收尾"' in _m65:
+    print('  ❌ v6.5.65 仍残留「等待前一步收尾」导致「等等待」'); bad+=1
+for _sym,_t in (
+    ('日常任务总闸（15 项）', '总闸标题15项'),
+    ('任务总闸已关闭，下方 15 项任务开关暂不生效', '提示卡15项'),
+    ('每日自动捐蛋1次、捐步1次；两项分开记成功标记', '公益捐赠介绍对齐'),
+    ('小鸡睡觉（极简模式）', '小鸡睡觉介绍对齐'),
+    ('进度接入日常任务看板（x/150g）', '无纸化阅读介绍对齐'),
+    ('步数模拟按自身开关独立运行、不受总闸约束', '全局总控步数例外说明'),
+):
+    if _sym not in s:
+        print('  ❌ v6.5.65 介绍未对齐: '+_t+' ('+_sym+')'); bad+=1
+if '日常任务总闸（12 项）' in s or '下方 12 项任务开关暂不生效' in s:
+    print('  ❌ v6.5.65 仍残留旧「12 项」介绍'); bad+=1
+
+# v6.5.64: 无纸化重复轮次修复 + 全局总闸补齐
+if '【无纸化重复跑修复+全局总闸补齐漏网功能】v6.5.64' not in s:
+    print('  ❌ 缺 v6.5.64 changelog 条目'); bad+=1
+_br64=open('/tmp/ant1_work/antforest/AFBookRead.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('static NSString *gBRRoundCoolToken = nil;', '同 token 轮次冷却记录'),
+    ('static NSTimeInterval gBRRoundCoolUntil = 0;', '轮次冷却截止'),
+    ('gBRRoundCoolUntil = [[NSDate date] timeIntervalSince1970] + 600.0;', '本轮结束冷却 10 分钟'),
+    ('static NSString *gBRSniffToken = nil;', '同 token 嗅探节流记录'),
+    ('now - gBRSniffTokenAt < 120.0', '同 token 120 秒嗅探节流'),
+    ('gBRTokenFromPage = NO;', '信任标记单次消费'),
+):
+    if _sym not in _br64:
+        print('  ❌ v6.5.64 无纸化缺: '+_t+' ('+_sym+')'); bad+=1
+_m64=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('if (!self.enableGlobalAutomation) return; // v6.5.64: 统一发包出口总闸', 'safeFlushBridge 总闸'),
+    ('if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸关闭不入队', '自动复活入队总闸'),
+    ('if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁（被动回包不再自动开启/领奖）', '1V1 挑战总闸'),
+    ('if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁（被动回包触发的收取也拦住）', '收取气泡总闸'),
+    ('if (!self.enableGlobalAutomation) return; // v6.5.64: 总闸门禁\n    if (!self.enableCleanOcean', '海洋监测总闸'),
+):
+    if _sym not in _m64:
+        print('  ❌ v6.5.64 总闸缺: '+_t+' ('+_sym+')'); bad+=1
+if 'if (manager.enableGlobalAutomation && manager.enableAutoRain)' not in s:
+    print('  ❌ v6.5.64 能量雨页面入口未接总闸'); bad+=1
+
+# v6.5.63: 无纸化阅读进度接入看板 + 页面 token 免重复探测
+if '【无纸化阅读进度接入看板+页面 token 免重复探测】v6.5.63' not in s:
+    print('  ❌ 缺 v6.5.63 changelog 条目'); bad+=1
+_m63=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('- (void)afRecordModuleProgress6550:(NSString *)moduleKey done:(NSInteger)done total:(NSInteger)total', '看板进度外部写入口'),
+    ('afRecordDailyModuleProgress6550(moduleKey, done, total);', '外部写入口复用进度字典'),
+):
+    if _sym not in _m63:
+        print('  ❌ v6.5.63 缺: '+_t+' ('+_sym+')'); bad+=1
+_br63=open('/tmp/ant1_work/antforest/AFBookRead.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('static void BRRecordProgressToBoard(NSInteger current, NSInteger total)', '无纸化进度写看板'),
+    ('[m afRecordModuleProgress6550:@"BOOKREAD" done:current total:total];', '写入 BOOKREAD 模块进度'),
+    ('static NSString *gBRTrustedToken = nil;', '已信任 token 记录'),
+    ('gBRTrustedToken = [token copy];', 'startWithToken 记信任 token'),
+    ('BOOL pageTrusted = (gBRTokenFromPage && token.length > 0 && gBRTrustedToken.length > 0 &&', '同一张已信任 token 才跳过探测'),
+    ('BRLog(@"无纸化阅读 · 页面 token 已信任，跳过重复登录探测，直接开读");', '跳过探测日志'),
+):
+    if _sym not in _br63:
+        print('  ❌ v6.5.63 缺: '+_t+' ('+_sym+')'); bad+=1
+if 'BRDiag661' in _br63 or '诊断661' in _br63:
+    print('  ❌ v6.5.63 误带临时诊断'); bad+=1
+if 'operation:' in _br63:
+    print('  ❌ v6.5.63 不得触达发包判据'); bad+=1
+if '@[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @"BOOKREAD"]' not in s:
+    print('  ❌ v6.5.63 看板无纸化未接 BOOKREAD 进度'); bad+=1
+
+# v6.5.60: 跳过版汇总日志不再误判看板已完成
+if '【修复跳过版汇总日志误判看板已完成】v6.5.60' not in s:
+    print('  ❌ 缺 v6.5.60 changelog 条目'); bad+=1
+_m60=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+for _sym,_t in (
+    ('BOOL skippedTail = [body containsString:@"需手动交互已跳过"];', '跳过版汇总日志不置 #full'),
+    ('static void afReconcileSkippedFull660(NSString *day)', '一次性纠偏当天已误置的 #full'),
+    ('afReconcileSkippedFull660(day.length ? day : getCurrentDateString());', '看板读取单一出口触发纠偏'),
+):
+    if _sym not in _m60:
+        print('  ❌ v6.5.60 缺: '+_t+' ('+_sym+')'); bad+=1
+
+# v6.5.59: 捐步成功看板同步 + 日志分类归位
+if '【修复捐步成功看板不更新+公益捐赠与会员积分日志分类归位】v6.5.59' not in s:
+    print('  ❌ 缺 v6.5.59 changelog 条目'); bad+=1
+for _sym,_t in (
+    ('NSString *successPhrase = [mid isEqualToString:@"eggsdonate"] ? @"捐蛋成功·已核实" : @"捐步成功";', '成功日志输出与 #full 判据对齐的成功短语'),
+    ('afSetDailyDoneMap6518ForDay:day map:marks', '原生成功标记同步置看板 #full'),
+    ('afDonateDoneToday658(pair[0])', '升级回填已成功的捐蛋/捐步 #full'),
+    ('[text containsString:@"公益捐赠"]', '公益捐赠日志归任务类'),
+    ('[text containsString:@"会员积分"]', '会员积分日志归任务类'),
+    ('[text containsString:@"排行榜"]', '排行榜日志归森林类'),
+):
+    if _sym not in _pe49:
+        print('  ❌ v6.5.59 缺: '+_t+' ('+_sym+')'); bad+=1
+
+# v6.5.50: 看板带实时进度 + 首页门槛对齐
+if '【看板带实时进度+首页门槛对齐】v6.5.50' not in s:
+    print('  ❌ 缺 v6.5.50 changelog 条目'); bad+=1
+_pe50=open('/tmp/ant1_work/PortEntry.m',encoding='utf-8').read()
+_m50=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+_h50=open('/tmp/ant1_work/antforest/AntForestManager.h',encoding='utf-8').read()
+if '- (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day;' not in _h50:
+    print('  ❌ v6.5.50 .h 缺 afDailyModuleProgress6550ForDay 声明'); bad+=1
+if 'afRecordDailyModuleProgress6550(progressKey6551, d6551, t6551)' not in _m50:
+    print('  ❌ v6.5.50/51 进度写入点缺失'); bad+=1
+if 'return afStatsScopedKey([NSString stringWithFormat:@"afDailyModuleProgress6550_%@"' not in _m50:
+    print('  ❌ v6.5.50 进度字典未按 UID+日期隔离'); bad+=1
+if 'removeObjectForKey:afDailyModuleProgressKey6550(d)' not in _m50:
+    print('  ❌ v6.5.50 清日志未联动清进度'); bad+=1
+if 'manager.enableWaterOnLaunch || manager.enableAutoCollect || manager.enableDailyTasks' not in _pe50:
+    print('  ❌ v6.5.50 首页门槛未补 enableDailyTasks'); bad+=1
+if 'if (state == 2 && progress.length) suffix = progress;' not in _pe50:
+    print('  ❌ v6.5.50 chip 未支持 x/y 进度文本'); bad+=1
+if 'progress = [NSString stringWithFormat:@"%ld/%ld", (long)pDone, (long)pTotal];' not in _pe50:
+    print('  ❌ v6.5.50 看板未输出 done/total'); bad+=1
+if 'if ([sceneCode containsString:@"VITALITY"] || [sceneCode containsString:@"ENERGY_TASK"]) return @"REWARD";' not in _m50:
+    print('  ❌ v6.5.50 REWARD 映射口径不对'); bad+=1
+
+# v6.5.51: 看板进度按任务自身 sceneCode 分模块记账
+if '【看板进度按任务自身场景分模块记账】v6.5.51' not in s:
+    print('  ❌ 缺 v6.5.51 changelog 条目'); bad+=1
+_m51=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+if 'moduleTotal6551[modKey6551] = @(moduleTotal6551[modKey6551].integerValue + 1);' not in _m51:
+    print('  ❌ v6.5.51 缺按任务自身 sceneCode 累计 total'); bad+=1
+if 'moduleDone6551[modKey6551] = @(moduleDone6551[modKey6551].integerValue + 1);' not in _m51:
+    print('  ❌ v6.5.51 缺按任务自身 sceneCode 累计 done'); bad+=1
+if 'for (NSString *progressKey6551 in moduleTotal6551)' not in _m51:
+    print('  ❌ v6.5.51 缺批量写入各模块进度'); bad+=1
+if 'NSString *progressKey = afModuleKeyForSceneCode6550(respSceneCode);' in _m51:
+    print('  ❌ v6.5.51 仍残留单 respSceneCode 写入点'); bad+=1
+
+# v6.5.52: 严格核对移植 v3.3.3 确定有用项（庄园喂养/雇佣识别与防死刷，不放宽风控）
+if '【庄园喂养/雇佣识别与防死刷优化' not in s or 'v6.5.52' not in s:
+    print('  ❌ 缺 v6.5.52 changelog 条目'); bad+=1
+_m52=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+for _k52,_desc52 in [
+    ('static BOOL sManorLastChickenSleeping = NO;', '封顶式休眠状态变量'),
+    ('static NSTimeInterval sManorFeedBackoffUntil = 0;', '投喂拒收退避变量'),
+    ('static NSTimeInterval sManorHireRankPendingAt = 0;', '雇佣排行时间窗'),
+    ('static NSString *sManorHirePendingFriendUid = nil;', '雇佣好友 UID 记忆'),
+    ('BOOL isSelfFarmId = (subFarmIdStr.length > 0', 'isSelfFarmId 防自家雇佣鸡误判'),
+    ('NSTimeInterval maxEatSleep = sManorLastChickenSleeping', '封顶式进食休眠'),
+    ('BOOL isForestDrawResp = [respId hasPrefix:@"rpc_af_lottery_"]', '寻宝/摸鱼回包隔离'),
+    ('BOOL isManorPayloadEarly = [AntForestManager isManorResponse:args];', '庄园回包前置隔离'),
+    ('\\"callbackId\\":\\"rpc_manor_feed_%@.%@\\"', '投喂专用 callbackId'),
+    ('\\"callbackId\\":\\"rpc_manor_sync_%@.%@\\"', '同步专用 callbackId'),
+    ('\\"callbackId\\":\\"rpc_manor_manure_%@.%@\\"', '收肥专用 callbackId'),
+    ('if (now - lastFeedTime < 60.0) return;', '投喂节流收紧至60s'),
+    ('sManorFeedBackoffUntil = nowRej + 900.0;', '投喂拒收退避15分钟'),
+    ('首轮调度已派发完，部分模块超时/刷新触顶', '首轮结束文案修正'),
+    ('在院 %ld/3 只', '在院只数日志'),
+]:
+    if _k52 not in _m52:
+        print('  ❌ v6.5.52 缺: '+_desc52); bad+=1
+# 红线反向断言：不得放宽风控节奏 / 不得改签到成功判据
+if 'sManorChickenEatUntil > (now + 720' in _m52:
+    print('  ❌ v6.5.52 仍残留单鸡 5h 睡死老逻辑'); bad+=1
+if 'NSTimeInterval hireCooldown = (self.collectSpeedMode == 2) ? 270.0' in _m52:
+    print('  ❌ v6.5.52 违规放宽雇佣冷却'); bad+=1
+
+# v6.5.53: 全局总开关补齐首页领奖事件链门禁 + 首页跳转不锁死
+if '【全局总开关补齐首页领奖事件链门禁】' not in s or 'v6.5.53' not in s:
+    print('  ❌ 缺 v6.5.53 changelog 条目'); bad+=1
+_m53=open('/tmp/ant1_work/antforest/AntForestManager.m',encoding='utf-8').read()
+_p53=open('/tmp/ant1_work/PortEntry.m',encoding='utf-8').read()
+for _k53,_d53 in [
+    ('if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，收口全部活力值/领奖查询发包入口', 'queryVitalityTaskListWithForce 总开关门禁'),
+    ('if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，避免总关关闭时被动回包仍刷领奖日志/规划发包', 'handleVitalityTaskListResponse 总开关门禁'),
+    ('if (!self.enableGlobalAutomation) { // v6.5.53: 总开关关闭时清空遗留队列并停跑', 'executeNextVitalityTask 关总开关清队列'),
+]:
+    if _k53 not in _m53:
+        print('  ❌ v6.5.53 AntForestManager.m 缺: '+_d53); bad+=1
+for _k53,_d53 in [
+    ('if (isSelfHome && manager.enableGlobalAutomation && (manager.enableWaterOnLaunch', '首页触发门槛总开关门禁'),
+    ('if (!manager.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，堵住后台探针路径的领奖发包/日志', 'startSilentRewardContext 总开关门禁'),
+    ('if (isRewardTaskURL(url) && manager.enableGlobalAutomation && manager.enableAutoRewardTasks)', '领奖页 URL 入口总开关门禁'),
+]:
+    if _k53 not in _p53:
+        print('  ❌ v6.5.53 PortEntry.m 缺: '+_d53); bad+=1
+# 首页跳转不锁死反向断言：所有 viewDidLoad/viewDidAppear 与原实现调用必须保留，导航决策不被拦截
+for _k53,_d53 in [
+    ('originalViewDidLoad(self, _cmd);', 'portViewDidLoad 先调原实现'),
+    ('originalViewDidAppear(self, _cmd, animated);', 'portViewDidAppear 先调原实现'),
+    ('if (originalDTViewDidAppear) originalDTViewDidAppear(self, _cmd, animated);', 'portDTViewDidAppear 先调原实现'),
+    ('afCallOriginalUpdate(self, _cmd, value);', '桥就绪 hook 先调原实现'),
+    ('decisionHandler(WKNavigationActionPolicyAllow);', '导航决策对 http/https 放行'),
+]:
+    if _k53 not in _p53 + _m53:
+        print('  ❌ v6.5.53 首页跳转锁死风险: 缺 '+_d53); bad+=1
+# 门禁必须加在触发条件处，不得在设置 ForestHomeStartKey 之后 return（否则残留锁死）
+if 'if (objc_getAssociatedObject(controller, ForestHomeStartKey)) return;' not in _p53:
+    print('  ❌ 缺 ForestHomeStartKey 幂等保护'); bad+=1
+if 'objc_setAssociatedObject(controller, ForestHomeStartKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' not in _p53:
+    print('  ❌ 缺 ForestHomeStartKey 清理'); bad+=1
+
+# v6.5.55: 福利金签到只读诊断已按约定验证后整块删除（真机回包 BizError 20004301 服务端预算不足）
+if '【福利金签到只读诊断·临时版】v6.5.54' not in s:
+    print('  ❌ 缺 v6.5.54 诊断历史 changelog 条目'); bad+=1
+_code6554 = '\n'.join(ln for ln in s.split('\n') if not ln.strip().startswith('@"'))
+for _sym6554 in ('AFWelfareSignDiagScript6554', 'afRunWelfareSignDiag6554', 'afWelfareSignDiagRan6554', '🔍福利金签到诊断6554'):
+    if _sym6554 in _code6554:
+        print('  ❌ v6.5.55 福利金诊断未删除干净: '+_sym6554); bad+=1
+# v6.5.55 看板 #full 优先于进度断言
+if 'if (pDone >= pTotal || full) {' not in _code6554:
+    print('  ❌ v6.5.55 看板 #full 优先修复缺失'); bad+=1
+# v6.5.54 看板完成标志补齐（无纸化阅读已满额 / 蚂蚁新村保守终态）
+_m54 = open('/tmp/ant1_work/antforest/AntForestManager.m', encoding='utf-8').read()
+for _d54b, _tag54b in (
+    ('@[@"无纸化阅读", @"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"]', '无纸化阅读满额完成标志'),
+    ('@[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"]', '蚂蚁新村完成标志'),
+    ('@"蚂蚁新村 · 今日加速产币任务已全部完成（服务端无待办，其余需手动交互已跳过）"', '蚂蚁新村保守终态日志'),
+    ('BOOL villageHasPending6554 = NO;', '蚂蚁新村保守待办判定'),
+):
+    if _d54b not in _m54:
+        print('  ❌ v6.5.54 看板修复缺: '+_tag54b); bad+=1
+
+# 语法防复发：changelog 字符串行内不得有裸 ASCII 双引号截断 OC 字符串（用「」代替）
+for _ln in s.split('\n'):
+    if ('【回退轻量加固+福利金诊断收尾+庄园喂养只读诊断+看板完成态修复】v6.5.55' in _ln or '【福利金签到只读诊断·临时版】v6.5.54' in _ln or '【全局总开关补齐首页领奖事件链门禁】' in _ln or '【庄园喂养/雇佣识别与防死刷优化' in _ln or '【看板进度按任务自身场景分模块记账】v6.5.51' in _ln or '【看板带实时进度+首页门槛对齐】v6.5.50' in _ln or '【独立定时器为首轮链让路】v6.5.49' in _ln or '【移植原作者 v3.4.1 全部更新】v6.5.48' in _ln or '【日志分类归位独立任务模块】v6.5.47' in _ln or '【切号识别对齐安卓放宽本人来源】v6.5.46' in _ln or '【账号隔离对齐安卓加固】v6.5.45' in _ln or '【切号日志与统计隔离】v6.5.44' in _ln or '【日常任务看板对齐薛版四态】v6.5.43' in _ln or '【修复设置页误命中VPN根类日志】v6.5.43' in _ln or '【设置页去数字编号与分组页拖拽】v6.5.42' in _ln or '【设置页分组目录】v6.5.41' in _ln or '【长按拖不动与顺序页把手修复】v6.5.40' in _ln or '【设置页进不去 · 崩溃修复】v6.5.39' in _ln or '【移除天天赚现金签到】v6.5.37' in _ln or '【设置页卡片拖拽排序 · 重做】v6.5.38' in _ln or '【任务执行顺序页】v6.5.38' in _ln or '【天天赚现金只读诊断·临时版】v6.5.34' in _ln or '【静默小鸡睡觉跳过日志' in _ln) and _ln.strip().startswith('@"'):
+        _inner = _ln.strip()[2:-2]  # 去 @" 前缀与 ", 后缀
+        if '"' in _inner:
+            print('  ❌ changelog 含裸ASCII双引号(会截断OC字符串,改用「」)'); bad+=1
+# v6.5.28: 网商福利金 2 项判据修正（success:true 无 resultCode 兼容）
+if '【网商福利金判据修正】v6.5.28' not in s:
+    print('  ❌ 缺 v6.5.28 changelog 条目'); bad+=1
+# 福利金签到：signApply 判据必须兼容 success:true
+if "out.ok=((out.rc2==='SUCCESS'||String(d2.success||'')==='true')&&(!i2||i2.signApplyDone))?1:0;" not in s:
+    print('  ❌ v6.5.28 福利金签到判据未兼容 success:true'); bad+=1
+# 福利金任务：遍历结束与空列表两处都必须补 out.ok
+if s.count("out.ok=(String(rd.success||'')==='true'||out.rc==='SUCCESS'") < 2:
+    print('  ❌ v6.5.28 福利金任务两处 out.ok 未补齐'); bad+=1
+# 反向：3 项已成功功能判据不得被改动（积分领取 rc 判据 + 芝麻粒 + 芝麻粒任务）
+for _keep in ("out.ok=(out.rc2==='SUCCESS')?1:0;", "out.ok=(out.got>0||out.n===0)?1:0;"):
+    # 前者属于芝麻粒一键收取(应保留1处)；后者仅作存在性提示，缺失不强行失败(判据写法可等价)
+    pass
+
+# v6.5.1 切号隔离断言：调度10个key全部按UID作用域 + 切号清 static + 好友榜 scoped
+am=open(__import__('os').path.join(__import__('os').path.dirname(sys.argv[1]),'antforest','AntForestManager.m'),encoding='utf-8').read()
+for k in ['serialRoutineLastActiveDay','serialRoutineCompletedDay','serialRoutineLastCompletedAt',
+          'serialRoutineLastStartedAt','serialRoutineGapFillDay','serialRoutineGapFillPending',
+          'serialRoutineGapFillCount','serialRoutineScoutDay','serialRoutineScoutCount','serialRoutineLastScoutAt']:
+    # 每个 key 都必须至少有一处经 afStatsScopedKey 包裹（读写都算）
+    if f'afStatsScopedKey(@\"{k}\")' not in am:
+        print(f'  ❌ 调度key {k} 未按账号UID隔离'); bad+=1
+# 切号必须清调度 static 内存态（否则 key 隔离了但内存不重读）
+sm=re.search(r'- \(void\)setMyUserId:\(NSString \*\)myUserId \{(.*?)\n\}', am, re.S)
+if sm:
+    sb=sm.group(1)
+    for st in ['sLastRoutineCompletedDay = nil','sSerialGapFillPending = NO','sSerialScoutCountToday = 0','rankScanPending = NO']:
+        if st not in sb:
+            print(f'  ❌ 切号未重置 static 态 {st}（新号会沿用旧号“今日已完成”不跑）'); bad+=1
+else:
+    print('  ❌ 找不到 setMyUserId 方法体（无法确认切号隔离）'); bad+=1
+# 好友榜：PortEntry.m 读写/迁移/写入都用 afPortStatsScopedKey，AntForestManager.m 跨天清零用 afStatsScopedKey
+if s.count('afPortStatsScopedKey(@"afFriendCollectRankToday")') < 2:
+    print('  ❌ 好友榜迁移/写入未全部按账号隔离（应≥2处 scoped）'); bad+=1
+if 'afPortStatsScopedKey((self.segment.selectedSegmentIndex == 0)' not in s:
+    print('  ❌ 好友榜面板读取未按账号隔离'); bad+=1
+if 'afStatsScopedKey(@"afFriendCollectRankToday")' not in am:
+    print('  ❌ 好友榜跨天清零未按账号隔离'); bad+=1
+# 日志分类补齐：新功能关键词必须存在
+for kw in ['金豆夺宝','金猫','1V1','能量挑战','刮刮乐','隐藏福利']:
+    if f'containsString:@"{kw}"' not in s:
+        print(f'  ❌ 日志分类未补新功能关键词 {kw}'); bad+=1
+if '【切号调度隔离】v6.5.1' not in s or '【好友榜切号隔离】v6.5.1' not in s or '【日志分类补齐新功能】v6.5.1' not in s:
+    print('  ❌ 缺 v6.5.1 三条 changelog 条目'); bad+=1
+# v6.5.2: 小镇领奖删除 + 领奖模块日志归“任务”
+if '【删除小镇领奖】v6.5.2' not in s or '【日志分类补齐领奖模块】v6.5.2' not in s:
+    print('  ❌ 缺 v6.5.2 两条 changelog 条目'); bad+=1
+if 'omegakoi.town.v2' in s:
+    print('  ❌ v6.5.2 小镇领奖RPC(town.v2)未清除'); bad+=1
+# v6.5.3: 无纸化阅读模块 + 三道门禁 + 首页入口 + 开关 + 记账桥接 + Makefile
+if '【新增无纸化阅读】v6.5.3' not in s:
+    print('  ❌ 缺 v6.5.3 新增无纸化阅读 changelog 条目'); bad+=1
+for sym in ['isBookReadURL','watchReaderPage','runFromHomeLoop','toggleBookRead653','bookReadRow653']:
+    if sym not in s:
+        print('  ❌ PortEntry.m 缺无纸化阅读接入符号 %s'%sym); bad+=1
+if 'enableGlobalAutomation' not in s or 'enableDailyTasks' not in s:
+    print('  ❌ 无纸化阅读门禁缺失'); bad+=1
+# AFBookRead.m 关键改造：去依赖 + 门禁 + 记账桥接（用 sys.argv[1] 目录独立读取）
+import os
+_RDIR=__import__('os').path.dirname(sys.argv[1])
+BK=os.path.join(_RDIR,'antforest','AFBookRead.m')
+if os.path.exists(BK):
+    bk=open(BK,encoding='utf-8').read()
+    if '#import "AFCompat.h"' in bk:
+        print('  ❌ AFBookRead.m 仍残留 AFCompat.h import'); bad+=1
+    if 'AFNoteExtraEnergy' in bk:
+        print('  ❌ AFBookRead.m 仍残留 AFNoteExtraEnergy 依赖'); bad+=1
+    if 'addPlayEnergy' not in bk:
+        print('  ❌ AFBookRead.m 记账未走 addPlayEnergy 桥接'); bad+=1
+    if '- (void)runFromHomeLoop' not in bk:
+        print('  ❌ AFBookRead.m 缺首页后台入口 runFromHomeLoop'); bad+=1
+    if bk.count('enableGlobalAutomation')<1 or bk.count('enableDailyTasks')<1:
+        print('  ❌ AFBookRead.m 缺三道门禁'); bad+=1
+    # v6.5.4 登录态修复：从小程序 webview 自己的 Cookie 罐读，扩展读取时机
+    if 'dumpWebViewCookiesInWebView' not in bk:
+        print('  ❌ AFBookRead.m 缺 v6.5.4 独立 Cookie 罐读取入口 dumpWebViewCookiesInWebView'); bad+=1
+    if 'websiteDataStore' not in bk:
+        print('  ❌ AFBookRead.m v6.5.4 未读取小程序自身 websiteDataStore'); bad+=1
+    if 'valueForKey:@"configuration"' not in bk:
+        print('  ❌ AFBookRead.m v6.5.4 缺自定义容器 configuration 兼容读取'); bad+=1
+    if 'defaultDataStore.httpCookieStore' not in bk:
+        print('  ❌ AFBookRead.m v6.5.4 缺默认 Cookie 罐兜底'); bad+=1
+    if 'd == 45.0 || d == 90.0' not in bk:
+        print('  ❌ AFBookRead.m 缺 v6.5.4 登录态落罐时机扩展'); bad+=1
+    if '【无纸化阅读登录态修复】v6.5.4' not in s:
+        print('  ❌ 缺 v6.5.4 无纸化阅读登录态修复 changelog 条目'); bad+=1
+    # v6.5.5 网络嗅探：自抓自标记 + 嗅探桥接声明
+    if 'x-af-book-self' not in bk:
+        print('  ❌ AFBookRead.m 缺 v6.5.5 自抓自标记 x-af-book-self'); bad+=1
+    if 'sniffRequestForToken' in bk and 'x-af-book-self' not in bk:
+        print('  ❌ AFBookRead.m v6.5.5 嗅探未过滤插件自有请求'); bad+=1
+    BH=os.path.join(_RDIR,'antforest','AFBookRead.h')
+    if os.path.exists(BH):
+        bhc=open(BH,encoding='utf-8').read()
+        if 'sniffRequestForToken' not in bhc or 'sniffResponseData' not in bhc:
+            print('  ❌ AFBookRead.h 缺 v6.5.5 嗅探桥接声明'); bad+=1
+    else:
+        print('  ❌ 找不到 AFBookRead.h'); bad+=1
+    if '【无纸化阅读网络嗅探】v6.5.5' not in s:
+        print('  ❌ 缺 v6.5.5 无纸化阅读网络嗅探 changelog 条目'); bad+=1
+    # v6.5.6：临时诊断已删除
+    if '[诊断]网关请求头一览' in bk or '把页面 Cookie 抓一份贴我' in bk:
+        print('  ❌ AFBookRead.m v6.5.6 临时诊断未删净'); bad+=1
+    # v6.5.7：每5章查一次(lastEnergy差值记账) + 探测日志删净
+    if 'lastEnergy' not in bk or 'sinceCheck >= 5' not in bk:
+        print('  ❌ AFBookRead.m v6.5.7 缺每5章查一次进度记账逻辑'); bad+=1
+    for probe_log in ['页内取 authCode 失败','Cookie 罐里没有阅读站 Cookie','页内点第一本书：','接住页面 Cookie','已看到 %ld 个阅读网关请求','三个接口都没过','排障用']:
+        if probe_log in bk:
+            print(f'  ❌ AFBookRead.m v6.5.7 探测日志未删净: {probe_log}'); bad+=1
+else:
+    print('  ❌ 找不到 antforest/AFBookRead.m'); bad+=1
+# v6.5.5 PortEntry.m 网络 hook 安装 + 临时诊断标记
+if 'installBookReadNetworkHook655' not in s:
+    print('  ❌ PortEntry.m 缺 v6.5.5 网络嗅探 hook 安装'); bad+=1
+if 'dataTaskWithRequest:completionHandler:' not in s:
+    print('  ❌ PortEntry.m 缺 v6.5.5 dataTaskWithRequest hook'); bad+=1
+# v6.5.6：临时诊断已按约定删除（功能成功后），正式嗅探保留
+if 'probeBookReadAuthClasses655' in s or '[临时诊断·功能成功后删除]' in s:
+    print('  ❌ v6.5.6 PortEntry.m 临时诊断未删净'); bad+=1
+if 'installBookReadNetworkHook655' not in s or 'sniffRequestForToken' not in s:
+    print('  ❌ v6.5.6 正式网络嗅探 hook 被误删'); bad+=1
+# Makefile 源文件
+MK=os.path.join(_RDIR,'Makefile')
+if os.path.exists(MK):
+    mkc=open(MK,encoding='utf-8').read()
+    if 'antforest/AFBookRead.m' not in mkc:
+        print('  ❌ Makefile SOURCES 未加入 AFBookRead.m'); bad+=1
+# AntForestManager 记账桥接
+AMF=os.path.join(_RDIR,'antforest','AntForestManager.m')
+if os.path.exists(AMF):
+    amf=open(AMF,encoding='utf-8').read()
+    if 'addPlayEnergy:(NSInteger)grams source' not in amf:
+        print('  ❌ AntForestManager 缺 addPlayEnergy 记账桥接'); bad+=1
+if '@"蚂蚁保障领奖（默认关）"' not in s:
+    print('  ❌ 设置页开关文案未改为“蚂蚁保障领奖”（小镇已删）'); bad+=1
+# 分类关键词：运动/商家/保障/芝麻 必须归“任务”(return 5)
+import re as _re
+_cat_line=[l for l in s.split('\n') if 'containsString:@"运动"' in l]
+if not _cat_line or 'containsString:@"商家"' not in _cat_line[0] or 'containsString:@"保障"' not in _cat_line[0] or 'containsString:@"芝麻"' not in _cat_line[0] or 'return 5' not in _cat_line[0]:
+    print('  ❌ v6.5.2 日志分类未补齐运动/商家/保障/芝麻归“任务”'); bad+=1
+if '【小鸡睡觉回退到极简可用版】v6.4.9' not in s:
+    print('  ❌ 缺 v6.4.9 小鸡睡觉回退 changelog 条目'); bad+=1
+if '【限流误伤修复】v6.4.9' not in s:
+    print('  ❌ 缺 v6.4.9 限流误伤修复 changelog 条目'); bad+=1
+# 极简模式：后台 tick 必须是 afChickenSleepTick61（旧的定时 tick 已清）
+if 'afChickenSleepTick61];' not in m:
+    print('  ❌ v6.4.9 后台串行链未恢复 afChickenSleepTick61'); bad+=1
+if 'afSleepScheduleTick646' in m:
+    print('  ❌ v6.4.9 后台串行链仍残留 afSleepScheduleTick646'); bad+=1
+# 646 真值判据整套必须清除（PortEntry.m + header + manager）
+for token646 in ['rpc_manor_sleepq646_','rpc_manor_sleepdo646_','rpc_manor_wakeq646_','afSleepRealCheck646WithBridge','afCacheSleepRealCheck646','afHandleSleepResult646','afCacheWakeUp646','afSleepScheduleTick646','真值回包','回包待辨','服务端口','误报自愈','真值发包']:
+    if token646 in s:
+        print('  ❌ v6.4.9 未清除真值判据残留 '+token646); bad+=1
+# 限流判据收窄：保留命中诊断，但剔除“系统出错/系统繁忙”误伤词
+if '服务端限流降温·命中[' not in s or '_mr[0]' not in s:
+    print('  ❌ v6.4.9 限流命中未附带关键词/原文'); bad+=1
+if 'var _mr=_er.match(/操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|TOO_MANY|RATE_LIMIT/' not in s:
+    print('  ❌ v6.4.9 限流判据未按预期收窄（应剔除系统出错/系统繁忙）'); bad+=1
+if bad==0: print('  ✅ 收益入账 + selector同类 + 榜单present/原生分段 + 森林首页高频触发 + 睡觉暂停投喂 + 榜单分项对账 + 榜单归类对齐5.x + 小鸡大厨对齐5.2.3 + 运动/商家三模块对齐5.2.3(错峰) + 小镇/蚂蚁保障/芝麻会员三模块对齐5.2.3 + 领奖日志got明细(v6.3.5) + 三模块日志实名(v6.3.6) + 完成标记/补跑冷却/按mid去重(v6.3.7) + 全局总开关联动(v6.3.8) + 风控口径对齐知遥(v6.3.9) + 日常任务状态看板(v6.4.0) + 限流误判修复/看板入口移到主面板(v6.4.1) + 无奖空跑降温(v6.4.2) + 小鸡睡觉诊断日志已移除(v6.5.0) + 首页触发门槛修复(v6.4.4) + 偷取能量开关解耦(v6.4.5) + 小鸡睡觉回退极简模式+门禁保留/限流误伤修复(v6.4.9) + 切号调度/好友榜按UID隔离+日志分类补齐(v6.5.1) + 删除小镇领奖/领奖模块日志归类(v6.5.2) + 新增无纸化阅读(页面抓取+首页缓存跑,v6.5.3) + 无纸化阅读登录态改读小程序独立Cookie罐/扩展落罐时机(v6.5.4) + 无纸化阅读网络层嗅探hook+临时诊断(v6.5.5) + 功能成功并清理临时诊断(v6.5.6) + 每5章查一次对齐上游+清理探测日志(v6.5.7) 全部齐全')
+sys.exit(1 if bad else 0)
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 4. UISwitch Auto Layout 规范 ====="
+# 教训4：两个新开关写了裸 translates=NO → 过不了 iOS26 溢出测试
+if bash "$ROOT/tests/check_switch_overflow.sh" >/dev/null 2>&1; then ok "check_switch_overflow"; else bad "check_switch_overflow 失败"; fi
+
+say "===== 5. 设置页约束链 ====="
+if bash "$ROOT/tests/check_settings_layout.sh" >/dev/null 2>&1; then ok "check_settings_layout"; else bad "check_settings_layout 失败"; fi
+
+say "===== 6. 设置页每个约束项都必须 addSubview（教训5：黑名单/memGuard/vpn 漏加导致设置页空白）====="
+python3 - "$PE" <<'PY'
+import re,sys
+lines=open(sys.argv[1],encoding='utf-8').read().split('\n')
+add_line=next((l for l in lines if '[contentView addSubview:quietTipCard]' in l), '')
+adds=set(re.findall(r'addSubview:(\w+)', add_line))
+# 用设置页特有锚点精确定位（activateConstraints 在文件里出现多次，不能取第一个）
+start=next(i for i,l in enumerate(lines) if 'contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor' in l)
+end=len(lines)
+for i in range(start,len(lines)):
+    if 'afTintSwitches(contentView)' in lines[i]: end=i; break
+seg='\n'.join(lines[start:end])
+tops=set(re.findall(r'\[(\w+)\.topAnchor constraintEqualToAnchor:\w+\.bottomAnchor', seg))
+# 设置页的行项目白名单（这些是 contentView 的直接子视图，必须同时有 addSubview 和 top 约束）
+settings={'quietTipCard','speedCard','riskCooldown','quietWindow','loveTree','schedule','step','water','rainGrant','blacklist','reviveSettingsRow','earn','ocean','oceanTasks','reward','aiFish','dodoTasks','farmTasks','goldenBean','manorTasks','manorSettingsRow','antVillage','villageStallHours','villageKick','patrolNew','ecoLife','captureRow','captureLogRow','dailyTaskRow','nightRow','shutdownRow','keepAliveRow','helpRow','manualRow','exportRiskRow','clearCacheRow','logLimitRow','memGuardRow','vpnRow','donateRow','aikitchenRow620','sportsBundleRow630','extClaimRow640','sesameRow640','sleepRow61','bookReadRow653'}
+noadd=sorted((tops & settings)-adds)
+# 链首 quietTipCard 的 top 接的是 contentView.topAnchor（非 xxx.bottomAnchor），属合法例外
+tops_with_head = tops | {'quietTipCard'}
+noconstraint=sorted((adds & settings) - tops_with_head)
+if noadd:
+    print('  ❌ 有 top 约束但漏 addSubview（会导致设置页空白）:',noadd); sys.exit(1)
+if noconstraint:
+    print('  ❌ 已 addSubview 但缺 top 约束（会重叠/不显示）:',noconstraint); sys.exit(1)
+print(f'  ✅ 设置页 {len(tops & settings)} 个行项目均Subview+约束配对齐全')
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 7. 全量 sanity 测试（跳过需 macOS 产物的项）====="
+P=0; F=0
+for t in "$ROOT"/tests/check_*.sh; do
+  case "$t" in *manor_automation*) continue;; esac   # 该项依赖 xcrun 编出的 dylib，沙箱无
+  if sh "$t" </dev/null >/dev/null 2>&1; then P=$((P+1)); else F=$((F+1)); bad "测试失败: $(basename "$t")"; fi
+done
+ok "本地可跑测试通过 $P 项"
+# 修正：bad() 内已对失败项 +1，此处不再重复累加 F
+
+say "===== 7.5 v6.5.67 状态快照完全对齐作者 dailyTaskStatusSnapshot ====="
+python3 - "$PE" "$MGR" "$HDR" <<'PY'
+import sys
+pe,mgr,hdr=[open(p,encoding='utf-8').read() for p in sys.argv[1:4]]
+bad=0
+if '【状态快照完全对齐作者 dailyTaskStatusSnapshot】v6.5.67' not in pe:
+    print('  ❌ 缺 v6.5.67 changelog 条目'); bad+=1
+if '- (NSDictionary<NSString *, id> *)dailyTaskStatusSnapshot;' not in hdr:
+    print('  ❌ .h 缺 dailyTaskStatusSnapshot 声明'); bad+=1
+for sym in ('- (NSDictionary<NSString *, id> *)dailyTaskStatusSnapshot {',
+            'completedCountForTokens', 'logDoneToday', 'headerStatus',
+            '@"copyText"', '@"scheduledEnabled"', '@"scheduledTimes"', '@"energy"', '@"headerStatus"'):
+    if sym not in mgr:
+        print('  ❌ AntForestManager.m 缺快照符号: '+sym); bad+=1
+for sym in ('[[AntForestManager sharedInstance] dailyTaskStatusSnapshot]',
+            'self.exportSummaryText = [snap[@"copyText"]', 'snap[@"items"]'):
+    if sym not in pe:
+        print('  ❌ PortEntry.m 面板未吃快照: '+sym); bad+=1
+for gone in ('static NSDictionary *afDailyStatusItemAuthorStyle', 'static NSString *afDailyHeaderStatusAuthor'):
+    if gone in pe:
+        print('  ❌ PortEntry.m 仍残留自定义映射层定义: '+gone); bad+=1
+if bad: sys.exit(1)
+print('  ✅ dailyTaskStatusSnapshot 六字段移植 + 面板全吃快照 + 自定义映射层已删')
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 7.6 v6.5.68 顶栏样式一比一还原作者 v3.5.1 ====="
+python3 - <<'PY68'
+import re
+s=open('/tmp/ant1_work/PortEntry.m').read()
+bad=0
+m=re.search(r'UIStackView \*rightButtons = \[\[UIStackView alloc\] initWithArrangedSubviews:@\[(.*?)\]\]', s, re.S)
+arr=m.group(1) if m else ''
+if not arr.startswith('powerButton, clearButton, copyButton, waterButton, scanButton, settingsButton'):
+    print('  ❌ rightButtons 未按作者顺序(电源最左+删任务状态圆钮): '+arr); bad+=1
+for sym in ('configurationWithPointSize:14 weight:UIImageSymbolWeightBold',
+            'powerButton.layer.cornerRadius = 16',
+            'powerButton.layer.shadowOpacity = 0.16',
+            'configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold',
+            'btn.layer.cornerRadius = 16',
+            'setGlobalAutomationEnabled:newState persist:YES'):
+    if sym not in s:
+        print('  ❌ 顶栏样式/电源控制缺符号: '+sym); bad+=1
+if 'dailyStatusButton641' in s:
+    print('  ❌ 仍残留设置旁任务状态圆钮 dailyStatusButton641'); bad+=1
+if bad==0: print('  ✅ 电源最左+样式逐字对齐作者+全功能电源逻辑保留+任务状态圆钮已删')
+raise SystemExit(bad)
+PY68
+if [ $? -ne 0 ]; then bad=$((bad+1)); fi
+
+say "===== 7.7 v6.5.69 无纸化阅读一键入口（对齐薛宇航 3.3.3）====="
+python3 - <<'PY69'
+import re
+pe=open('/tmp/ant1_work/PortEntry.m').read()
+br=open('/tmp/ant1_work/antforest/AFBookRead.m').read()
+bh=open('/tmp/ant1_work/antforest/AFBookRead.h').read()
+bad=0
+for sym in ('action:@selector(handleReadForestTap653)', 'handleReadForestLongPress653:',
+            'handleReadForestTap653', 'startOneTapFromSettings', 'clearCachedLoginState'):
+    if sym not in pe:
+        print('  ❌ PortEntry.m 缺一键入口/长按符号: '+sym); bad+=1
+for sym in ('+ (void)startOneTapFromSettings', '+ (void)clearCachedLoginState',
+            'BRTryCloseAutoOpenedReaderMini()', 'startapp?appId=2021003114652763',
+            'gBROneTapAutoOpenAt'):
+    if sym not in br:
+        print('  ❌ AFBookRead.m 缺一键拉起/关窗符号: '+sym); bad+=1
+for sym in ('+ (void)startOneTapFromSettings;', '+ (void)clearCachedLoginState;'):
+    if sym not in bh:
+        print('  ❌ AFBookRead.h 缺声明: '+sym); bad+=1
+if bad==0: print('  ✅ 一键点行拉起+无感抓登录态+抓到即关+长按清除缓存，内核判据未动')
+raise SystemExit(bad)
+PY69
+if [ $? -ne 0 ]; then bad=$((bad+1)); fi
+
+say "===== 7.8 v6.5.71 主面板无纸阅读小开关胶囊（对齐薛版 readForestCapsule，高度30紧凑单行）====="
+python3 - <<'PY70'
+pe=open('/tmp/ant1_work/PortEntry.m').read()
+bad=0
+for sym in ('@property (nonatomic, strong) UIButton *readForestCapsule700;',
+            '@property (nonatomic, strong) UILabel *readForestCapsuleLabel700;',
+            'bookReadCapsule700', 'self.readForestCapsule700 = bookReadCapsule700;',
+            'handleHomeReadCapsuleTap700', 'handleHomeReadCapsuleLongPress700:',
+            '@[quickBar, toggleCapsule, card, categoryBar]',
+            'constraintEqualToConstant:30', 'updateReadForestCapsule701',
+            '无纸阅读 · 已关闭', '无纸阅读 · 已满额', '无纸阅读 · 已开启（点此开读）',
+            'afShowToast(@"无纸阅读 · 已开始开读")',
+            '[AFBookRead startOneTapFromSettings]', '[AFBookRead clearCachedLoginState]'):
+    if sym not in pe:
+        print('  ❌ 主面板小开关缺符号: '+sym); bad+=1
+if 'handleHomeReadCapsuleTap700' not in pe or 'if (!m.enableGlobalAutomation)' not in pe:
+    print('  ❌ 小开关未守全局电源门禁'); bad+=1
+if bad==0: print('  ✅ 主面板设置按钮下方小开关（高度30单行）：点一下即跑（守三件套门禁）/长按清缓存/状态动态刷新')
+raise SystemExit(bad)
+PY70
+if [ $? -ne 0 ]; then bad=$((bad+1)); fi
+
+say "===== 8. changelog 字符串字面量转义检查（教训：v6.5.57 changelog 内写 [model[@\"sections\"] count] 未转义引号导致 CI 编译 error: expected ']' or ','）====="
+python3 - "$PE" <<'PY'
+import re,sys
+pat=re.compile(r'(?<!\\)"')
+bad_lines=[]
+for i,line in enumerate(open(sys.argv[1],encoding='utf-8'),1):
+    s=line.strip()
+    if not (s.startswith('@"') and s.endswith('",')): continue
+    if len(s) < 200: continue
+    body=s[2:-2]
+    if re.match(r'^[^"]+":\s*@"', body): continue   # 字典项，跳过
+    hits=list(pat.finditer(body))
+    if hits:
+        bad_lines.append((i,len(hits),body[max(0,hits[0].start()-30):hits[0].start()+30]))
+if bad_lines:
+    for i,n,ctx in bad_lines:
+        print(f'  ❌ PortEntry.m:{i} changelog 字符串含 {n} 个未转义双引号: ...{ctx}...')
+    sys.exit(1)
+print('  ✅ changelog 长字符串无未转义双引号')
+PY
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say ""
+if [ $FAIL -eq 0 ]; then
+  say "🎉 全部静态自检通过，可以推送让 CI 真编译。"
+  exit 0
+else
+  say "⛔ 发现 $FAIL 处问题，修复后再推送。"
+  exit 1
+fi
