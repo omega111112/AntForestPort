@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.68"
+#define AF_VERSION_TAG  @"v6.5.69"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4837,6 +4837,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【无纸化阅读一键入口（对齐薛宇航 3.3.3）】v6.5.69：① 设置页「无纸阅读（看免费书攒能量）」由纯说明行改为一键入口——点这一行触发 AFBookRead.startOneTapFromSettings：判三件套门禁/今日满额/执行中/缓存登录态；有登录令牌直接开读不重复打开小程序，无登录态则主动 alipays://platformapi/startapp?appId=2021003114652763 拉起阅读小程序无感抓登录态（复用既有 watchReaderPage 与网络嗅探内核），抓到即保守关闭阅读小程序返回插件页、后台自动读满 150g（不改五章聚合/发包/成功/风控判据）。② 长按这一行清除已缓存登录令牌与今日满额标记（对齐薛版 handleReadForestLongPress），开关 toast/日志同步。",
                 @"【顶栏样式一比一还原作者 v3.5.1】v6.5.68：按用户要求把电源开关移到顶栏按钮最左边、样式与作者逐字一致（power 14 bold、32x32、圆角 16、描边 1.5、阴影 0.16），其余顶栏圆钮同步对齐作者样式（pointSize 13、32x32、圆角 16、spacing 4），删掉「设置」旁的任务状态圆钮（日常任务状态仍可长按右上角实时进度或从设置页进入）；电源控制逻辑（toggleGlobalAutomation → setGlobalAutomationEnabled:persist:YES，控制全部自动化功能）完全不动，仅移动位置与外观，右上角薛版实时进度与重度面板不动。",
                 @"【状态快照完全对齐作者 dailyTaskStatusSnapshot】v6.5.67：按用户要求把状态快照完全改成和原作者 v3.4.2 一样，删掉我之前在 PortEntry.m 自创的 afDailyStatusItemAuthorStyle/afDailyHeaderStatusAuthor 映射层与多行图例复制文案。①【AntForestManager 新增 dailyTaskStatusSnapshot】一比一移植作者六字段只读快照 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText：items 用作者 makeItem 四态（done ✓ / partial x/y 或已完N / pending 待跑 / off 关闭）、logDoneToday 按当日日志命中完成短语、completedCountForTokens 按 gDailyCompletedTasks token 回退「已完N」、headerStatus 按总闸/静默/运行中/侦察完成/待运行判定、copyText 与能量/定时收取文案逐字对齐作者；按用户此前确认保留本地 15 项（作者 12 项 + 无纸化阅读/捐蛋/捐步），进度与完成集合复用本地 UID 隔离实现，data 源零发包不改判据。②【面板与复制全吃快照】AFDailyTaskStatusPanel 的 viewDidLoad/rebuildTaskGrid6518/copyStatus 与 afDailyTaskStatusText 全部直接读快照字段，删除自定义转换函数。③【顶栏第六按钮说明】作者 v3.4.2 顶栏第六按钮=全局自动化总开关 enableGlobalAutomation，本地左上角 globalPowerButton 已等价存在；设置页「日常任务总闸（15 项）」为本地独有的日常任务分项总闸，两者是「与」关系不重复，未改按钮。右上角薛版实时进度与重度面板不动。",
                 @"【对齐原作者 linjianyi1998/AntForest-ZhiYao 最近版本】v6.5.66：严格逐版核对 v3.4.2~v3.5.1，只移植本地确实缺失的功能、已有等价实现不重复改。①【日常任务状态面板照作者口径（保留 15 项）】按作者 AntForestDailyStatusPanel 的视觉与数据源口径重写：grabber+居中标题、今日任务完成情况 3 列四态胶囊（done 绿/partial 黄/pending 红/off 灰）、能量 4 开关+定时收取卡片、底部圆角复制按钮，保留本地 15 项（含无纸化阅读/捐蛋/捐步）与 x/y 实时进度、5 秒定时刷新；右上角薛版实时进度与重度面板不动。②【v3.4.3 海洋 RESCUE 去重】开启 AI摸鱼时海洋侧不再重复拉 ANTAIFISH_RESCUE_AND_RESTORE。③【v3.5.0 收取好友能量解耦】回包出口改为三开关（偷取/收自己/日常任务）任一开即放行，仍受全局总闸约束。④【v3.5.0 AI摸鱼防截胡与跑满】连摸上限 20→60、10 秒断链看门狗续摸、解救 pending 状态识别、homepage/touchfish/rescueFish 专用 rpc_af_aifish_* callbackId；本地 safeFlushBridge 门禁不变。⑤【v3.5.0 每日能量签到误报修复】energyContinuousSign 不再清除 SIGN_TODAY，无真实 signId 不盲发空 entityId 的 antiep.sign，先拉 queryTaskList 获取真实实体。⑥【v3.5.1 真后台启动后自动关闭】常驻后台状态页新增「不限制/半小时/一小时/两小时」四档，开启真后台即倒计时、到点自动关闭并记录日志，运行中切换立即重算、状态报告显示剩余时间。原作者 v3.4.4 进度持久化/已完N、v3.5.0 庄园字段优先与睡觉余粮保护、森林寻宝防截胡本地已等价或更优，不重复改；自动检查更新 API 按用户要求不移植。纯功能对齐，不改任何发包判据/成功判据/风控与去重。",
@@ -5392,8 +5393,11 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *sesameSwitch640 = [[UISwitch alloc] init]; sesameSwitch640.on = afSesameOn640(); afFixSwitchAutoLayoutSize(sesameSwitch640); [sesameSwitch640 addTarget:self action:@selector(toggleSesame640:) forControlEvents:UIControlEventValueChanged]; [sesameRow640 addSubview:sesameSwitch640];
     UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（极简模式）" detail:@"每晚20:00~次日07:59自动发 sleep 包即占当日名额（明确外出时跳过、不占名额）；受全局自动化/任务总闸/庄园开关门禁，默认关" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
-    // v6.5.3: 无纸化阅读独立开关（默认关，需真机验证）
-    UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸化阅读（默认关·需先进一次阅读小程序）" detail:@"直连阅读网关上报阅读时长换森林能量，进度接入日常任务看板（x/150g）。首次进一次「无纸化阅读」小程序抓取登录态后，首页后台每30分钟自动跑；开关+全局自动化/任务总闸/静默时段三件套门禁，同 token 冷却不重复开轮（默认关，需真机验证）" icon:@"book.circle.fill" action:nil];
+    // v6.5.69: 无纸化阅读一键入口（对齐薛宇航 3.3.3 设置页「点这一行手动重试，长按清除已缓存登录态」）
+    UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸阅读（看免费书攒能量）" detail:@"点这一行一键开读：登录态缺失时自动无感拉起阅读小程序抓取，成功即后台自动读满 150g、进度接入日常任务看板（x/150g）；长按清除已缓存登录令牌与今日满额标记。受开关+全局自动化/任务总闸/静默时段三件套门禁，同 token 冷却不重复开轮（默认关，需真机验证）" icon:@"book.circle.fill" action:@selector(handleReadForestTap653)];
+    UILongPressGestureRecognizer *bookReadLP653 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleReadForestLongPress653:)];
+    bookReadLP653.minimumPressDuration = 0.45;
+    [bookReadRow653 addGestureRecognizer:bookReadLP653];
     UISwitch *bookReadSwitch653 = [[UISwitch alloc] init]; bookReadSwitch653.on = [[AFBookRead shared] enabled]; afFixSwitchAutoLayoutSize(bookReadSwitch653); [bookReadSwitch653 addTarget:self action:@selector(toggleBookRead653:) forControlEvents:UIControlEventValueChanged]; [bookReadRow653 addSubview:bookReadSwitch653];
     // v6.5.24: 会员每日签到独立开关（默认关，真机已验证签到通道可行）
     UIButton *memberSignRow6524 = [self settingsButtonWithTitle:@"会员每日签到（默认关）" detail:@"每日支付宝会员签到领积分（真机已验证成功）；仅签到一个写操作，不消耗芝麻粒/不下单。开关+三件套门禁+UID日期去重，进森林首页后台自动尝试" icon:@"calendar.badge.checkmark" action:nil];
@@ -6293,7 +6297,21 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 // v6.5.3
 - (void)toggleBookRead653:(UISwitch *)sender {
     [[AFBookRead shared] setEnabled:sender.on];
-    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"无纸化阅读 · 已%@", sender.on ? @"开启（首次进一次阅读小程序抓登录态，之后首页后台自动跑）" : @"关闭"]];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"无纸化阅读 · 已%@", sender.on ? @"开启（点这一行可一键开读，也可进一次阅读小程序自动抓取登录态，之后首页后台自动跑）" : @"关闭"]];
+}
+// v6.5.69: 设置页点「无纸阅读」一行 → 一键开读（对齐薛版 handleReadForestTap）
+- (void)handleReadForestTap653 {
+    if (![[AFBookRead shared] enabled]) {
+        afShowToast(@"请先打开「无纸阅读」右侧开关");
+        return;
+    }
+    [AFBookRead startOneTapFromSettings];
+}
+// v6.5.69: 长按清除已缓存登录态与今日满额标记（对齐薛版 handleReadForestLongPress）
+- (void)handleReadForestLongPress653:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    [AFBookRead clearCachedLoginState];
+    afShowToast(@"无纸阅读 · 已清除缓存登录态与满额标记");
 }
 // v6.5.24: 会员每日签到开关
 - (void)toggleMemberSignIn6524:(UISwitch *)sender {

@@ -25,6 +25,14 @@
 // 首页后台入口：用已缓存登录态直接跑一轮上报（无页面依赖）
 - (void)runFromHomeLoop;
 
+// v6.5.69 一键入口（对齐薛宇航 3.3.3 handleReadForestTap / startOneTapRead）：
+//   设置页点「无纸阅读」一行时调用——判今日满额/执行中/有效登录令牌；
+//   有令牌直接开读不重复打开小程序；无令牌主动拉起阅读小程序无感抓登录态，
+//   抓到即自动关闭小程序并返回后台跑满 150g。复用既有 watchReaderPage 与网络嗅探内核，不改任何判据。
++ (void)startOneTapFromSettings;
+// 长按清除已缓存登录令牌与今日满额标记（对齐薛版 handleReadForestLongPress）
++ (void)clearCachedLoginState;
+
 // v6.5.5 网络层嗅探桥接：由 NSURLSession hook 在网络请求发出前调用。
 //   阅读小程序发往 m.zhangwenwh.com 的请求头里必带登录态(Cookie/token)，
 //   这是 iOS 上没有上游系统级 authCode hook 时唯一可靠的抓点。方法内部自带门禁与去重。

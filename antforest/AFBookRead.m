@@ -71,6 +71,8 @@ static NSTimeInterval gBRWatchStartedAt = 0;
 static BOOL gBRStartedForPage = NO;
 static NSInteger gBRAuthMissCount = 0;
 static NSTimeInterval gBRAuthMissLoggedAt = 0;
+// v6.5.69: 一键入口是否刚主动拉起过阅读小程序（仅这种情况下抓到登录态才尝试自动关窗）
+static NSTimeInterval gBROneTapAutoOpenAt = 0;
 
 @interface AFBookRead ()
 - (BOOL)tokenValid:(NSString *)token;
@@ -179,6 +181,50 @@ static void BRLog(NSString *text) {
     if (!text.length) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         [[AntForestManager sharedInstance] recordStage:text];
+    });
+}
+
+// v6.5.69: 抓到登录态后保守尝试关闭一键拉起的阅读小程序窗口：仅当顶层存在阅读页 webview
+// （location.href 命中阅读小程序 appId / 网关域）且有 presentingViewController 时才 dismiss，
+// 失败只记日志、绝不碰支付宝其它页面；后台上报走插件自有 NSURLSession，不依赖小程序停留。
+static void BRTryCloseAutoOpenedReaderMini(void) {
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (gBROneTapAutoOpenAt <= 0 || now - gBROneTapAutoOpenAt > 300) return;
+    gBROneTapAutoOpenAt = 0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIViewController *top = nil;
+        for (UIWindow *win in UIApplication.sharedApplication.windows) {
+            if (win.hidden) continue;
+            UIViewController *vc = win.rootViewController;
+            while (vc.presentedViewController) vc = vc.presentedViewController;
+            if (vc) { top = vc; break; }
+        }
+        if (!top || !top.presentingViewController) {
+            BRLog(@"无纸化阅读 · 抓到登录态，后台自动阅读已开始（未发现可关闭的阅读小程序窗口）");
+            return;
+        }
+        WKWebView *readerWV = nil;
+        NSMutableArray<UIView *> *views = [NSMutableArray arrayWithObject:top.view];
+        while (views.count) {
+            UIView *v = views.lastObject;
+            [views removeLastObject];
+            if ([v isKindOfClass:WKWebView.class]) { readerWV = (WKWebView *)v; break; }
+            [views addObjectsFromArray:v.subviews];
+        }
+        if (!readerWV) {
+            BRLog(@"无纸化阅读 · 抓到登录态，后台自动阅读已开始（未识别到阅读页，保留当前页面）");
+            return;
+        }
+        [readerWV evaluateJavaScript:@"location.href" completionHandler:^(id res, __unused NSError *err) {
+            NSString *href = [res isKindOfClass:NSString.class] ? res : @"";
+            NSString *low = href.lowercaseString;
+            if (!([low containsString:@"2021003114652763"] || [low containsString:@"zhangwenwh"])) {
+                BRLog(@"无纸化阅读 · 抓到登录态，后台自动阅读已开始（当前页非阅读页，不关闭）");
+                return;
+            }
+            [top dismissViewControllerAnimated:YES completion:nil];
+            BRLog(@"无纸化阅读 · 抓到登录态，已立即关闭阅读小程序并返回插件页");
+        }];
     });
 }
 
@@ -508,6 +554,8 @@ static void BRRecordProgressToBoard(NSInteger current, NSInteger total) {
     [self saveToken:token];
     gBRTokenFromPage = YES;
     gBRTrustedToken = [token copy];   // v6.5.63: 标记为已信任 token，runLoop 不再重复探测
+    // v6.5.69: 一键入口抓到登录态即保守尝试关闭阅读小程序、回后台开读（非一键入口时标记<=0 自动跳过）
+    BRTryCloseAutoOpenedReaderMini();
     [self startWithAuthCode:nil];
 }
 
@@ -846,6 +894,7 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         [self saveToken:token];
         [[NSUserDefaults standardUserDefaults] setObject:authCode forKey:BRScopedKey(@"afBookReadAuthCode")];
         BRLog(@"无纸化阅读 · 登录成功，token 已缓存");
+        BRTryCloseAutoOpenedReaderMini();
         }
         }
     }
@@ -1106,6 +1155,107 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             @synchronized (self) { gBRRunning = NO; }
         }
     });
+}
+
+#pragma mark - v6.5.69 一键入口（对齐薛宇航 3.3.3 handleReadForestTap / startOneTapRead）
+
++ (void)startOneTapFromSettings {
+    AFBookRead *s = [AFBookRead shared];
+    AntForestManager *m = [AntForestManager sharedInstance];
+    // 门禁与既有 startWithAuthCode 完全一致，不放宽风控
+    if (!m.enableGlobalAutomation || !m.enableDailyTasks || ![s enabled]) {
+        BRLog(@"无纸化阅读 · 开关未全开（全局自动化/任务总闸/无纸阅读），不打开小程序");
+        return;
+    }
+    SEL quietSel = NSSelectorFromString(@"afEnergyPriorityQuietWindow639");
+    if ([m respondsToSelector:quietSel] && ((BOOL (*)(id, SEL))objc_msgSend)(m, quietSel)) {
+        BRLog(@"无纸化阅读 · 静默时段内，暂不打开小程序");
+        return;
+    }
+    if ([s doneToday]) {
+        BRLog(@"无纸化阅读 · 今日阅读能量已满额，不用再打开小程序");
+        return;
+    }
+    if (gBRRunning) {
+        BRLog(@"无纸化阅读 · 自动阅读正在执行中，不用重复打开小程序");
+        return;
+    }
+    // 已有缓存登录态 → 直接开读，不重复打开小程序（token 失效由既有 runLoop 探测与清理）
+    if ([s cachedToken].length || BRStoredCookie().length || BRJarCookie().length) {
+        BRLog(@"无纸化阅读 · 已有缓存登录令牌，直接开始阅读，不重复打开阅读小程序");
+        [s startWithAuthCode:nil];
+        return;
+    }
+    // 无登录态 → 主动拉起阅读小程序，无感抓登录态（复用既有 isBookReadURL → watchReaderPage 与网络嗅探内核）
+    gBROneTapAutoOpenAt = [NSDate date].timeIntervalSince1970;
+    BRLog(@"无纸化阅读 · 还没有阅读登录态，自动进一次阅读小程序抓取（免手动操作）");
+    NSURL *url = [NSURL URLWithString:@"alipays://platformapi/startapp?appId=2021003114652763&page=pages/index/index"];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIApplication *app = UIApplication.sharedApplication;
+        if (!url || ![app respondsToSelector:@selector(openURL:options:completionHandler:)]) {
+            BRLog(@"无纸化阅读 · 打不开阅读小程序（URL 无效），请手动进一次无纸化阅读小程序");
+            return;
+        }
+        [app openURL:url options:@{} completionHandler:^(BOOL ok) {
+            if (!ok) BRLog(@"无纸化阅读 · 打不开阅读小程序（URL scheme 失败），请手动进一次无纸化阅读小程序");
+        }];
+        // 主动轮询兜底：若页面识别 hook 未覆盖到小程序容器，直接扫顶层 WKWebView 交给 watchReaderPage
+        for (NSNumber *sec in @[@2, @6, @12, @20, @30]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                AFBookRead *br = [AFBookRead shared];
+                if (!br.enabled || br.doneToday || gBRStartedForPage) return;
+                UIViewController *top = nil;
+                for (UIWindow *win in UIApplication.sharedApplication.windows) {
+                    if (win.hidden) continue;
+                    UIViewController *vc = win.rootViewController;
+                    while (vc.presentedViewController) vc = vc.presentedViewController;
+                    if (vc) { top = vc; break; }
+                }
+                if (!top) return;
+                NSMutableArray<UIView *> *views = [NSMutableArray arrayWithObject:top.view];
+                while (views.count) {
+                    UIView *v = views.lastObject;
+                    [views removeLastObject];
+                    if ([v isKindOfClass:WKWebView.class]) {
+                        WKWebView *wv = (WKWebView *)v;
+                        [wv evaluateJavaScript:@"location.href" completionHandler:^(id res, __unused NSError *err) {
+                            NSString *low = [res isKindOfClass:NSString.class] ? [res lowercaseString] : @"";
+                            if ([low containsString:@"2021003114652763"] || [low containsString:@"zhangwenwh"]) {
+                                [AFBookRead watchReaderPage:wv];
+                            }
+                        }];
+                        break;
+                    }
+                    [views addObjectsFromArray:v.subviews];
+                }
+            });
+        }
+        // 3 分钟看门狗：超时不长期占用一键标记
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(180 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gBROneTapAutoOpenAt > 0 && ![[AFBookRead shared] doneToday]) {
+                gBROneTapAutoOpenAt = 0;
+                BRLog(@"无纸化阅读 · 等待阅读小程序登录态超时，本轮先结束，可再点一次重试");
+            }
+        });
+    });
+}
+
++ (void)clearCachedLoginState {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d removeObjectForKey:kBRTokenKey];
+    [d removeObjectForKey:kBRCookieKey];
+    [d removeObjectForKey:kBRDoneKey];
+    [d removeObjectForKey:kBRDayKey];
+    [d synchronize];
+    gBRTrustedToken = nil;
+    gBRTokenFromPage = NO;
+    gBRRoundCoolToken = nil;
+    gBRRoundCoolUntil = 0;
+    gBRSniffToken = nil;
+    gBRSniffTokenAt = 0;
+    gBRStartedForPage = NO;
+    gBROneTapAutoOpenAt = 0;
+    BRLog(@"无纸化阅读 · 已清除缓存登录令牌与今日满额标记，下次点击会重新抓取登录态");
 }
 
 @end
