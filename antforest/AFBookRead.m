@@ -1240,6 +1240,15 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     });
 }
 
++ (BOOL)isReaderRunning {
+    return gBRRunning;
+}
+
++ (BOOL)hasCachedLoginState {
+    AFBookRead *s = [AFBookRead shared];
+    return ([s cachedToken].length > 0 || BRStoredCookie().length > 0 || BRJarCookie().length > 0);
+}
+
 + (void)clearCachedLoginState {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d removeObjectForKey:kBRTokenKey];

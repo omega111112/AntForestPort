@@ -565,12 +565,12 @@ if 'if (!mgr.enableDailyTasks) [mgr stopAutoCollectTimer];' not in s:
 if '【偷取能量开关解耦】v6.4.5' not in s:
     print('  ❌ 缺 v6.4.5 偷取能量开关解耦 changelog 条目'); bad+=1
 # v6.5.7：版本号 + 无纸化阅读对齐上游节奏+清理探测日志
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.7+ 版本号未递增'); bad+=1
 if '【无纸化阅读·对齐上游节奏+清理探测日志】v6.5.7' not in s:
     print('  ❌ 缺 v6.5.7 对齐上游节奏 changelog 条目'); bad+=1
 # v6.5.8 P0/P1: 版本号 + changelog + 统一门禁 + 业务key隔离
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.8+ 版本号未递增'); bad+=1
 if '【P0 业务去重按账号隔离】v6.5.8' not in s or '【P1 门禁单一出口】v6.5.8' not in s:
     print('  ❌ 缺 v6.5.8 P0/P1 changelog 条目'); bad+=1
@@ -579,7 +579,7 @@ if 'afStatsScopedKey(@"oceanLimitReachedToday")' not in m:
 if 'afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518])' not in s:
     print('  ❌ v6.5.8 P0 小鸡睡觉去重key未挂UID'); bad+=1
 # v6.5.9/10: 今日统计分项修复（日期戳 + 读真实分项 + 调平 + species独立）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.9+ 版本号未递增'); bad+=1
 if '【今日统计分项修复】v6.5.10' not in s:
     print('  ❌ 缺 v6.5.10 changelog 条目'); bad+=1
@@ -594,12 +594,12 @@ if 'double scale6510 = (double)todayTotal / (double)sumBreakdown;' not in s:
 if 'afAddEnergyBreakdown61(energyGram, @"species")' not in m:
     print('  ❌ 刮卡未改记 species'); bad+=1
 # v6.5.11: 切号统计串号根治 + 分项按需显示
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.11+ 版本号'); bad+=1
 if '【切号统计串号根治】v6.5.11' not in s:
     print('  ❌ 缺 v6.5.11 changelog 条目'); bad+=1
 # v6.5.13: 庄园睡眠暂停投喂修复（按真实进食状态 SLEEPY 才暂停）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.13+ 版本号'); bad+=1
 if '【庄园睡眠暂停投喂修复】v6.5.13' not in s:
     print('  ❌ 缺 v6.5.13 changelog 条目'); bad+=1
@@ -614,7 +614,7 @@ if 'afDiagManorSleepFields6512' in m or '🔍[诊断6512]' in m:
 if '【庄园回包真值临时诊断】v6.5.12' in s:
     print('  ❌ v6.5.12 临时诊断 changelog 未清理'); bad+=1
 # v6.5.14: 日常任务状态看板美化（chip 网格 + 15 项含无纸化阅读/捐蛋/捐步）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.14+ 版本号'); bad+=1
 if '【日常任务状态看板美化】v6.5.14' not in s:
     print('  ❌ 缺 v6.5.14 changelog 条目'); bad+=1
@@ -626,7 +626,7 @@ if '@[@"无纸化阅读", @"无纸化阅读"]' not in s and '@[@"无纸化阅读
 if not all((k in s) for k in ('@"捐蛋",       @"捐蛋"', '@"捐步",       @"捐步"', '@"afEnableDonate61"')):
     print('  ❌ 看板缺捐蛋/捐步项'); bad+=1
 # v6.5.15: 睡觉前判在家（实现保留）+ P0 实时进度条（changelog 保留，实现 v6.5.19 已删）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.15 版本号'); bad+=1
 if '【睡觉前判在家】v6.5.15' not in s:
     print('  ❌ 缺 v6.5.15 睡觉判在家 changelog'); bad+=1
@@ -645,7 +645,7 @@ if 'didReorder6516' in s:
 if 'boolForKey:@"afEnableGlobalAutomation"]' in m:
     print('  ❌ 进度条旧错误 key 读取未清理'); bad+=1
 # v6.5.17: 拖拽换位根因修复（历史 changelog 保留）+ 三模块只读诊断（v6.5.18 已删代码）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.17+ 版本号'); bad+=1
 if '【拖拽换位根因修复】v6.5.17' not in s or '【三模块发包只读诊断】v6.5.17' not in s:
     print('  ❌ 缺 v6.5.17 changelog 条目'); bad+=1
@@ -661,7 +661,7 @@ for _dead in ('afRoutineProgressText6515','routineProgressLabel6515','routinePro
     if _dead in _s6538:
         print(f'  ❌ v6.5.19 未删净实时进度/拖拽残留(旧符号): {_dead}'); bad+=1
 # v6.5.18: 诊断删除 + 看板旁路标记隔离（进度条惰性重载随标签一并删除、exchange 换位一并删除）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72)):
     print('  ❌ v6.5.18+ 版本号'); bad+=1
 if '【四项最优修复】v6.5.18' not in s:
     print('  ❌ 缺 v6.5.18 changelog 条目'); bad+=1
@@ -1674,24 +1674,33 @@ raise SystemExit(bad)
 PY69
 if [ $? -ne 0 ]; then bad=$((bad+1)); fi
 
-say "===== 7.8 v6.5.71 主面板无纸阅读小开关胶囊（对齐薛版 readForestCapsule，高度30紧凑单行）====="
+say "===== 7.8 v6.5.72 方案B 无纸阅读胶囊五态+确认弹窗+灰底遮挡（一比一薛版3.3.3）====="
 python3 - <<'PY70'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
+bh=open('/tmp/ant1_work/antforest/AFBookRead.h').read()
+bm=open('/tmp/ant1_work/antforest/AFBookRead.m').read()
 bad=0
 for sym in ('@property (nonatomic, strong) UIButton *readForestCapsule700;',
-            '@property (nonatomic, strong) UILabel *readForestCapsuleLabel700;',
-            'bookReadCapsule700', 'self.readForestCapsule700 = bookReadCapsule700;',
-            'handleHomeReadCapsuleTap700', 'handleHomeReadCapsuleLongPress700:',
-            '@[quickBar, toggleCapsule, card, categoryBar]',
-            'constraintEqualToConstant:30', 'updateReadForestCapsule701',
-            '无纸阅读 · 已关闭', '无纸阅读 · 已满额', '无纸阅读 · 已开启（点此开读）',
-            'afShowToast(@"无纸阅读 · 已开始开读")',
+            '@property (nonatomic, strong) UIControl *readConfirmOverlay720;',
+            '@property (nonatomic, strong) UIView *readConfirmBar720;',
+            'self.readForestCapsule700 = bookReadCapsule700;',
+            'monospacedDigitSystemFontOfSize:10', 'cornerRadius = 7.5',
+            'constraintEqualToConstant:15', 'layer.zPosition = 12',
+            'showReadForestConfirm720', 'cancelReadForestConfirm720', 'confirmReadForestStart720',
+            'handleHomeReadCapsuleLongPress700:', 'updateReadForestCapsule701',
+            '阅读·已关闭', '阅读·已满额', '阅读·阅读中', '阅读·待登录', '阅读·可开读',
+            '开始无纸阅读？', '自动开读攒能量，每日最高 150g',
+            'zPosition = 20', 'tag = 900',
+            'afShowToast(@"无纸阅读 · 已清除缓存登录态（长按）")',
             '[AFBookRead startOneTapFromSettings]', '[AFBookRead clearCachedLoginState]'):
     if sym not in pe:
-        print('  ❌ 主面板小开关缺符号: '+sym); bad+=1
+        print('  ❌ 方案B缺符号: '+sym); bad+=1
+for sym in ('+ (BOOL)isReaderRunning;', '+ (BOOL)hasCachedLoginState;'):
+    if sym not in bh or sym.replace(';',' {') not in bm:
+        print('  ❌ AFBookRead 只读查询缺: '+sym); bad+=1
 if 'handleHomeReadCapsuleTap700' not in pe or 'if (!m.enableGlobalAutomation)' not in pe:
-    print('  ❌ 小开关未守全局电源门禁'); bad+=1
-if bad==0: print('  ✅ 主面板设置按钮下方小开关（高度30单行）：点一下即跑（守三件套门禁）/长按清缓存/状态动态刷新')
+    print('  ❌ 确认开读未守全局电源门禁'); bad+=1
+if bad==0: print('  ✅ 方案B：薛版原位置极小胶囊+五态+确认弹窗+灰底遮挡，确认后守三件套门禁开读')
 raise SystemExit(bad)
 PY70
 if [ $? -ne 0 ]; then bad=$((bad+1)); fi

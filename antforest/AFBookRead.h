@@ -32,6 +32,9 @@
 + (void)startOneTapFromSettings;
 // 长按清除已缓存登录令牌与今日满额标记（对齐薛版 handleReadForestLongPress）
 + (void)clearCachedLoginState;
+// v6.5.72 方案B 胶囊五态只读查询（纯读取既有状态，不参与任何调度/发包判据）
++ (BOOL)isReaderRunning;
++ (BOOL)hasCachedLoginState;
 
 // v6.5.5 网络层嗅探桥接：由 NSURLSession hook 在网络请求发出前调用。
 //   阅读小程序发往 m.zhangwenwh.com 的请求头里必带登录态(Cookie/token)，
