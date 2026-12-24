@@ -15996,8 +15996,15 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sWaitingStepIdx = idx;
                         sWaitingStepSince = nowW;
                         // v6.5.56 B档只读轨迹：等待前一步收尾（纯展示，不改等待/超时判据）
+                        // v6.5.65: waitName 传「前序模块名」而非「等待前一步收尾」——薛版「日常任务 %@ · 等%@ %lds」
+                        //   的第二个 %@ 是前序模块名，旧值自带「等待」会与格式串的「等」叠成「等等待前一步收尾」（多一个等字）。
+                        NSString *prevStep6556 = (idx > 0 && idx - 1 < stepKeys.count)
+                            ? afTaskOrderShortName6538(stepKeys[idx - 1]) : @"前序模块";
+                        if (!prevStep6556.length || [prevStep6556 isEqualToString:(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"")]) {
+                            prevStep6556 = @"前序模块";
+                        }
                         afPersistRoutineLiveTraceStep(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"等待",
-                                                          (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, @"等待前一步收尾");
+                                                          (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, prevStep6556);
                     }
                     if (nowW - sWaitingStepSince < 210.0) {
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -18240,6 +18247,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
         NSString *wait = s[@"waitName"] ?: @"";
         NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
         if (wait.length) {
+            // v6.5.65: 薛版格式「日常任务 %@ · 等%@ %lds」已含「等」，waitName 不得再以「等/等待」开头，
+            //   兼容当天残留的旧轨迹值，剥掉重复前缀，杜绝「等等待」三连字。
+            while ([wait hasPrefix:@"等"]) wait = [wait substringFromIndex:1];
+            if (!wait.length) wait = @"前序模块";
             return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", step.length ? step : @"巡检", wait, (long)elapsed];
         }
         if (step.length) return [NSString stringWithFormat:@"日常任务 %@ · %lds", step, (long)elapsed];

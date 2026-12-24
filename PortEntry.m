@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.64"
+#define AF_VERSION_TAG  @"v6.5.65"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4832,6 +4832,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【开关介绍对齐实际功能+右上角实时文案去重「等」字】v6.5.65：①【设置页/使用说明介绍同步】按近期多次门禁与判据修复逐条核对介绍文案，消除与实际功能不符的表述：日常任务总闸由「12 项」改为「15 项」（看板 15 项、串行链 13 模块，与 v6.5.14 起一致，同步顶部提示卡/四列长按说明/使用说明/toast）；无纸化阅读补「三件套门禁（全局自动化/任务总闸/静默时段）+ 进度接入看板 x/150g + 同 token 冷却不重复开轮」；公益捐赠由「命中限流即停」改为「捐蛋/捐步分开记成功标记、回读确认才写看板、失败按各自 30 分钟冷却重试」；小鸡睡觉由「回读状态确认成功、失败每日 3 次封顶」改为「发出即算成功、占当日名额、外出跳过不占名额」（对齐 v6.0.9/v6.4.9 极简回退与 v6.5.15 在家判据）；全局自动化总控补「步数模拟按自身开关独立运行、不受总闸约束」。纯文案对齐，不动任何发包判据、门禁、成功判据、风控与去重。②【右上角实时进度文案去重「等」字】薛版格式「日常任务 %@ · 等%@ %lds」第二个 %@ 是前序模块名；旧代码等待前一步收尾时误传「等待前一步收尾」，与格式串的「等」叠成「等等待前一步收尾」（多一个等字、出现「等等待」三连字）。现改为传前序模块短名（如「等金豆」「等领奖励」），并在文案拼装处剥掉重复「等」前缀兼容当天残留轨迹；薛版逐字格式不变，纯展示、不改判据。",
                 @"【无纸化重复跑修复+全局总闸补齐漏网功能】v6.5.64：①【无纸化不再重复开轮/刷屏】针对系统故障期日志每 20~30 秒重复出现「从页面请求头里发现 token / 页面自带 token（JWT 形态），直接接管」并每次重新走一轮的问题：AFBookRead 新增同一张 token 的轮次冷却（本轮结束后 10 分钟内，页面重复交来的同一张 token 不再重开 startWithAuthCode，也不重复打印接管日志；换新 token 立即放行，30 分钟定时器 runFromHomeLoop 不受影响）与同 token 嗅探节流（120 秒），并在轮次结束时复位 v6.5.63「页面 token 已信任」标记、避免旧 token 长期被当新 token 跳过校验；gBRRunning 并发互斥不变。②【全局自动化总闸补齐】按核查结果堵住未受全局总闸约束的被动路径：统一发包出口 safeFlushBridge 增加总开关门禁；自动复活（入队/发送/好友扫描/回包）、1V1 能量挑战（自动开启与领奖）、神奇海洋（清理/好友海域/海洋能量/任务回包）、能量雨（后台轮次/回包/页面入口）、打地鼠、光盘绿色打卡、气泡与巡护动物能量收取、好友浇水发送、庄园/农场/游戏奖励等响应处理器均补 enableGlobalAutomation 门禁，总闸关闭后被动回包不再触发任何发包；步数模拟仍按原设计仅由自身开关控制、不受总闸约束。纯门禁收紧，不动任何发包判据/成功判据/风控与去重。",
                 @"【无纸化阅读进度接入看板+页面 token 免重复探测】v6.5.63：①【看板具体进度】无纸化阅读的 0~150g 进度接入日常任务看板——AntForestManager 新增 afRecordModuleProgress6550:done:total: 外部写入口（复用按 UID+日期隔离的进度字典与旧回包不回退保护），AFBookRead 在首查、每5章查询与满额判定处用服务端回包的 current/total 写入 BOOKREAD 模块；看板「无纸化阅读」由原来的三态（关闭/待跑/✓）改为可显示具体 x/y（如 5/150），done>=total 或出现满额/完成日志则显示 ✓。纯展示记账，不动发包判据、成功判据、门禁与风控。②【页面 token 免重复探测】页面请求头抓到并已信任的 JWT 交给 runLoop 后，原来还会再串行打一轮 /authorization + /user/forestPro + /user/info 校验，网络慢时白等 20~40 秒（日志里「页面自带 token…直接接管」到「用上次抓到的 token 继续」之间的空档）；现对「页面/网关刚交来且指纹一致」的同一张 token 跳过这轮重复探测直接开读，缓存里翻出来的旧 token 仍照常校验，缓存 token 失效时仍按原逻辑本轮不动。",
                 @"【修复跳过版汇总日志误判看板已完成】v6.5.60：修复「芭芭农场任务 0/4 项完成、其余 4 项需手动交互已跳过，但日常任务状态已打勾」——根因是 afDailyFullPhrases6543 的完成标志只按前缀「当前有效肥料任务已全部完成」子串匹配，而跳过版汇总日志「芭芭农场：当前有效肥料任务已全部完成（已完成 0/4 项，其余 4 项需手动交互已跳过）」同样含该前缀，导致仅做 0 项也置 #full。① afMarkRoutineModuleDoneFromStage 对含「需手动交互已跳过」的跳过版汇总日志不再置 #full（仅保留已跑标记，看板按进度字典显示部分 x/y 或待跑）；② 新增 afReconcileSkippedFull660，在看板读取完成集合的单一出口对当天已误置的 #full 做一次性纠偏清除（仅当该模块当天无不带跳过尾缀的真实完成日志支撑时清除，按 UID+日期隔离仅执行一次），兼容升级前已产生的错误标记；③ 覆盖同类模板（蚂蚁庄园/金豆夺宝/神奇海洋/通用活力值等所有「当前有效…已全部完成（…其余 N 项需手动交互已跳过）」）；纯展示记账，不动日志正文、发包判据、成功判据、门禁、去重与风控。",
@@ -5343,7 +5344,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UIButton *captureLogRow = [self settingsButtonWithTitle:@"查看抓包记录" detail:@"复制或清空已记录的请求与回包" icon:@"list.bullet.rectangle" action:@selector(showRPCCapture)];
 
     AntForestManager *mgrS = AntForestManager.sharedInstance;
-    UIButton *dailyTaskRow = [self settingsButtonWithTitle:@"日常任务总闸（12 项）" detail:@"关着时 12 项日常任务一律不发请求；与全局自动化、静默时段是“与”的关系" icon:@"switch.2" action:@selector(handleTopTipTapped) showChevron:NO];
+    UIButton *dailyTaskRow = [self settingsButtonWithTitle:@"日常任务总闸（15 项）" detail:@"关着时 15 项日常任务一律不发请求（看板 15 项、串行链 13 模块）；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束" icon:@"switch.2" action:@selector(handleTopTipTapped) showChevron:NO];
     self.dailyTasksRowButton = dailyTaskRow;
     UISwitch *dailyTaskSwitch = [[UISwitch alloc] init]; dailyTaskSwitch.on = mgrS.enableDailyTasks; afFixSwitchAutoLayoutSize(dailyTaskSwitch); [dailyTaskSwitch addTarget:self action:@selector(toggleDailyTasks:) forControlEvents:UIControlEventValueChanged]; [dailyTaskRow addSubview:dailyTaskSwitch]; self.dailyTasksSwitch = dailyTaskSwitch;
     // v6.5.38: 任务执行顺序入口（严格对照薛宇航"点开逐项调先后，越靠上越先跑"）
@@ -5371,7 +5372,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; afFixSwitchAutoLayoutSize(vpnSwitch60);
     [vpnSwitch60 addTarget:self action:@selector(toggleVpnAlert60:) forControlEvents:UIControlEventValueChanged];
     [vpnRow addSubview:vpnSwitch60];
-    UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；前端自闭环发包，命中限流即停（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
+    UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；两项分开记成功标记，14 秒回读确认成功才写看板，失败按各自 30 分钟冷却重试（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
     UIButton *aikitchenRow620 = [self settingsButtonWithTitle:@"小鸡大厨·风味季（默认关）" detail:@"每日读季节食材→前3种做菜→自动完成领奖；前端自闭环发包，命中限流即停（默认关，需真机验证）" icon:@"chefhat.fill" action:nil];
     UISwitch *aikitchenSwitch620 = [[UISwitch alloc] init]; aikitchenSwitch620.on = afAiKitchenOn620(); afFixSwitchAutoLayoutSize(aikitchenSwitch620); [aikitchenSwitch620 addTarget:self action:@selector(toggleAiKitchen620:) forControlEvents:UIControlEventValueChanged]; [aikitchenRow620 addSubview:aikitchenSwitch620];
@@ -5381,10 +5382,10 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *extClaimSwitch640 = [[UISwitch alloc] init]; extClaimSwitch640.on = afExtClaimOn640(); afFixSwitchAutoLayoutSize(extClaimSwitch640); [extClaimSwitch640 addTarget:self action:@selector(toggleExtClaim640:) forControlEvents:UIControlEventValueChanged]; [extClaimRow640 addSubview:extClaimSwitch640];
     UIButton *sesameRow640 = [self settingsButtonWithTitle:@"芝麻会员炼金（默认关·消耗芝麻粒）" detail:@"每日炼金(消耗芝麻粒换金豆)+积分宝箱开箱；⚠️会消耗你的芝麻粒，非纯领奖，请谨慎开启（默认关，需真机验证）" icon:@"sparkles.rectanglestack.fill" action:nil];
     UISwitch *sesameSwitch640 = [[UISwitch alloc] init]; sesameSwitch640.on = afSesameOn640(); afFixSwitchAutoLayoutSize(sesameSwitch640); [sesameSwitch640 addTarget:self action:@selector(toggleSesame640:) forControlEvents:UIControlEventValueChanged]; [sesameRow640 addSubview:sesameSwitch640];
-    UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（端到端验证）" detail:@"每晚20:00~次日07:59自动睡，回读状态确认成功、失败每日3次封顶（默认关）" icon:@"bed.double.fill" action:nil];
+    UIButton *sleepRow61 = [self settingsButtonWithTitle:@"小鸡睡觉（极简模式）" detail:@"每晚20:00~次日07:59自动发 sleep 包即占当日名额（明确外出时跳过、不占名额）；受全局自动化/任务总闸/庄园开关门禁，默认关" icon:@"bed.double.fill" action:nil];
     UISwitch *sleepSwitch61 = [[UISwitch alloc] init]; sleepSwitch61.on = afSleepOn61(); afFixSwitchAutoLayoutSize(sleepSwitch61); [sleepSwitch61 addTarget:self action:@selector(toggleChickenSleep61:) forControlEvents:UIControlEventValueChanged]; [sleepRow61 addSubview:sleepSwitch61];
     // v6.5.3: 无纸化阅读独立开关（默认关，需真机验证）
-    UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸化阅读（默认关·需先进一次阅读小程序）" detail:@"直连阅读网关上报阅读时长换森林能量。首次进一次「无纸化阅读」小程序抓取登录态后，首页后台每30分钟自动跑；开关+全局总开关+任务总闸三道门（默认关，需真机验证）" icon:@"book.circle.fill" action:nil];
+    UIButton *bookReadRow653 = [self settingsButtonWithTitle:@"无纸化阅读（默认关·需先进一次阅读小程序）" detail:@"直连阅读网关上报阅读时长换森林能量，进度接入日常任务看板（x/150g）。首次进一次「无纸化阅读」小程序抓取登录态后，首页后台每30分钟自动跑；开关+全局自动化/任务总闸/静默时段三件套门禁，同 token 冷却不重复开轮（默认关，需真机验证）" icon:@"book.circle.fill" action:nil];
     UISwitch *bookReadSwitch653 = [[UISwitch alloc] init]; bookReadSwitch653.on = [[AFBookRead shared] enabled]; afFixSwitchAutoLayoutSize(bookReadSwitch653); [bookReadSwitch653 addTarget:self action:@selector(toggleBookRead653:) forControlEvents:UIControlEventValueChanged]; [bookReadRow653 addSubview:bookReadSwitch653];
     // v6.5.24: 会员每日签到独立开关（默认关，真机已验证签到通道可行）
     UIButton *memberSignRow6524 = [self settingsButtonWithTitle:@"会员每日签到（默认关）" detail:@"每日支付宝会员签到领积分（真机已验证成功）；仅签到一个写操作，不消耗芝麻粒/不下单。开关+三件套门禁+UID日期去重，进森林首页后台自动尝试" icon:@"calendar.badge.checkmark" action:nil];
@@ -6036,7 +6037,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"enableDailyTasks"];
         [NSUserDefaults.standardUserDefaults synchronize];
         if (self.dailyTasksSwitch) self.dailyTasksSwitch.on = YES;
-        [mgr recordStage:@"任务总闸 · 已开启（12 项日常任务恢复按各开关运行）"];
+        [mgr recordStage:@"任务总闸 · 已开启（15 项日常任务恢复按各开关运行）"];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFDailyTasksChanged" object:nil];
         [self updateSettingsTopTip];
         afShowToast(@"任务总闸已开启");
@@ -6055,8 +6056,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         card.backgroundColor = [UIColor colorWithRed:1.0 green:0.58 blue:0.0 alpha:0.18];
         icon.tintColor = UIColor.systemOrangeColor;
         self.quietTipLabel.textColor = UIColor.systemOrangeColor;
-        self.quietTipLabel.text = @"任务总闸已关闭，下方 12 项任务开关暂不生效 · 点此开启";
-        card.accessibilityLabel = @"任务总闸：点击直接开启 12 项日常任务。";
+        self.quietTipLabel.text = @"任务总闸已关闭，下方 15 项任务开关暂不生效 · 点此开启";
+        card.accessibilityLabel = @"任务总闸：点击直接开启 15 项日常任务。";
     } else {
         card.backgroundColor = afAlpha(afAccentGreen(), 0.13);
         icon.tintColor = afDeepTeal();
@@ -6074,7 +6075,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     [mgr recordStage:[NSString stringWithFormat:@"任务总闸 · 已%@", sender.on ? @"开启" : @"关闭"]];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"AFDailyTasksChanged" object:nil];
     [self updateSettingsTopTip];
-    afShowToast(sender.on ? @"任务总闸已开启" : @"任务总闸已关闭，12 项任务暂停");
+    afShowToast(sender.on ? @"任务总闸已开启" : @"任务总闸已关闭，15 项任务暂停");
 }
 
 - (void)toggleLateNightThrottle:(UISwitch *)sender {
@@ -7840,7 +7841,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     NSArray<NSString *> *titles = @[@"偷取能量", @"任务总闸", @"定时关闭", @"后台循环"];
     NSArray<NSString *> *exps = @[
         @"偷取能量（自动收取）：智能扫描好友成熟能量并自动收取。受全局自动化总控，并受森林风控冷却约束；关闭后不会扫描好友能量。",
-        @"任务总闸：控制 12 项日常任务整体。关闭时这些任务一律不发请求；与全局自动化、静默时段是“与”的关系。设置页顶部提示卡变橙时可点开直接开启。",
+        @"任务总闸：控制 15 项日常任务整体（看板 15 项、串行链 13 模块）。关闭时这些任务一律不发请求；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束。设置页顶部提示卡变橙时可点开直接开启。",
         @"定时关闭：到达设定时刻（默认 23:00）自动关闭全局自动化并停掉真后台，不会自动恢复。点此列的时间按钮可修改关闭时刻。",
         @"后台循环：按设定分钟数（默认 5 分钟，范围 1–60）在后台循环巡检收能量、照看庄园与任务；它只决定多久跑一轮，不决定跑哪些任务。"
     ];
@@ -8692,7 +8693,7 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     [scrollView addSubview:stack];
 
     NSArray<NSDictionary *> *sections = @[
-        @{@"title": @"总控与调度", @"icon": @"power", @"body": @"【全局自动化】主面板左上角电源按钮，是最外层总开关；关掉后包括收取、后台循环、定时任务与真后台保活全部停止；开启时有提示反馈。\n\n【任务总闸】控制 12 项日常任务整体（默认开启，保持原有行为）；关着时这些任务一律不发请求。设置页顶部提示卡会变成橙色，点一下直接开启；主面板四列开关第二列也能开关。\n\n【三道门】全局自动化、任务总闸、静默时段三段是“与”的关系，任何一道关着任务都不动。\n\n【静默时段】共三段，可分别开关与设置起止时刻，支持跨午夜。静默期间任务域暂停，但森林收能量、收取本人能量、定时收取、蹲点秒收、好友浇水、自动复活、步数模拟不受影响。\n\n【夜间降频】00:35–06:50 降低频率：好友扫描约 30 分钟一轮、庄园巡检 45 分钟一轮；定时与蹲点抢收、收自己能量不受影响，可在设置页单独关闭。\n\n【定时关闭全局自动化】默认 23:00（可改），到点自动关闭全局开关并停真后台，不会自动恢复。\n\n【定时关闭真后台】在「常驻后台与真后台状态」里设置独立时刻，到点只停保活，不改全局开关。"},
+        @{@"title": @"总控与调度", @"icon": @"power", @"body": @"【全局自动化】主面板左上角电源按钮，是最外层总开关；关掉后包括收取、后台循环、定时任务与真后台保活全部停止，被动回包也不再触发发包；仅步数模拟按自身开关独立运行、不受总闸约束。开启时有提示反馈。\n\n【任务总闸】控制 15 项日常任务整体（看板 15 项、串行链 13 模块，默认开启）；关着时这些任务一律不发请求。设置页顶部提示卡会变成橙色，点一下直接开启；主面板四列开关第二列也能开关。\n\n【三道门】全局自动化、任务总闸、静默时段三段是“与”的关系，任何一道关着任务都不动。\n\n【静默时段】共三段，可分别开关与设置起止时刻，支持跨午夜。静默期间任务域暂停，但森林收能量、收取本人能量、定时收取、蹲点秒收、好友浇水、自动复活、步数模拟不受静默时段影响（仍受全局自动化总闸约束）。\n\n【夜间降频】00:35–06:50 降低频率：好友扫描约 30 分钟一轮、庄园巡检 45 分钟一轮；定时与蹲点抢收、收自己能量不受影响，可在设置页单独关闭。\n\n【定时关闭全局自动化】默认 23:00（可改），到点自动关闭全局开关并停真后台，不会自动恢复。\n\n【定时关闭真后台】在「常驻后台与真后台状态」里设置独立时刻，到点只停保活，不改全局开关。"},
         @{@"title": @"主面板与四列开关", @"icon": @"square.grid.2x2.fill", @"body": @"【四列开关】偷取能量（自动收取）、任务总闸、定时关闭、后台循环。长按任意一列的图标/标题/说明会弹出气泡说明；点定时关闭列可改关闭时刻。\n\n【常用开关】中间「常用开关」胶囊可展开三行详细开关（收取自己能量、自动能量雨、后台循环间隔），不含与顶部四列重复的「自动收取」「后台循环」开关；展开时半屏会自动加高避免挤压，收起恢复半屏。\n\n【后台循环间隔】点击「常用开关」中「后台循环间隔」行内的分钟按钮可改循环间隔（1～60 分钟，默认 5 分钟）。\n\n【日志】面板顶部显示今日/累计收取；右上角按钮依次为清空、复制当前可见日志与设置、手动浇水、立即扫描、功能设置。\n\n【日志分类】森林/庄园/海洋/农场/任务/系统六类，点分类只显示该类，再点一次取消；长按某个分类直接复制该类全部日志。\n\n【返回最新】上翻历史日志后，日志区右上角出现「返回最新」，有新日志时显示未读数；新日志会高亮。\n\n【清空管理】清空按钮里可以设置日志保留条数（100–1000，默认 200）、按分类清理、单独清理统计或抓包记录；清空日志后会刷新当前 H5 页面。"},
         @{@"title": @"悬浮绿叶与常驻后台", @"icon": @"leaf.fill", @"body": @"【悬浮绿叶】绿叶挂在支付宝当前主窗口上，不随页面切换丢失；按住拖动可移动位置，松手自动吸附最近一侧并记住位置；静置约 2 秒自动贴边缩成竖把手，点一下或向内拖动可展开。\n\n【单击】打开/折叠收取记录面板（半屏）。\n\n【长按约 0.8 秒】开启或取消常驻后台，开启后绿叶右上角显示绿色圆点。\n\n【双击隐藏】双击绿叶可隐藏，边缘留下小圆点，点小圆点恢复。\n\n【常驻后台】使用 3 段静音 WAV 循环轮播，带音频中断续播、播放器重建、播完检查与 2 秒心跳；「常驻后台与真后台状态」页可查看 UIBackgroundModes、音频会话、播放器状态、后台心跳与持久化保活标志，并可手动自检、重建播放器、执行定时关闭检查。"},
         @{@"title": @"任务与账号缓存", @"icon": @"checklist", @"body": @"【蚂蚁庄园设置】可设自动雇佣开关、雇佣数量（1–2 只）、雇佣模式（名单优先/仅指定名单/好友榜优先）、最低饲料存量门槛（0 为不限制）；指定好友名单按选择顺序依次探测，失败自动下一位，按模式决定是否回退好友榜。\n\n【自动复活设置】顶部可开关自动复活，并可设生效时段（默认 06:00–23:59，支持跨午夜）与每日上限（3/6/10/15/20，默认 6 位）；到上限当天停止、次日归零。\n\n【1V1 能量挑战】检测到未开启时每天自动调用 updateUserConfig 开启一次；检测到待领奖励自动领取。\n\n【好友缓存按账号隔离】好友昵称、能量球和排行榜缓存按账号分开保存并自动迁移旧数据；设置页可清空当前账号的浇水/能量雨好友缓存与勾选名单（保留浇水次数记录）。\n\n【风控冷却】森林与庄园独立冷却，设置页可点开查看并手动解除，也可一键复制冷却排查文本。\n\n【设置页交互】长按任意卡片会弹出该卡片说明；长按并拖动可调整卡片顺序（靠近上下边缘会自动滚动），松手自动保存；顶部提示卡可点按（总闸关闭时点它直接开启，否则打开本页说明）。\n\n【任务执行顺序】设置页「任务执行顺序」页可拖动 13 个日常模块的先后，越靠上越先跑，下一轮生效，支持恢复默认；只调先后，不加快频率、不改发包判据。\n\n【定时收取】自动收取关闭时，若定时收取开启，到点只收取本人能量。"},

@@ -19,7 +19,7 @@ grep -Fq '@property (nonatomic, assign) BOOL enableQuietWindow2;' "$header"
 grep -Fq '@property (nonatomic, assign) BOOL enableQuietWindow3;' "$header"
 grep -Fq 'isQuietSegmentEnabled' "$manager"
 grep -Fq 'enableLateNightThrottle && isLateNightLowActivityWindow()' "$manager"
-grep -Fq '任务总闸已关闭，下方 12 项任务开关暂不生效' "$entry"
+grep -Fq '任务总闸已关闭，下方 15 项任务开关暂不生效' "$entry"
 grep -Fq 'toggleDailyTasks:' "$entry"
 grep -Fq 'toggleLateNightThrottle:' "$entry"
 
