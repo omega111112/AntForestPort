@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.72"
+#define AF_VERSION_TAG  @"v6.5.73"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4841,6 +4841,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【修复方案B点击「阅读·可开读」闪退】v6.5.73：定位到 v6.5.72 showReadForestConfirm720 里确认条 bar 的约束引用了 host.centerXAnchor/host.centerYAnchor/host.widthAnchor，但 [host addSubview:bar] 写在 [NSLayoutConstraint activateConstraints:] 之后，激活时 bar 与 host 尚无共同祖先，UIKit 抛 NSInvalidArgumentException（no common ancestor）导致点击瞬间闪退；改为先 [host addSubview:bar] 再激活约束；同时确认条补 zPosition=30，须高于灰底遮挡 readConfirmOverlay 的 zPosition=20，否则「开始/取消」按钮被遮挡层盖住点不到；方案B胶囊五态/文案/位置/门禁与无纸化运行内核均零改动。",
                 @"【方案B·无纸阅读胶囊状态机+确认弹窗+灰底遮挡 一比一还原薛版3.3.3】v6.5.72：按用户「A方案搞了这么久都还不行，采取方案B吧，一比一对照一下」，放弃 v6.5.69~71 自研一键胶囊，改为严格按薛宇航 3.3.3 AntForestLogPanel 一比一落地整套 B 档：①胶囊 readForestCapsule 还原为 10pt monospacedDigit 字体/圆角7.5/内边距(0,7,0,7)/zPosition12/高15 的右上角极小胶囊（trailing 对齐设置按钮、centerY 对齐版本行，薛版原位置），五态文案逐字对齐「阅读·已关闭/阅读·已满额/阅读·阅读中/阅读·待登录/阅读·可开读」并按状态着色；②点击弹「开始无纸阅读？」确认条（afMakeClearConfirmBar 同款：系统背景+阴影+缩放淡入动画，「开始」confirmReadForestStart /「取消」cancelReadForestConfirm），外加灰底遮挡 readConfirmOverlay（透明 UIControl / zPosition20 / 点按空白处取消），确认后才走三件套门禁与 AFBookRead.startOneTapFromSettings；③长按 0.5s 清缓存登录态与满额标记；④无纸化运行内核（五章聚合/发包/成功/风控判据）零改动，设置页原行保留为备用入口。",
                 @"【无纸阅读主面板开关缩成薛版小胶囊】v6.5.71：按用户反馈「这个开关太大了、类似薛放到设置下方搞个小开关就行」，把 v6.5.70 的 50pt 双行大横幅缩为薛宇航 3.3.3 同款紧凑单行小胶囊（高度 30、圆角 15、淡绿描边、小书图标+状态文字「无纸阅读 · 已开启/已关闭/已满额/阅读中」），位置仍在设置按钮下方区域；点一下开读、长按清缓存逻辑与门禁原样保留；无纸化运行内核（五章聚合/发包/成功/风控判据）零改动。",
                 @"【无纸阅读一键胶囊移到主面板（对齐薛版 readForestCapsule）】v6.5.70：按用户反馈「设置下什么都没看到」，把无纸阅读一键入口从「设置→公益与扩展」两层里提到主面板设置按钮正下方——对齐薛宇航 3.3.3 AntForestLogPanel.readForestCapsule：一条显眼胶囊「无纸阅读 · 点此一键开读（长按清缓存）」，点一下即触发 AFBookRead.startOneTapFromSettings（三件套门禁/满额/执行中/缓存令牌全保留，无令牌自动拉起阅读小程序无感抓登录态），长按清除缓存登录态与今日满额标记；设置页原行保留为备用入口，源码语义零重复、只看此胶囊即可跑。",
@@ -7064,6 +7065,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     bar.translatesAutoresizingMaskIntoConstraints = NO;
     bar.tag = 900;
     bar.backgroundColor = [UIColor systemBackgroundColor];
+    bar.layer.zPosition = 30; // v6.5.73: 确认条须在灰底遮挡(zPosition20)之上，否则按钮被盖住点不到
     bar.layer.cornerRadius = 14;
     bar.layer.shadowColor = [UIColor blackColor].CGColor;
     bar.layer.shadowOpacity = 0.15;
@@ -7103,6 +7105,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     barStack.spacing = 14;
     barStack.translatesAutoresizingMaskIntoConstraints = NO;
     [bar addSubview:barStack];
+    // v6.5.73: 必须先 bar 入 host 再激活含 host 锚点的约束，否则 "no common ancestor" 抛异常闪退
+    [host addSubview:bar];
     [NSLayoutConstraint activateConstraints:@[
         [barStack.topAnchor constraintEqualToAnchor:bar.topAnchor constant:16],
         [barStack.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor constant:16],
@@ -7112,7 +7116,6 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [bar.centerYAnchor constraintEqualToAnchor:host.centerYAnchor],
         [bar.widthAnchor constraintLessThanOrEqualToAnchor:host.widthAnchor constant:-48],
     ]];
-    [host addSubview:bar];
     self.readConfirmBar720 = bar;
     bar.transform = CGAffineTransformMakeScale(0.92, 0.92);
     bar.alpha = 0;
