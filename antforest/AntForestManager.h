@@ -358,6 +358,11 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.15: 自家小鸡是否在家（读回包缓存 animalInteractStatus，UID+5分钟时效）。
 //   返回 nil=无有效真值(调用方按现状兜底发包) / @(YES)=HOME在家 / @(NO)=外出不在家。
 - (NSNumber * _Nullable)afManorOwnChickenAtHome6515;
+// v6.5.83: 自家小鸡真实进食状态(SLEEPY/HUNGRY/EATING)只读快照，UID+5分钟时效；
+//   无新鲜真值返回空串。供小鸡睡觉回包校验判定「真睡着」，纯读缓存、不发包、不改判据。
+- (NSString * _Nullable)afManorOwnFeedStatus6513;
+// v6.5.83: 暂停投喂判据是否为「真值 SLEEPY」（非时间兜底），供日志文案区分，纯只读。
+- (BOOL)afManorSleepPauseByRealSLEEPY6513;
 // v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day;
 - (NSDictionary<NSString *, NSDictionary *> *)afDailyModuleProgress6550ForDay:(NSString *)day; // v6.5.50: 日常任务模块实时进度(done/total)，按 UID+日期隔离、纯展示

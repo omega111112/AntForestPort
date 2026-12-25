@@ -12810,7 +12810,13 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
                     NSTimeInterval sleepPauseNow61 = [[NSDate date] timeIntervalSince1970];
                     if (sleepPauseNow61 - lastSleepPauseLogAt61 > 300.0) {
                         lastSleepPauseLogAt61 = sleepPauseNow61;
-                        [self recordStage:@"蚂蚁庄园：小鸡正在睡觉（SLEEPY），暂停自动投喂（睡觉不进食，避免空盆重复投喂）"];
+                        // v6.5.83: 文案与真值口径对齐——读到真实 SLEEPY 才报「正在睡觉(SLEEPY)」，
+                        //   仅凭时段兜底(无真值)不谎报 SLEEPY，改报「睡眠时段兜底」避免误导。判据未变。
+                        if ([self afManorSleepPauseByRealSLEEPY6513]) {
+                            [self recordStage:@"蚂蚁庄园：小鸡正在睡觉（SLEEPY 真值），暂停自动投喂（睡觉不进食，避免空盆重复投喂）"];
+                        } else {
+                            [self recordStage:@"蚂蚁庄园：处于睡眠时段（未取到真实 SLEEPY 状态，按时间兜底），暂停自动投喂（避免空盆重复投喂）"];
+                        }
                     }
                     return;
                 }
@@ -18694,6 +18700,31 @@ static NSString *sAFLogLoadedScope6545 = nil;
     return nil;
 }
 
+// v6.5.83: 自家小鸡真实进食状态只读快照（animalFeedStatus: SLEEPY/HUNGRY/EATING），
+//   UID+5分钟时效；无新鲜真值返回空串。纯读已缓存回包，不发包、不改任何判据。
+- (NSString *)afManorOwnFeedStatus6513 {
+    NSString *uidNow = self.myUserId ?: @"";
+    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+    if (sManorOwnFeedStatus6513.length && uidNow.length &&
+        [sManorOwnFeedStatusUid6513 isEqualToString:uidNow] &&
+        nowT - sManorOwnFeedStatusAt6513 < 300.0) {
+        return sManorOwnFeedStatus6513;
+    }
+    return @"";
+}
+
+// v6.5.83: 暂停投喂是否由「真实 SLEEPY 真值」触发（区别于无真值时的时间兜底），纯只读供日志文案区分。
+- (BOOL)afManorSleepPauseByRealSLEEPY6513 {
+    NSString *uidNow = self.myUserId ?: @"";
+    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+    if (sManorOwnFeedStatus6513.length && uidNow.length &&
+        [sManorOwnFeedStatusUid6513 isEqualToString:uidNow] &&
+        nowT - sManorOwnFeedStatusAt6513 < 300.0) {
+        return [sManorOwnFeedStatus6513 isEqualToString:@"SLEEPY"];
+    }
+    return NO;
+}
+
 // v6.5.18: 供 PortEntry 看板读取"当前 UID + 指定日期"的任务已跑标记（纯展示，按 UID 隔离）。
 - (NSDictionary<NSString *, NSNumber *> *)afDailyDoneMap6518ForDay:(NSString *)day {
     afReconcileSkippedFull660(day.length ? day : getCurrentDateString());
@@ -20520,9 +20551,9 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 // ===== v6.5.82: 检查更新 API 指向本人独立仓库 omega111112/AntForestPort =====
 //   v6.5.77 1:1 移植知遥 v3.4.5 时基线/API 指向知遥原仓库，导致装上后弹「发现新版本 v3.5.1」、
 //   点「前往下载」下载知遥原版而非本 ZL 版。现仅把基线与 API/下载页改指向本人仓库，
-//   基线对齐本插件版本 6.5.82；afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
+//   基线对齐本插件版本 6.5.83；afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.82"
+#define AF_PLUGIN_VERSION @"6.5.83"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 

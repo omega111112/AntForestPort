@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.82"
+#define AF_VERSION_TAG  @"v6.5.83"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2343,6 +2343,53 @@ static void afSleepDecision61(NSString *scene, NSString *result, NSString *reaso
 
 
 @implementation AntForestManager (ChickenSleep61)
+// v6.5.83: 睡觉回包校验上下文（吸收 Ran「真睡着才置名额+报成功」），纯内存态，不改任何发包判据。
+static NSString *sSleepCtxKey683 = nil;         // 当前 UID+日期的当日名额 key（dk518）
+static NSString *sSleepCtxUid683 = nil;         // 当前 uid
+static NSString *sSleepCtxDay683 = nil;         // 北京日期 yyyy-MM-dd
+static NSString *sSleepCtxBridgeMode683 = nil;  // @"personal" / @"family"（仅日志文案）
+static BOOL sSleepCtxFamily683 = NO;
+static BOOL sSleepVerifyPending683 = NO;        // 本次发包等待服务端状态确认
+static NSTimeInterval sSleepLastAttempt683 = 0; // 60 秒重试冷却，防首页高频刷包
+
+// v6.5.83: 递归在回包任意深度找字段字符串（countDown/hasSleepToday/sleepStatus/memo 等）
+static NSString *afSleepFind683(id obj, NSString *key, NSInteger depth) {
+    if (depth > 6 || !obj) return @"";
+    if ([obj isKindOfClass:NSDictionary.class]) {
+        NSDictionary *d = (NSDictionary *)obj;
+        id v = d[key];
+        if (v && ![v isKindOfClass:NSDictionary.class] && ![v isKindOfClass:NSArray.class]) {
+            return [NSString stringWithFormat:@"%@", v];
+        }
+        for (id k in d) {
+            NSString *found = afSleepFind683(d[k], key, depth + 1);
+            if (found.length) return found;
+        }
+    } else if ([obj isKindOfClass:NSArray.class]) {
+        for (id item in (NSArray *)obj) {
+            NSString *found = afSleepFind683(item, key, depth + 1);
+            if (found.length) return found;
+        }
+    }
+    return @"";
+}
+
+// v6.5.83: 统一判定服务端「真实睡着」——countDown>0 或 hasSleepToday=true/1 或 sleepStatus 含 sleep；
+//   查到的字段原样写入 out（NSMutableDictionary，key: countDown/hasSleepToday/sleepStatus），仅状态判读不发包。
+static BOOL afSleepAsleepByState683(id raw, NSMutableDictionary *out) {
+    NSString *cd = afSleepFind683(raw, @"countDown", 0);
+    NSString *hs = afSleepFind683(raw, @"hasSleepToday", 0);
+    NSString *st = afSleepFind683(raw, @"sleepStatus", 0);
+    if (out) {
+        if (cd.length) out[@"countDown"] = cd;
+        if (hs.length) out[@"hasSleepToday"] = hs;
+        if (st.length) out[@"sleepStatus"] = st;
+    }
+    return (cd.integerValue > 0) ||
+           [hs isEqualToString:@"1"] || [hs.lowercaseString isEqualToString:@"true"] ||
+           [st.lowercaseString containsString:@"sleep"];
+}
+
 static void afSleepSkip61(NSString *why) {
     if (!why.length) why = @"未知";
     NSUserDefaults *d522 = NSUserDefaults.standardUserDefaults;
@@ -2355,11 +2402,11 @@ static void afSleepSkip61(NSString *why) {
 }
 
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge {
-    // v6.0.9: 整体回退到 v5.1.22 简单实现——发出即算成功（发出 sleep 包即占当日名额）。
-    //   历史教训: v5.1.23~27 加了 4s 回包确认/端到端状态验证/桥存活判死/跨容器判死/家庭别墅升级,
-    //   结果森林首页发包时回包被 isManor 门禁挡掉、确认逻辑根本不执行 → 明明真睡了却报"没睡",
-    //   这就是用户说的"5.1.22能睡、后面越改越糟"。本版(v6.4.9)再次回到简单模式, 只保留安全门禁。
-    // v6.4.9: 回退真值判据后，仍保留用户要求的全局总开关 + 任务总闸两道门禁（与4组领奖timer/12项日常任务同口径）。
+    // v6.5.83: 保留 v6.0.9 极简发包判据/门禁/时段/桥选择一律不变，仅把「发出即算成功」升级为
+    //   「回查真实 SLEEPY 状态才算成功」（吸收 Ran 4.2.4 更强口径），具体确认在
+    //   afHandleSleepVerify61 / afHandleChickenSleepResult61。历史教训(5.1.23~27 回包被挡导致
+    //   明明真睡却报没睡)用「7 秒超时不谎报、不占名额、60 秒冷却+3 次/天上限」规避，不锁死重试。
+    // v6.4.9: 全局总开关 + 任务总闸两道门禁（与4组领奖timer/12项日常任务同口径）。
     if (![AntForestManager sharedInstance].enableGlobalAutomation) { afSleepSkip61(@"全局自动化总开关关闭"); return; }
     if (![AntForestManager sharedInstance].enableDailyTasks) { afSleepSkip61(@"任务总闸关闭"); return; }
     if (!self.enableAutoManor) { afSleepSkip61(@"蚂蚁庄园开关关闭"); return; }
@@ -2371,9 +2418,14 @@ static void afSleepSkip61(NSString *why) {
     if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
     NSString *day518 = afSleepDate61();
     NSString *dk518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518]);
-    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡，静默跳过发包
+    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已睡（经状态确认），静默跳过发包
         return;
     }
+    // v6.5.83: 60 秒发包冷却 + 3 次/天失败上限 + 本次待确认时不重发，防整晚高频刷包/风控
+    NSTimeInterval nowAttempt683 = [[NSDate date] timeIntervalSince1970];
+    if (sSleepVerifyPending683 || (nowAttempt683 - sSleepLastAttempt683 < 60.0)) return;
+    NSString *failCntKey683 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleepVerifyFail527_%@", day518]);
+    if ([NSUserDefaults.standardUserDefaults integerForKey:failCntKey683] >= 3) return;
 
     // v6.5.15: 小鸡确实在家才发睡觉包——读回包缓存的 animalInteractStatus（UID+5分钟时效）。
     //   明确外出(HIRE/STEALING/...) → 跳过本轮、不占当日名额（今晚召回后仍可再试）；
@@ -2417,6 +2469,19 @@ static void afSleepSkip61(NSString *why) {
     [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：开始（%@，groupId=%@）", (family518 ? @"亲密家庭" : @"个人小屋"), (gid518.length ? gid518 : @"-")]];
     [self safeFlushBridge:b518 message:qa518 url:url518];
 
+    // v6.5.83: 吸收 Ran「真睡着才置名额+报成功」口径——发包参数/桥/门禁/时段一律不变，
+    //   仅把 5.1.22「发出即占名额+立即报🛌已睡」改为「发包后回查真实 SLEEPY 状态再定成功」。
+    //   发包前先记本次上下文（dk518/family/uid），供 sleep 回包与状态回查回调用。
+    sSleepCtxKey683 = [dk518 copy];
+    sSleepCtxFamily683 = family518;
+    sSleepCtxUid683 = [uid518 copy];
+    sSleepCtxBridgeMode683 = family518 ? @"family" : @"personal";
+    sSleepCtxDay683 = [day518 copy];
+    sSleepVerifyPending683 = YES;
+    sSleepLastAttempt683 = [[NSDate date] timeIntervalSince1970];
+    NSString *verifyBridgeUrl683 = url518;
+    PSDJsBridge *verifyBridge683 = b518;
+
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         __strong typeof(weakSelf) self2 = weakSelf; if (!self2) return;
@@ -2425,10 +2490,23 @@ static void afSleepSkip61(NSString *why) {
             : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
         NSString *a518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]", args518, ts518, [AntForestManager getNumberRandom:12]];
         [self2 safeFlushBridge:b518 message:a518 url:url518];
-        // 5.1.22 核心: 发出即占当日名额 + 立即报已睡（不再等 4s 回包/端到端验证）。
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk518];
-        [NSUserDefaults.standardUserDefaults synchronize];
-        [self2 recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡睡觉🛌%@（已发包）", family518 ? @"·亲密家庭" : @"·个人小屋"]];
+        // 不再发出即报成功；发一条中性"已发包待确认"，真睡由回包/状态回查确认。
+        [self2 recordStage:[NSString stringWithFormat:@"小鸡睡觉：%@ 已发送 sleep 请求，等待服务端状态确认", family518 ? @"·亲密家庭" : @"·个人小屋"]];
+    });
+    // 1.6 秒后回查 queryLoveCabin（callbackId rpc_manor_sleepv683_）：以 countDown/hasSleepToday/sleepStatus 真值判成功
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self2 = weakSelf; if (!self2 || !sSleepVerifyPending683) return;
+        NSString *tsv = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
+        NSString *qv = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepv683_%@.%@\"}]", uid518, tsv, [AntForestManager getNumberRandom:12]];
+        [self2 safeFlushBridge:verifyBridge683 message:qv url:verifyBridgeUrl683];
+    });
+    // 7 秒超时兜底：桥/容器收不到状态回包时，不谎报已睡、不占当日名额（允许后续进庄园重试），
+    //   仅用 60 秒重试冷却防首页每 2 秒狂发；对齐 v5.1.54「无回包不计失败、限次反而害人」。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(7.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self2 = weakSelf; if (!self2 || !sSleepVerifyPending683) return;
+        sSleepVerifyPending683 = NO;
+        afSleepDecision61(@"小鸡睡觉", @"未确认", @"7秒未取到服务端状态回包");
+        [self2 recordStage:@"小鸡睡觉：已发包但 7 秒未取到服务端状态，暂不判定已睡（以游戏内为准，稍后重试）"];
     });
 }
 
@@ -2458,21 +2536,64 @@ static void afSleepSkip61(NSString *why) {
     // v6.0.9: 简单模式已无"家庭升级失败回退"链路，保留空实现防止旧调用悬空。
 }
 
+// v6.5.83: queryLoveCabin 状态回查回包（callbackId rpc_manor_sleepv683_）——
+//   吸收 Ran「真睡着才置名额+报成功」：以 countDown/hasSleepToday/sleepStatus 真值判成功；
+//   明确未睡着则放开当日名额允许当晚重试（限 3 次/天+60 秒冷却，防整晚硬刷/风控）。
 - (void)afHandleSleepVerify61:(NSDictionary *)raw {
-    // v6.0.9: 简单模式不做端到端状态验证（5.1.22 行为）。保留签名，避免回包路由悬空调用。
+    if (!sSleepVerifyPending683) return; // 非本次发包的状态回查
+    sSleepVerifyPending683 = NO;
+    NSMutableDictionary *st683 = [NSMutableDictionary dictionary];
+    BOOL asleep683 = afSleepAsleepByState683(raw, st683);
+    NSString *cd683 = st683[@"countDown"] ?: @"";
+    NSString *hs683 = st683[@"hasSleepToday"] ?: @"";
+    NSString *st683v = st683[@"sleepStatus"] ?: @"";
+    NSUserDefaults *ud683 = NSUserDefaults.standardUserDefaults;
+    NSString *day683 = sSleepCtxDay683.length ? sSleepCtxDay683 : afSleepDate61();
+    NSString *key683 = sSleepCtxKey683.length ? sSleepCtxKey683
+        : afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day683]);
+    if (asleep683) {
+        // 真睡着：置当日名额、报🛌已确认（吸收 Ran 口径，不谎报）
+        [ud683 setBool:YES forKey:key683];
+        [ud683 synchronize];
+        afSleepDecision61(@"小鸡睡觉", @"完成", @"服务端状态确认 countDown/hasSleepToday/sleepStatus");
+        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡睡觉🛌%@（已确认睡着 countDown=%@ hasSleepToday=%@ sleepStatus=%@）",
+            (sSleepCtxFamily683 ? @"·亲密家庭" : @"·个人小屋"), (cd683.length ? cd683 : @"-"), (hs683.length ? hs683 : @"-"), (st683v.length ? st683v : @"-")]];
+    } else {
+        // 受理但状态未生效：不占当日名额，放开今晚重试，限 3 次/天防刷屏
+        NSString *cntKey683 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleepVerifyFail527_%@", day683]);
+        NSInteger failN683 = [ud683 integerForKey:cntKey683] + 1;
+        [ud683 setInteger:failN683 forKey:cntKey683];
+        [ud683 setBool:NO forKey:key683];
+        [ud683 synchronize];
+        afSleepDecision61(@"小鸡睡觉", @"失败", @"sleep 受理但状态未生效");
+        [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：sleep 已发包但服务端状态未生效（今日第 %ld 次，%@；countDown=%@ hasSleepToday=%@ sleepStatus=%@）",
+            (long)failN683, (failN683 <= 3 ? @"今晚继续重试" : @"达上限不再重试"),
+            (cd683.length ? cd683 : @"-"), (hs683.length ? hs683 : @"-"), (st683v.length ? st683v : @"-")]];
+    }
 }
 
+// v6.5.83: sleep 发包直接回包（callbackId rpc_manor_sleepdo518_）——
+//   保留成功/失败记录；失败明确时立刻放开重试（不等 7 秒超时），成功则仍以状态回查为准。
 - (void)afHandleChickenSleepResult61:(NSDictionary *)raw {
-    // v6.0.9: 简单模式——发出即算成功，不再根据回包推翻/重发。仅记录一条成功回包日志，不改当日额度。
     if (![raw isKindOfClass:NSDictionary.class]) return;
     NSDictionary *d522 = [raw[@"resData"] isKindOfClass:NSDictionary.class] ? raw[@"resData"] : raw;
     BOOL ok522 = [d522[@"success"] respondsToSelector:@selector(boolValue)] ? [d522[@"success"] boolValue] : NO;
     NSString *rc522 = [NSString stringWithFormat:@"%@", d522[@"resultCode"] ?: (d522[@"resCode"] ?: @"")];
     if ([rc522 isEqualToString:@"100"] || [rc522 isEqualToString:@"SUCCESS"] || [rc522 isEqualToString:@"0000"]) ok522 = YES;
+    NSString *msg522 = [NSString stringWithFormat:@"%@", d522[@"resultDesc"] ?: (d522[@"memo"] ?: (d522[@"resultMsg"] ?: @""))];
     if (ok522) {
-        [self recordStage:@"小鸡睡觉：sleep 回包成功（🛌已确认）"];
+        [self recordStage:@"小鸡睡觉：sleep 回包受理成功，等待状态回查确认是否真睡着"];
     } else {
-        [self recordStage:@"小鸡睡觉：sleep 回包未明确成功，以游戏内实际状态为准（简单模式不再自动重发）"];
+        // 明确失败：不占名额，交给后续重试（60 秒冷却 + 3 次/天由发包/验证侧控制）
+        sSleepVerifyPending683 = NO;
+        NSUserDefaults *ud683 = NSUserDefaults.standardUserDefaults;
+        NSString *day683 = sSleepCtxDay683.length ? sSleepCtxDay683 : afSleepDate61();
+        NSString *key683 = sSleepCtxKey683.length ? sSleepCtxKey683
+            : afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day683]);
+        [ud683 setBool:NO forKey:key683];
+        [ud683 synchronize];
+        afSleepDecision61(@"小鸡睡觉", @"失败", (msg522.length ? msg522 : @"sleep 回包非成功"));
+        [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：sleep 回包失败（%@），未占当日名额，稍后重试", (msg522.length ? msg522 : @"未知")]];
     }
 }
 
@@ -4841,6 +4962,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【小鸡睡觉回包校验（吸收 Ran 真睡着口径）】v6.5.83：核对 Ran 4.2.4「亲密家庭·家庭睡觉」后确认其更强点在于回包校验（callback 判 memo/resultMsg、真睡才报「已在家庭睡觉」），但其依赖串场引擎打开庄园页 H5 容器内注入 JS 且须开通亲密家庭拿 groupId，本机账号 groupId=- 且无串场引擎，1:1 整体搬入无法确认生效（v6.5.74→77 已真机证伪）。故保留本机个人小屋直发通道（兼容当前账号），只吸收 Ran「真睡着才置名额+报成功」口径：发 sleep 包后 1.6 秒回查 queryLoveCabin（rpc_manor_sleepv683_），以 countDown/hasSleepToday/sleepStatus 真值判真睡才置当日名额并报「已确认睡着」；明确失败或受理但状态未生效则不占名额、允许当晚重试（60 秒冷却+3 次/天上限防刷），7 秒无状态回包不谎报已睡也不锁死重试；新增 afManorOwnFeedStatus6513/afManorSleepPauseByRealSLEEPY6513 只读快照，暂停投喂日志区分「SLEEPY 真值」与「睡眠时段兜底」不再写死 SLEEPY；睡觉确认回包路由提到 isManor 分支外规避 v5.1.23~27 回包被挡老坑。发包判据/参数/桥/门禁/时段/风控零改动，纯成功判据与日志口径增强。",
                 @"【新村问答题库+检查更新改指自有仓库+两处日志收敛】v6.5.82：①【新村职业小知识问答题库】原版/知遥均无条件取 opts.firstObject（如「智能制造工程技术人员的主要工作是」误选「传统手工生产」），现内置 356 条公开题库（题干归一化精确+最长子串匹配正确答案，答案必须在服务端 options 中才采用，命中标注「题库匹配」，未命中回退首项），纯选项选择增强，不改发包/领奖/风控。②【检查更新指向自有仓库】v6.5.77 1:1 移植时基线写死知遥 3.4.5、API 指向 linjianyi1998/AntForest-ZhiYao，装上会弹「发现新版本 v3.5.1」且「前往下载」下载知遥原版；现仅把 AF_PLUGIN_VERSION/AF_GITHUB_LATEST_RELEASE_API/AF_GITHUB_RELEASES_PAGE 与设置行文案改指 omega111112/AntForestPort（基线 6.5.82，afIsVersionNewer 兼容 v 前缀），纯展示/联网检查不改任何判据。③【AI摸鱼暂停日志节流】v6.5.75 空转保护生效后「连续 4 次无奖励回包暂停 15 分钟」仍每分钟重刷，现给该日志加 900 秒节流（冷却状态照旧置位）。④【巡护/赠能日志收敛】wateringBubbles「发现赠能/巡护能量并自动收取」按 enableAutoCollect 收敛，与 v6.5.78 好友气泡口径一致，开关关时不再打误导日志、也不再空排队（collectBubbles 入口本就有该门禁），开关开时日志与派发照旧。所有发包/成功/门禁/去重/风控零改动。",
                 @"【日常任务状态面板点击即进（参照知遥）】v6.5.81：知遥原版右上角「日常任务 <状态>」按钮点击即进日常任务状态面板（长按也可），本地 v6.5.68 删掉顶栏按钮后只剩长按右上角实时进度才可进入，操作偏繁琐。现参照知遥给右上角实时进度 routineHit5656 补 UITapGestureRecognizer 点击手势 → routineProgressTapped: → showDailyTaskStatusFromLog641，点一下即打开 AFDailyTaskStatusPanel；保留原长按手势向后兼容（长按识别自动取消点击，不重复弹出）。纯交互入口，顶栏布局/薛版实时进度文案/面板 UI 与所有发包/成功/门禁/去重/风控零改动。",
                 @"【修复任务已完成却显示进度x/y】v6.5.80：定位「任务跑完但日常任务状态栏仍显示 20/29、11/12」根因——进度字典按任务条数实时写，遇到「已完成 a/b 项，其余 c 项需手动交互已跳过」时 done 恒<total，而 makeItem 一旦 total>0 就直接按 done/total 返回 partial、跳过完成词组与完成集合；但本地薛版单一完成集合 afDailyDoneKey6518 早已用 v6.5.75 判据(a>0 且 a+c>=b)把「可自动项全做完、仅剩手动跳过」正确置 #full（右上角实时进度读它所以显示✓），两套记账口径打架才是「对不上」真身。现仅在 makeItem 进度分支补查同份 #full 完成集合（新增 afFullKwForDailyModKey 映射，快照开头先 afBackfillRoutineModuleDoneFromLogs 回填），已置 #full 即返回 ✓ 不再降级为 x/y；知遥美化 UI、四态配色、六字段骨架、15 项与所有发包/成功/门禁/去重/风控零改动，纯展示判定。",
@@ -11695,14 +11817,8 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                     [sig61 containsString:@"enterFamily"] || [sig61 containsString:@"queryFamilyInfo"]) {
                     [manager afCacheChickenSleep61:dict];
                 }
-                // sleep 发包回包 → 触发端到端状态验证
-                if ([cb61 containsString:@"rpc_manor_sleepdo518_"]) {
-                    [manager afHandleChickenSleepResult61:dict];
-                }
-                // 状态验证回包（queryLoveCabin 回查）→ 只有它确认才报"已睡"
-                if ([cb61 containsString:@"rpc_manor_sleepv527_"]) {
-                    [manager afHandleSleepVerify61:dict];
-                }
+                // v6.5.83: sleep 发包回包与状态回查回包已统一提到 isManor 分支外路由（见下方 @try 块），
+                //   避免森林首页发包时回包被 isManor 门禁挡掉导致确认不执行；此处不再重复处理。
             }
         }
         BOOL isVillage = (ctrlUrl && [AntForestManager isVillageURL:ctrlUrl]) || [AntForestManager isVillageResponse:value];
@@ -11815,6 +11931,17 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
         }
     }
     @try {
+        // v6.5.83: 小鸡睡觉确认回包单独在 isManor 分支外路由——规避 v5.1.23~27
+        //   「森林首页发包时回包被 isManor/isForest 门禁挡掉、确认逻辑不执行」的老坑，
+        //   确保 sleep 发包回包与状态回查回包无论落在哪个上下文都能触发真值确认。
+        if (afSleepOn61() && [dict isKindOfClass:NSDictionary.class]) {
+            NSString *sleepCb683 = [NSString stringWithFormat:@"%@", dict[@"callbackId"] ?: (dict[@"responseId"] ?: @"")];
+            if ([sleepCb683 containsString:@"rpc_manor_sleepdo518_"]) {
+                [manager afHandleChickenSleepResult61:dict];
+            } else if ([sleepCb683 containsString:@"rpc_manor_sleepv683_"] || [sleepCb683 containsString:@"rpc_manor_sleepv527_"]) {
+                [manager afHandleSleepVerify61:dict];
+            }
+        }
         if (!isManor) {
             [manager matchFriendIdAndBubbles:value];
         }
