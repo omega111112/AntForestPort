@@ -17892,14 +17892,19 @@ static NSString *sAFLogLoadedScope6545 = nil;
                     
                     //可收取直接收取
                     if([[bubble objectForKey:@"collectStatus"] isEqualToString:@"AVAILABLE"] && bUserId.length && bid.length){
-                        [bidArr addObject:bid];
-                        NSString *friendName = [self friendDisplayNameForUser:bUserId];
-                        NSString *targetDesc = [bUserId isEqualToString:self.myUserId] ? @"自己" : [NSString stringWithFormat:@"好友“%@”", friendName];
-                        [self recordStage:[NSString stringWithFormat:@"收取%@的能量球（%@g）", targetDesc, remainEnergy]];
-                        dispatch_async(globalSerialQueueCollect, ^{
-                            [[AntForestManager sharedInstance] collectBubbles:bUserId bubblesId:bid];
-                        });
-                        
+                        BOOL isOwnBubble = [bUserId isEqualToString:self.myUserId];
+                        // v6.5.78: 偷取能量开关关闭时，不为好友气泡打「收取好友能量球」误导日志、也不再排队调用
+                        //   collectBubbles（其入口本来就会因 enableAutoCollect=关静默 return）；
+                        //   保留 v6.4.5/v3.5.0 三开关解耦，本人收自己与日常任务回包照常放行，不动任何发包/成功判据。
+                        if (isOwnBubble || self.enableAutoCollect) {
+                            [bidArr addObject:bid];
+                            NSString *friendName = [self friendDisplayNameForUser:bUserId];
+                            NSString *targetDesc = isOwnBubble ? @"自己" : [NSString stringWithFormat:@"好友“%@”", friendName];
+                            [self recordStage:[NSString stringWithFormat:@"收取%@的能量球（%@g）", targetDesc, remainEnergy]];
+                            dispatch_async(globalSerialQueueCollect, ^{
+                                [[AntForestManager sharedInstance] collectBubbles:bUserId bubblesId:bid];
+                            });
+                        }
                     }
                     if([[bubble objectForKey:@"collectStatus"] isEqualToString:@"INSUFFICIENT"]){
                         // 能量不足只记录调试日志，避免在主日志面板中刷屏
@@ -17918,8 +17923,8 @@ static NSString *sAFLogLoadedScope6545 = nil;
                         // 等待能量球入库只进系统日志，避免每颗气泡挤爆用户面板
                         NSLog(@"[AntForestPort] 等待能量球入库: %@, %@g, %@", [self friendDisplayNameForUser:bUserId], remainEnergy, bid);
                     }
-                    //可帮助直接帮助
-                    if([[bubble objectForKey:@"canHelpCollect"] isEqualToNumber:@1]){
+                    //可帮助直接帮助（v6.5.78: 同样受偷取开关约束，避免关开关后仍刷「帮助好友收取能量球」误导日志）
+                    if([[bubble objectForKey:@"canHelpCollect"] isEqualToNumber:@1] && ([bUserId isEqualToString:self.myUserId] || self.enableAutoCollect)){
                         NSString *friendName = [self friendDisplayNameForUser:bUserId];
                         NSString *targetDesc = [bUserId isEqualToString:self.myUserId] ? @"自己" : [NSString stringWithFormat:@"好友“%@”", friendName];
                         [self recordStage:[NSString stringWithFormat:@"帮助%@收取能量球（%@g）", targetDesc, remainEnergy]];

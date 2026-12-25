@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.77"
+#define AF_VERSION_TAG  @"v6.5.78"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4841,6 +4841,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【修复检查更新闪退+偷取关时好友能量误导日志】v6.5.78：①修复点击设置页「检查更新」闪退——v6.5.77 移植时误将 checkPluginUpdates 放进 AntForestLogPanel，而按钮属于 AntForestSettingsPanel，点击触发 unrecognized selector；按知遥原版移回 AntForestSettingsPanel，方法体零改动。②修复关闭「偷取能量」后日志仍刷「收取好友…能量球/帮助好友收取能量球」误导日志——v6.4.5/v3.5.0 三开关解耦让 enableDailyTasks(日常任务总闸)放行回包，虽 collectBubbles 入口 enableAutoCollect 门禁已静默拦住发包，但回包段无条件记录日志；现对非本人气泡按 enableAutoCollect 收敛日志与派发，本人收自己与日常任务回包解耦照旧、所有发包/成功/风控判据零改动。",
                 @"【收口移除三项无效功能 + 1:1 移植知遥 v3.4.5 检查更新】v6.5.77：①【C 方向收口移除三项】按用户选定 C 完整移除，14:43 真机日志证明注入目标为森林首页 H5，对 enterFamily/feedFriendAnimal/familyEatTogether/queryOptionalPlay 无 RPC 路由、callback 不触发，不串场则三项不可能生效；彻底移除 v6.5.74 引入的「小鸡睡觉加叫醒+自定义时间、亲密家庭帮喂+请客、小鸡乐园+乐园签到」设置行/开关/时间面板/300秒触发时钟/发包脚本/执行器，恢复原有小鸡睡觉极简模式（每晚20:00~次日07:59）与暂停投喂兜底判据，不再每轮空跑刷「完成0·无明细」误导日志；v6.5.74 保护地巡护总闸漏网日志修复、v6.5.75 AI摸鱼空转与看板完成态修复、v6.5.76 无纸化满额来源说明与默认日志上限 300 全部保留，所有现有成功功能判据/发包判据/门禁/去重/风控零改动。②【1:1 移植知遥 v3.4.5 插件更新信息】按用户要求覆盖此前「自动检查更新 API 不用」，逐字移植 AntForestManager 的 currentPluginVersion / checkForUpdatesManual:completion: / afIsVersionNewer（GitHub Releases API linjianyi1998/AntForest-ZhiYao/releases/latest、6小时静默节流、版本号比较、arm64e/universal 资产选择），PortEntry 设置页「检查更新」行 + 手动弹窗（前往下载/复制链接/稍后）+ 主面板打开时 6 小时静默检查与发现新版本弹窗（前往下载/忽略此版本）；基线与 API 指向知遥仓库，仅展示/联网检查，不触碰任何发包与风控。",
                 @"【无纸化满额来源说明+默认日志上限提升】v6.5.76：不动无纸化运行判据/发包/记账/风控，仅补强日志可见性。①满额早退来源说明：11:28 日志「免费书54本随机挑第34本」1秒后即弹「今日已满额150/150g（服务端已打满，无需再读）」、没有中间过程——根因是首章查询 /user/forestPro 时服务端进度本就已是 150/150，本轮一章都没上报就直接 markDone 收口（150g 来自更早轮次或手动阅读）；本版在首章即满额且本轮 gained==0 时补一行「本轮首章查询即满额，能量来自服务端既有进度，本轮未上报章节（非刚读满）」，保留原「今日已满额」文案供 v6.5.54 完成标志匹配。②默认日志上限 200→300：未手动设过 logRetentionLimit 的用户默认保留 300 条（picker 已有 300 档位，已自定义者不受影响），减少 AI 摸鱼等高频模块刷屏把无纸化逐章「+Ng」进度行挤出日志。所有成功功能判据、发包判据、风控与去重零改动。",
                 @"【三项发包与计时优化+AI摸鱼空转/看板完成态修复】v6.5.75：按真机日志逐项定位并最优修复，不改任何成功功能判据/门禁/去重/风控。①【亲密家庭三项「完成0·无明细」修复】11:03:50 三项同秒注入、11:04:04 同时「完成0·无明细」：根因两处——(a) 复用 AFDonateScript61 时固定带 appName:'antfarm' 跨容器参数，而 enterFamily/feedFriendAnimal/familyEatTogether/queryOptionalPlay/antfarm.sign 均是森林首页 H5 容器内直发（Ran 4.2.4 R() 不带 appName），首包回包进不了 callback、队列停在首包；(b) 三个同相位 300s NSTimer 每 5 分钟同秒齐发三段脚本。本版三项去掉 appName:AFAPP 对齐 Ran 口径，并改单一时钟源 0/6/12 秒串行错峰。②【AI摸鱼空转60次修复】11:13–11:15 空摸 60 次且后台未成功：根因解救回包判据过宽（8 秒内任意带 success 的 homepage/touchfish 回包都误判成「解救成功」，反复清零耗尽冷却、狂刷「重新拉取」），叠加连摸只看 60 次上限、不认真实收益。本版收紧 isPendingAIFishRescueResp 只认明确 rescueFish/RPC callbackId，并新增连续 4 次无奖励回包即停、冷却 15 分钟的空转保护。③【日常任务状态已完成不显示✓修复】v6.5.60 把所有带「其余 N 项需手动交互已跳过」的汇总一刀切不置 #full，导致「已完成 30/38、其余 8 项需手动」这类自动项已全做完的模块显示「部分」而非 ✓；本版改为精确判据 a>0 且 a+c>=b 才算完成（0/N 全跳过仍不置，保住 v6.5.60 的 0/4 误报修复），同步更新纠偏口径。",
@@ -6176,6 +6177,38 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [weakSelf.view setNeedsLayout];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
+}
+
+// v6.5.77: 1:1 移植知遥 v3.4.5 checkPluginUpdates（手动「检查更新」弹窗）
+- (void)checkPluginUpdates {
+    afShowToast(@"正在检查更新...");
+    __weak typeof(self) weakSelf = self;
+    [[AntForestManager sharedInstance] checkForUpdatesManual:YES completion:^(BOOL hasUpdate, NSString *latestVersion, NSString *releaseNotes, NSString *downloadUrl, NSString *errorMessage) {
+        typeof(self) strongSelf = weakSelf;
+        if (!strongSelf) return;
+        if (errorMessage.length) {
+            afShowToast([NSString stringWithFormat:@"检查更新失败：%@", errorMessage]);
+            return;
+        }
+        if (!hasUpdate) {
+            afShowToast([NSString stringWithFormat:@"当前已是最新版本 v%@", [[AntForestManager sharedInstance] currentPluginVersion]]);
+            return;
+        }
+        NSString *msg = releaseNotes.length ? (releaseNotes.length > 320 ? [[releaseNotes substringToIndex:320] stringByAppendingString:@"..."] : releaseNotes) : @"发现新版本可用，前往 GitHub Releases 下载最新 dylib。";
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"发现新版本 %@", latestVersion ?: @""] message:msg preferredStyle:UIAlertControllerStyleAlert];
+        if (downloadUrl.length) {
+            [alert addAction:[UIAlertAction actionWithTitle:@"前往下载" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                NSURL *u = [NSURL URLWithString:downloadUrl];
+                if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"复制链接" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                [UIPasteboard generalPasteboard].string = downloadUrl;
+                afShowToast(@"已复制下载链接");
+            }]];
+        }
+        [alert addAction:[UIAlertAction actionWithTitle:@"稍后" style:UIAlertActionStyleCancel handler:nil]];
+        [strongSelf presentViewController:alert animated:YES completion:nil];
+    }];
 }
 
 - (void)showLogRetentionPicker {
@@ -7680,38 +7713,6 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         sheet.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
     }
     [self presentViewController:sheet animated:YES completion:nil];
-}
-
-// v6.5.77: 1:1 移植知遥 v3.4.5 checkPluginUpdates（手动「检查更新」弹窗）
-- (void)checkPluginUpdates {
-    afShowToast(@"正在检查更新...");
-    __weak typeof(self) weakSelf = self;
-    [[AntForestManager sharedInstance] checkForUpdatesManual:YES completion:^(BOOL hasUpdate, NSString *latestVersion, NSString *releaseNotes, NSString *downloadUrl, NSString *errorMessage) {
-        typeof(self) strongSelf = weakSelf;
-        if (!strongSelf) return;
-        if (errorMessage.length) {
-            afShowToast([NSString stringWithFormat:@"检查更新失败：%@", errorMessage]);
-            return;
-        }
-        if (!hasUpdate) {
-            afShowToast([NSString stringWithFormat:@"当前已是最新版本 v%@", [[AntForestManager sharedInstance] currentPluginVersion]]);
-            return;
-        }
-        NSString *msg = releaseNotes.length ? (releaseNotes.length > 320 ? [[releaseNotes substringToIndex:320] stringByAppendingString:@"..."] : releaseNotes) : @"发现新版本可用，前往 GitHub Releases 下载最新 dylib。";
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"发现新版本 %@", latestVersion ?: @""] message:msg preferredStyle:UIAlertControllerStyleAlert];
-        if (downloadUrl.length) {
-            [alert addAction:[UIAlertAction actionWithTitle:@"前往下载" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-                NSURL *u = [NSURL URLWithString:downloadUrl];
-                if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
-            }]];
-            [alert addAction:[UIAlertAction actionWithTitle:@"复制链接" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-                [UIPasteboard generalPasteboard].string = downloadUrl;
-                afShowToast(@"已复制下载链接");
-            }]];
-        }
-        [alert addAction:[UIAlertAction actionWithTitle:@"稍后" style:UIAlertActionStyleCancel handler:nil]];
-        [strongSelf presentViewController:alert animated:YES completion:nil];
-    }];
 }
 
 - (void)showLogRetentionPicker {
