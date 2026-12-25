@@ -209,6 +209,22 @@ static void afRecordDailyModuleProgress6550(NSString *moduleKey, NSInteger done,
 // v6.5.43: 15 项「全部完成」精确日志标志（对齐薛宇航 3.3.2 四态看板 ✓/部分/待跑/关闭）。
 //   每项 @[runKw, donePhrase...]，命中任一 donePhrase 才在旁路标记里追加 [kw#full]=YES。
 //   纯展示记账：日志正文零改动、不发包、不改任何调度/发包判据与风控。
+// v6.5.80: 知遥美化面板 modKey -> 薛版单一完成集合 kw 映射，用于进度字典 done<total 时补查 #full，
+//   使「可自动项全做完、仅剩手动交互已跳过」与右上角实时进度口径一致（纯展示、零发包）。
+static NSString *afFullKwForDailyModKey(NSString *modKey) {
+    static NSDictionary *map = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        map = @{
+            @"RAIN": @"能量雨", @"EARN": @"打地鼠", @"ECOLIFE": @"光盘",
+            @"MANOR": @"蚂蚁庄园", @"GOLDENBEAN": @"金豆", @"FARM": @"芭芭农场",
+            @"REWARD": @"领奖励", @"MONOPOLY": @"保护地", @"OCEAN": @"海洋",
+            @"AIFISH": @"摸鱼", @"DODO": @"物种", @"VILLAGE": @"蚂蚁新村",
+            @"BOOKREAD": @"无纸化阅读"
+        };
+    });
+    return map[modKey];
+}
 static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
     static NSArray *p = nil;
     static dispatch_once_t onceToken;
@@ -18290,6 +18306,9 @@ static NSString *sAFLogLoadedScope6545 = nil;
         mdf.dateFormat = @"MM-dd";
         todayMD = [mdf stringFromDate:[NSDate date]];
     }
+    // v6.5.80: 复用薛版单一完成集合（从当天日志回填），与右上角实时进度同源，纯展示、零发包。
+    afBackfillRoutineModuleDoneFromLogs();
+    NSDictionary<NSString *, NSNumber *> *doneFullMap = [self afDailyDoneMap6518ForDay:dayFull] ?: @{};
     NSDictionary *progressCopy = [self afDailyModuleProgress6550ForDay:dayFull] ?: @{};
     NSSet<NSString *> *completedCopy = nil;
     NSArray *logsCopy = nil;
@@ -18334,6 +18353,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
                 if (done >= total) {
                     return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
                 }
+                // v6.5.80: 进度字典按任务条数写，出现「已完成 a/b 项，其余 c 项需手动交互已跳过」时
+                //   done 恒 < total；若薛版 #full 已完成集合已置位（v6.5.75 判据 a>0 且 a+c>=b，
+                //   可自动项全做完），则不降级为 partial，直接判 ✓，与右上角实时进度口径统一。
+                NSString *fullKw = afFullKwForDailyModKey(modKey);
+                if (fullKw.length && [doneFullMap[[fullKw stringByAppendingString:@"#full"]] boolValue]) {
+                    return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
+                }
                 return @{@"name": name, @"state": @"partial", @"text": [NSString stringWithFormat:@"%@ %ld/%ld", name, (long)done, (long)total]};
             }
         }
@@ -18351,6 +18377,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
     };
 
     // v6.5.79: 前 12 项 doneLogs 逐字对齐知遥 v3.5.1 dailyTaskStatusSnapshot；保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID 隔离进度源
+    // v6.5.80: makeItem 进度分支补查薛版 #full 完成集合，消除「已完成却显示 x/y」的进度降级
     NSArray<NSDictionary *> *items = @[
         makeItem(@"能量雨", @"RAIN", self.enableAutoRain, @[@"能量雨：后台自动满分收取成功", @"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次", @"能量雨：今日"], @[], NO),
         makeItem(@"打地鼠", @"EARN", self.enableAutoEarn, @[@"打地鼠：后台 6 秒拼手速结算成功", @"打地鼠：后台 6 秒拼手速本轮已结束", @"打地鼠：今日暂无可用场次", @"打地鼠：今日"], @[], NO),

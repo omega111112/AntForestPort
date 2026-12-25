@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.79"
+#define AF_VERSION_TAG  @"v6.5.80"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4841,6 +4841,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【修复任务已完成却显示进度x/y】v6.5.80：定位「任务跑完但日常任务状态栏仍显示 20/29、11/12」根因——进度字典按任务条数实时写，遇到「已完成 a/b 项，其余 c 项需手动交互已跳过」时 done 恒<total，而 makeItem 一旦 total>0 就直接按 done/total 返回 partial、跳过完成词组与完成集合；但本地薛版单一完成集合 afDailyDoneKey6518 早已用 v6.5.75 判据(a>0 且 a+c>=b)把「可自动项全做完、仅剩手动跳过」正确置 #full（右上角实时进度读它所以显示✓），两套记账口径打架才是「对不上」真身。现仅在 makeItem 进度分支补查同份 #full 完成集合（新增 afFullKwForDailyModKey 映射，快照开头先 afBackfillRoutineModuleDoneFromLogs 回填），已置 #full 即返回 ✓ 不再降级为 x/y；知遥美化 UI、四态配色、六字段骨架、15 项与所有发包/成功/门禁/去重/风控零改动，纯展示判定。",
                 @"【日常任务状态判定逐字对齐知遥 v3.5.1】v6.5.79：严格逐行核对 dailyTaskStatusSnapshot，确认 UI 美化/四态配色/六字段骨架/completedTokens/modKey/已完N 与知遥 v3.5.1 全部一致，唯一实质偏差是前 12 项 doneLogs 完成词组仍停留在本地 v6.5.43 的窄精确短语（如「蚂蚁庄园：当前有效饲料任务已全部完成」「金豆夺宝：当前有效支金豆任务已全部完成」「光盘行动：今日已完成光盘打卡」），导致同一轮跑完知遥判 ✓、本地判待跑/已完N。现按用户选定「保留 15 项 + 判定对齐知遥」把前 12 项 doneLogs 逐字对齐知遥 v3.5.1 宽泛词+后台完成词（能量雨/打地鼠/光盘/庄园/金豆/农场/海洋/摸鱼/新村），保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID+日期隔离进度源；logDoneToday 日期前缀保留本地已修正的 yyyy-MM-dd（知遥 MM-dd 对 yyyy-MM-dd HH:mm:ss 日志行恒不命中，不跟随其笔误）。纯展示判定口径，零发包、不改任何成功判据/门禁/去重/风控。",
                 @"【修复检查更新闪退+偷取关时好友能量误导日志】v6.5.78：①修复点击设置页「检查更新」闪退——v6.5.77 移植时误将 checkPluginUpdates 放进 AntForestLogPanel，而按钮属于 AntForestSettingsPanel，点击触发 unrecognized selector；按知遥原版移回 AntForestSettingsPanel，方法体零改动。②修复关闭「偷取能量」后日志仍刷「收取好友…能量球/帮助好友收取能量球」误导日志——v6.4.5/v3.5.0 三开关解耦让 enableDailyTasks(日常任务总闸)放行回包，虽 collectBubbles 入口 enableAutoCollect 门禁已静默拦住发包，但回包段无条件记录日志；现对非本人气泡按 enableAutoCollect 收敛日志与派发，本人收自己与日常任务回包解耦照旧、所有发包/成功/风控判据零改动。",
                 @"【收口移除三项无效功能 + 1:1 移植知遥 v3.4.5 检查更新】v6.5.77：①【C 方向收口移除三项】按用户选定 C 完整移除，14:43 真机日志证明注入目标为森林首页 H5，对 enterFamily/feedFriendAnimal/familyEatTogether/queryOptionalPlay 无 RPC 路由、callback 不触发，不串场则三项不可能生效；彻底移除 v6.5.74 引入的「小鸡睡觉加叫醒+自定义时间、亲密家庭帮喂+请客、小鸡乐园+乐园签到」设置行/开关/时间面板/300秒触发时钟/发包脚本/执行器，恢复原有小鸡睡觉极简模式（每晚20:00~次日07:59）与暂停投喂兜底判据，不再每轮空跑刷「完成0·无明细」误导日志；v6.5.74 保护地巡护总闸漏网日志修复、v6.5.75 AI摸鱼空转与看板完成态修复、v6.5.76 无纸化满额来源说明与默认日志上限 300 全部保留，所有现有成功功能判据/发包判据/门禁/去重/风控零改动。②【1:1 移植知遥 v3.4.5 插件更新信息】按用户要求覆盖此前「自动检查更新 API 不用」，逐字移植 AntForestManager 的 currentPluginVersion / checkForUpdatesManual:completion: / afIsVersionNewer（GitHub Releases API linjianyi1998/AntForest-ZhiYao/releases/latest、6小时静默节流、版本号比较、arm64e/universal 资产选择），PortEntry 设置页「检查更新」行 + 手动弹窗（前往下载/复制链接/稍后）+ 主面板打开时 6 小时静默检查与发现新版本弹窗（前往下载/忽略此版本）；基线与 API 指向知遥仓库，仅展示/联网检查，不触碰任何发包与风控。",
