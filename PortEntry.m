@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.80"
+#define AF_VERSION_TAG  @"v6.5.81"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4841,6 +4841,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【日常任务状态面板点击即进（参照知遥）】v6.5.81：知遥原版右上角「日常任务 <状态>」按钮点击即进日常任务状态面板（长按也可），本地 v6.5.68 删掉顶栏按钮后只剩长按右上角实时进度才可进入，操作偏繁琐。现参照知遥给右上角实时进度 routineHit5656 补 UITapGestureRecognizer 点击手势 → routineProgressTapped: → showDailyTaskStatusFromLog641，点一下即打开 AFDailyTaskStatusPanel；保留原长按手势向后兼容（长按识别自动取消点击，不重复弹出）。纯交互入口，顶栏布局/薛版实时进度文案/面板 UI 与所有发包/成功/门禁/去重/风控零改动。",
                 @"【修复任务已完成却显示进度x/y】v6.5.80：定位「任务跑完但日常任务状态栏仍显示 20/29、11/12」根因——进度字典按任务条数实时写，遇到「已完成 a/b 项，其余 c 项需手动交互已跳过」时 done 恒<total，而 makeItem 一旦 total>0 就直接按 done/total 返回 partial、跳过完成词组与完成集合；但本地薛版单一完成集合 afDailyDoneKey6518 早已用 v6.5.75 判据(a>0 且 a+c>=b)把「可自动项全做完、仅剩手动跳过」正确置 #full（右上角实时进度读它所以显示✓），两套记账口径打架才是「对不上」真身。现仅在 makeItem 进度分支补查同份 #full 完成集合（新增 afFullKwForDailyModKey 映射，快照开头先 afBackfillRoutineModuleDoneFromLogs 回填），已置 #full 即返回 ✓ 不再降级为 x/y；知遥美化 UI、四态配色、六字段骨架、15 项与所有发包/成功/门禁/去重/风控零改动，纯展示判定。",
                 @"【日常任务状态判定逐字对齐知遥 v3.5.1】v6.5.79：严格逐行核对 dailyTaskStatusSnapshot，确认 UI 美化/四态配色/六字段骨架/completedTokens/modKey/已完N 与知遥 v3.5.1 全部一致，唯一实质偏差是前 12 项 doneLogs 完成词组仍停留在本地 v6.5.43 的窄精确短语（如「蚂蚁庄园：当前有效饲料任务已全部完成」「金豆夺宝：当前有效支金豆任务已全部完成」「光盘行动：今日已完成光盘打卡」），导致同一轮跑完知遥判 ✓、本地判待跑/已完N。现按用户选定「保留 15 项 + 判定对齐知遥」把前 12 项 doneLogs 逐字对齐知遥 v3.5.1 宽泛词+后台完成词（能量雨/打地鼠/光盘/庄园/金豆/农场/海洋/摸鱼/新村），保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID+日期隔离进度源；logDoneToday 日期前缀保留本地已修正的 yyyy-MM-dd（知遥 MM-dd 对 yyyy-MM-dd HH:mm:ss 日志行恒不命中，不跟随其笔误）。纯展示判定口径，零发包、不改任何成功判据/门禁/去重/风控。",
                 @"【修复检查更新闪退+偷取关时好友能量误导日志】v6.5.78：①修复点击设置页「检查更新」闪退——v6.5.77 移植时误将 checkPluginUpdates 放进 AntForestLogPanel，而按钮属于 AntForestSettingsPanel，点击触发 unrecognized selector；按知遥原版移回 AntForestSettingsPanel，方法体零改动。②修复关闭「偷取能量」后日志仍刷「收取好友…能量球/帮助好友收取能量球」误导日志——v6.4.5/v3.5.0 三开关解耦让 enableDailyTasks(日常任务总闸)放行回包，虽 collectBubbles 入口 enableAutoCollect 门禁已静默拦住发包，但回包段无条件记录日志；现对非本人气泡按 enableAutoCollect 收敛日志与派发，本人收自己与日常任务回包解耦照旧、所有发包/成功/风控判据零改动。",
@@ -6738,6 +6739,10 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     routineLbl5656.translatesAutoresizingMaskIntoConstraints = NO;
     self.routineProgressLabel = routineLbl5656;
     [routineHit5656 addSubview:routineLbl5656];
+    // v6.5.81: 参照知遥 dailyStatusButton「点击即进日常任务状态面板」，补点击手势；
+    //   保留长按手势向后兼容（两手势共存，长按识别会取消点击，不会重复弹出）。
+    UITapGestureRecognizer *routineTap5656 = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(routineProgressTapped:)];
+    [routineHit5656 addGestureRecognizer:routineTap5656];
     UILongPressGestureRecognizer *routineLP5656 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(routineProgressLongPressed:)];
     routineLP5656.minimumPressDuration = 0.5;
     [routineHit5656 addGestureRecognizer:routineLP5656];
@@ -7256,6 +7261,10 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
 // v6.5.57: 长按右上角实时进度 → 打开图二轻量看板 AFDailyTaskStatusPanel（薛版 routineProgressLongPressed）
 //   图二薛版长按实时进度进入的「日常任务状态」即轻量看板（今日任务完成情况 + chip + 能量 + 定时收取 + 复制）。
 //   v6.5.68: 顶栏设置旁的 checklist 圆钮已删，日常任务状态统一由此长按入口与设置页进入。
+- (void)routineProgressTapped:(UITapGestureRecognizer *)gesture {
+    [self showDailyTaskStatusFromLog641];
+}
+
 - (void)routineProgressLongPressed:(UILongPressGestureRecognizer *)gesture {
     if (gesture.state != UIGestureRecognizerStateBegan) return;
     [self showDailyTaskStatusFromLog641];
