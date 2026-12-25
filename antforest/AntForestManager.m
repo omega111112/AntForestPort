@@ -7707,11 +7707,20 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
             BOOL isOceanScene = !isAIFishScene && ([itemPrefix isEqualToString:@"神奇海洋"] || [sceneCode containsString:@"RESCUE"] || [sceneCode containsString:@"OCEAN"]);
             BOOL isDodoScene = [itemPrefix isEqualToString:@"神奇物种"] || [sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"];
             BOOL isLeyuanScene = [itemPrefix isEqualToString:@"绿洲乐园"] || [sceneCode containsString:@"LEYUAN"];
-            // v6.5.31: 神奇海洋任务开关在运行途中关闭后，队列里已入队的海洋项仍需立即停。
-            //   原逻辑只在拉取/入队处检查开关，出队执行时不复查，导致关开关后已排队的浏览/领奖继续跑完。
-            //   这里在出队执行前按场景再查一次，关闭则丢弃该项并异步处理下一条（沿用 isDone 分支写法，避免队列卡死）。
-            //   仅针对 OCEAN 场景，不影响领奖励/摸鱼/农场/寻宝等其它模块，也不改任何成功判据。
-            if (isOceanScene && !self.enableAutoOceanTasks) {
+            // v6.5.84: 把 v6.5.31「仅 OCEAN 关开关即时停」扩展到全部场景（用户 22:06:44 关芭芭农场后
+            //   已入队的 13 项肥料任务继续跑到 22:11:18，且领奖励/寻宝/摸鱼/物种/保护地/绿洲同理）。
+            //   共享 vitalityTaskQueue 只在拉取/入队处检查开关、出队执行时不复查 → 关开关后已排队项照跑。
+            //   这里出队前按场景映射对应开关再查一次，关闭则丢弃该项并异步处理下一条（沿用 isDone 写法，
+            //   避免队列卡死）。不改任何成功判据/发包判据/风控；仅逐项停跑，正在执行的当前项自然收尾。
+            BOOL sceneSwitchOff684 = NO;
+            if (isFarmScene) sceneSwitchOff684 = !self.enableAutoFarmTasks;
+            else if (isOceanScene) sceneSwitchOff684 = !self.enableAutoOceanTasks;
+            else if (isAIFishScene) sceneSwitchOff684 = !self.enableAutoAIFish;
+            else if (isDodoScene) sceneSwitchOff684 = !self.enableAutoDodoTasks;
+            else if (isMonopolyScene) sceneSwitchOff684 = !self.enableAutoPatrolNew;
+            else if (isLotteryScene || isLeyuanScene) sceneSwitchOff684 = !self.enableAutoRewardTasks;
+            else sceneSwitchOff684 = !self.enableAutoRewardTasks; // 默认活力值/领奖励归 reward 开关
+            if (sceneSwitchOff684) {
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [self executeNextVitalityTask];
                 });
@@ -20548,14 +20557,18 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
             [self forestRiskCooldownStatusText]];
 }
 
-// ===== v6.5.82: 检查更新 API 指向本人独立仓库 omega111112/AntForestPort =====
+// ===== v6.5.84: 检查更新同时展示知遥原版与本人插件两边 GitHub Releases =====
 //   v6.5.77 1:1 移植知遥 v3.4.5 时基线/API 指向知遥原仓库，导致装上后弹「发现新版本 v3.5.1」、
-//   点「前往下载」下载知遥原版而非本 ZL 版。现仅把基线与 API/下载页改指向本人仓库，
-//   基线对齐本插件版本 6.5.83；afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
+//   点「前往下载」下载知遥原版而非本 ZL 版。v6.5.82 改指本人仓库；v6.5.84 按用户要求
+//   同时查询并展示知遥(linjianyi1998/AntForest-ZhiYao)与本人(omega111112/AntForestPort)两边最新
+//   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
+//   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.83"
+#define AF_PLUGIN_VERSION @"6.5.84"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
+#define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
+#define AF_ZHIYAO_RELEASES_PAGE @"https://github.com/linjianyi1998/AntForest-ZhiYao/releases/latest"
 
 static BOOL afIsVersionNewer(NSString *remoteVersion, NSString *localVersion) {
     if (!remoteVersion.length || !localVersion.length) return NO;
@@ -20668,6 +20681,85 @@ static BOOL afIsVersionNewer(NSString *remoteVersion, NSString *localVersion) {
         }
     }];
     [task resume];
+}
+
+// v6.5.84: 解析单个仓库 GitHub Releases latest 响应为展示字典（版本号/发布时间/更新说明/下载链接/是否有新版）
+static NSDictionary *afParseReleaseInfo684(NSData *data, NSURLResponse *response, NSError *error,
+                                            NSString *fallbackPage, NSString *baseVersion) {
+    if (error || !data.length) {
+        return @{@"error": (error.localizedDescription ?: @"网络请求失败")};
+    }
+    NSInteger code = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 200;
+    if (code < 200 || code >= 300) {
+        return @{@"error": [NSString stringWithFormat:@"HTTP %ld%@", (long)code, code == 404 ? @"（暂无发布）" : @""]};
+    }
+    NSError *je = nil;
+    NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&je];
+    if (je || ![json isKindOfClass:NSDictionary.class]) {
+        return @{@"error": @"响应解析失败"};
+    }
+    NSString *tag = [json[@"tag_name"] isKindOfClass:NSString.class] ? json[@"tag_name"] : @"";
+    NSString *body = [json[@"body"] isKindOfClass:NSString.class] ? json[@"body"] : @"";
+    NSString *published = [json[@"published_at"] isKindOfClass:NSString.class] ? json[@"published_at"] : @"";
+    if (published.length > 10) published = [published substringToIndex:10];
+    NSString *pageUrl = [json[@"html_url"] isKindOfClass:NSString.class] ? json[@"html_url"] : fallbackPage;
+    NSString *downloadUrl = pageUrl;
+    NSArray *assets = [json[@"assets"] isKindOfClass:NSArray.class] ? json[@"assets"] : nil;
+    NSString *arm64eUrl = nil, *universalUrl = nil;
+    for (id a in assets) {
+        if (![a isKindOfClass:NSDictionary.class]) continue;
+        NSString *an = [a[@"name"] isKindOfClass:NSString.class] ? a[@"name"] : @"";
+        NSString *au = [a[@"browser_download_url"] isKindOfClass:NSString.class] ? a[@"browser_download_url"] : @"";
+        if (!au.length) continue;
+        if ([an containsString:@"arm64e"]) arm64eUrl = au;
+        else if ([an containsString:@"universal"]) universalUrl = au;
+    }
+#if defined(__arm64e__) || defined(__aarch64__)
+    if (arm64eUrl.length) downloadUrl = arm64eUrl;
+    else if (universalUrl.length) downloadUrl = universalUrl;
+#else
+    if (universalUrl.length) downloadUrl = universalUrl;
+    else if (arm64eUrl.length) downloadUrl = arm64eUrl;
+#endif
+    return @{@"tag": tag, @"body": body, @"published": published,
+             @"pageUrl": (pageUrl.length ? pageUrl : fallbackPage),
+             @"downloadUrl": downloadUrl,
+             @"hasUpdate": @(afIsVersionNewer(tag, baseVersion))};
+}
+
+// v6.5.84: 同时查询知遥原版与本人插件两边最新 Release，各自独立判断，一方 404/限流不影响另一方
+- (void)checkBothReposUpdatesWithCompletion:(void (^)(NSDictionary *, NSDictionary *))completion {
+    [NSUserDefaults.standardUserDefaults setDouble:[[NSDate date] timeIntervalSince1970] forKey:@"lastAutoUpdateCheckAt"];
+    dispatch_group_t grp = dispatch_group_create();
+    NSMutableDictionary *results = [NSMutableDictionary dictionary];
+    results[@"mine"] = @{@"error": @"未查询"};
+    results[@"zhiyao"] = @{@"error": @"未查询"};
+    void (^fetch)(NSString *, NSString *, NSString *, NSString *) = ^(NSString *api, NSString *page, NSString *base, NSString *slot) {
+        NSURL *u = [NSURL URLWithString:api];
+        if (!u) {
+            @synchronized(results) { results[slot] = @{@"error": @"更新地址无效"}; }
+            return;
+        }
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:u];
+        req.timeoutInterval = 12.0;
+        req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+        [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
+        [req setValue:[NSString stringWithFormat:@"AntForestPort/%@", AF_PLUGIN_VERSION] forHTTPHeaderField:@"User-Agent"];
+        dispatch_group_enter(grp);
+        NSURLSessionDataTask *task = [[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+            NSDictionary *info = afParseReleaseInfo684(data, resp, err, page, base);
+            @synchronized(results) { results[slot] = info; }
+            dispatch_group_leave(grp);
+        }];
+        [task resume];
+    };
+    fetch(AF_GITHUB_LATEST_RELEASE_API, AF_GITHUB_RELEASES_PAGE, AF_PLUGIN_VERSION, @"mine");
+    fetch(AF_ZHIYAO_LATEST_RELEASE_API, AF_ZHIYAO_RELEASES_PAGE, @"3.5.1", @"zhiyao");
+    dispatch_group_notify(grp, dispatch_get_main_queue(), ^{
+        NSDictionary *mine = results[@"mine"] ?: @{};
+        NSDictionary *zhiyao = results[@"zhiyao"] ?: @{};
+        if (completion) completion(mine, zhiyao);
+    });
 }
 
 - (NSString *)scopedFriendCacheKeyForBaseKey:(NSString *)baseKey {
@@ -20804,6 +20896,48 @@ static BOOL afIsVersionNewer(NSString *remoteVersion, NSString *localVersion) {
     } else if ([action isEqualToString:@"scan"]) {
         [self recordStage:@"手动操作 · 立即刷新能量扫描"];
         [self autoCollectBubblesWithRush:YES];
+    } else if ([action isEqualToString:@"rain"]) {
+        [self recordStage:@"手动操作 · 立即执行能量雨"];
+        [self runBackgroundEnergyRainWithForce:YES];
+    } else if ([action isEqualToString:@"mole"]) {
+        [self recordStage:@"手动操作 · 立即执行打地鼠赚能量"];
+        [self runBackgroundWhackMoleWithForce:YES];
+    } else if ([action isEqualToString:@"eco"]) {
+        [self recordStage:@"手动操作 · 立即执行光盘与绿色打卡"];
+        [self runBackgroundEcoLifeWithForce:YES];
+    } else if ([action isEqualToString:@"sleep"]) {
+        [self recordStage:@"手动操作 · 立即执行小鸡睡觉"];
+        [self afChickenSleepTick61];
+    } else if ([action isEqualToString:@"manorDraw"]) {
+        [self recordStage:@"手动操作 · 立即执行庄园装扮抽抽乐"];
+        [self runManorDrawMachineBackground];
+    } else if ([action isEqualToString:@"golden"]) {
+        [self recordStage:@"手动操作 · 立即执行金豆夺宝"];
+        [self runGoldenBeanAutomationWithForce:YES];
+    } else if ([action isEqualToString:@"farm"]) {
+        [self recordStage:@"手动操作 · 立即执行芭芭农场任务"];
+        [self queryFarmTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"lottery"]) {
+        [self recordStage:@"手动操作 · 立即执行森林寻宝"];
+        [self queryLotteryTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"leyuan"]) {
+        [self recordStage:@"手动操作 · 立即执行绿洲乐园"];
+        [self queryLeyuanTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"stage"]) {
+        [self recordStage:@"手动操作 · 立即领取阶梯大奖"];
+        [self claimVitalityStageAwardsIfNeeded];
+    } else if ([action isEqualToString:@"patrol"]) {
+        [self recordStage:@"手动操作 · 立即执行新版保护地（大富翁）"];
+        [self queryMonopolyTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"oceanTasks"]) {
+        [self recordStage:@"手动操作 · 立即执行神奇海洋任务"];
+        [self queryOceanTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"aifish"]) {
+        [self recordStage:@"手动操作 · 立即执行 AI 摸鱼"];
+        [self queryAIFishTaskListWithForce:YES];
+    } else if ([action isEqualToString:@"dodo"]) {
+        [self recordStage:@"手动操作 · 立即执行神奇物种任务"];
+        [self queryDodoTaskListWithForce:YES];
     }
 }
 

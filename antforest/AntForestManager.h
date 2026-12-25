@@ -167,6 +167,8 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.77: 1:1 移植原作者 linjianyi1998/AntForest-ZhiYao v3.4.5 GitHub Releases 检查更新 API
 -(NSString *)currentPluginVersion;
 -(void)checkForUpdatesManual:(BOOL)manual completion:(nullable void (^)(BOOL hasUpdate, NSString * _Nullable latestVersion, NSString * _Nullable releaseNotes, NSString * _Nullable downloadUrl, NSString * _Nullable errorMessage))completion;
+// v6.5.84: 同时查询知遥原版与本人插件两边 GitHub Releases 最新信息（纯展示/联网检查）
+-(void)checkBothReposUpdatesWithCompletion:(nullable void (^)(NSDictionary * _Nullable mine, NSDictionary * _Nullable zhiyao))completion;
 -(NSString *)scopedFriendCacheKeyForBaseKey:(NSString *)baseKey;
 -(NSData *)accountScopedDataForKey:(NSString *)baseKey;
 -(void)setAccountScopedData:(NSData *)data forKey:(NSString *)baseKey;
