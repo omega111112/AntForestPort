@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.81"
+#define AF_VERSION_TAG  @"v6.5.82"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4841,6 +4841,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【新村问答题库+检查更新改指自有仓库+两处日志收敛】v6.5.82：①【新村职业小知识问答题库】原版/知遥均无条件取 opts.firstObject（如「智能制造工程技术人员的主要工作是」误选「传统手工生产」），现内置 356 条公开题库（题干归一化精确+最长子串匹配正确答案，答案必须在服务端 options 中才采用，命中标注「题库匹配」，未命中回退首项），纯选项选择增强，不改发包/领奖/风控。②【检查更新指向自有仓库】v6.5.77 1:1 移植时基线写死知遥 3.4.5、API 指向 linjianyi1998/AntForest-ZhiYao，装上会弹「发现新版本 v3.5.1」且「前往下载」下载知遥原版；现仅把 AF_PLUGIN_VERSION/AF_GITHUB_LATEST_RELEASE_API/AF_GITHUB_RELEASES_PAGE 与设置行文案改指 omega111112/AntForestPort（基线 6.5.82，afIsVersionNewer 兼容 v 前缀），纯展示/联网检查不改任何判据。③【AI摸鱼暂停日志节流】v6.5.75 空转保护生效后「连续 4 次无奖励回包暂停 15 分钟」仍每分钟重刷，现给该日志加 900 秒节流（冷却状态照旧置位）。④【巡护/赠能日志收敛】wateringBubbles「发现赠能/巡护能量并自动收取」按 enableAutoCollect 收敛，与 v6.5.78 好友气泡口径一致，开关关时不再打误导日志、也不再空排队（collectBubbles 入口本就有该门禁），开关开时日志与派发照旧。所有发包/成功/门禁/去重/风控零改动。",
                 @"【日常任务状态面板点击即进（参照知遥）】v6.5.81：知遥原版右上角「日常任务 <状态>」按钮点击即进日常任务状态面板（长按也可），本地 v6.5.68 删掉顶栏按钮后只剩长按右上角实时进度才可进入，操作偏繁琐。现参照知遥给右上角实时进度 routineHit5656 补 UITapGestureRecognizer 点击手势 → routineProgressTapped: → showDailyTaskStatusFromLog641，点一下即打开 AFDailyTaskStatusPanel；保留原长按手势向后兼容（长按识别自动取消点击，不重复弹出）。纯交互入口，顶栏布局/薛版实时进度文案/面板 UI 与所有发包/成功/门禁/去重/风控零改动。",
                 @"【修复任务已完成却显示进度x/y】v6.5.80：定位「任务跑完但日常任务状态栏仍显示 20/29、11/12」根因——进度字典按任务条数实时写，遇到「已完成 a/b 项，其余 c 项需手动交互已跳过」时 done 恒<total，而 makeItem 一旦 total>0 就直接按 done/total 返回 partial、跳过完成词组与完成集合；但本地薛版单一完成集合 afDailyDoneKey6518 早已用 v6.5.75 判据(a>0 且 a+c>=b)把「可自动项全做完、仅剩手动跳过」正确置 #full（右上角实时进度读它所以显示✓），两套记账口径打架才是「对不上」真身。现仅在 makeItem 进度分支补查同份 #full 完成集合（新增 afFullKwForDailyModKey 映射，快照开头先 afBackfillRoutineModuleDoneFromLogs 回填），已置 #full 即返回 ✓ 不再降级为 x/y；知遥美化 UI、四态配色、六字段骨架、15 项与所有发包/成功/门禁/去重/风控零改动，纯展示判定。",
                 @"【日常任务状态判定逐字对齐知遥 v3.5.1】v6.5.79：严格逐行核对 dailyTaskStatusSnapshot，确认 UI 美化/四态配色/六字段骨架/completedTokens/modKey/已完N 与知遥 v3.5.1 全部一致，唯一实质偏差是前 12 项 doneLogs 完成词组仍停留在本地 v6.5.43 的窄精确短语（如「蚂蚁庄园：当前有效饲料任务已全部完成」「金豆夺宝：当前有效支金豆任务已全部完成」「光盘行动：今日已完成光盘打卡」），导致同一轮跑完知遥判 ✓、本地判待跑/已完N。现按用户选定「保留 15 项 + 判定对齐知遥」把前 12 项 doneLogs 逐字对齐知遥 v3.5.1 宽泛词+后台完成词（能量雨/打地鼠/光盘/庄园/金豆/农场/海洋/摸鱼/新村），保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID+日期隔离进度源；logDoneToday 日期前缀保留本地已修正的 yyyy-MM-dd（知遥 MM-dd 对 yyyy-MM-dd HH:mm:ss 日志行恒不命中，不跟随其笔误）。纯展示判定口径，零发包、不改任何成功判据/门禁/去重/风控。",
@@ -5386,8 +5387,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
     UIButton *logLimitRow = [self settingsButtonWithTitle:@"日志保留上限" detail:[NSString stringWithFormat:@"当前保留 %ld 条运行日志（可选 100–1000 条）", (long)mgrS.logRetentionLimit] icon:@"list.bullet" action:@selector(showLogRetentionPicker)];
-    // v6.5.77: 1:1 移植知遥 v3.4.5「检查更新」入口（知遥基线版本用于比对，本插件版本 %@ 单独标注，避免混淆）
-    UIButton *checkUpdateRow = [self settingsButtonWithTitle:@"检查更新" detail:[NSString stringWithFormat:@"检测知遥 GitHub Releases 最新版本（知遥基线 v%@ · 本插件 %@）", [mgrS currentPluginVersion], AF_VERSION_TAG] icon:@"arrow.down.circle.fill" action:@selector(checkPluginUpdates)];
+    // v6.5.82: 检查更新指向本人独立仓库 omega111112/AntForestPort，基线对齐本插件版本
+    UIButton *checkUpdateRow = [self settingsButtonWithTitle:@"检查更新" detail:[NSString stringWithFormat:@"检测本人仓库 GitHub Releases 最新版本（当前 %@）", AF_VERSION_TAG] icon:@"arrow.down.circle.fill" action:@selector(checkPluginUpdates)];
     // v6.0.0: 内存守护开关（默认开），点击左侧进详情调档位
     BOOL mgOn60 = [[AFMemGuard511 shared] masterOn];
     UIButton *memGuardRow = [self settingsButtonWithTitle:@"内存守护（峰值自动降级）" detail:@"内存紧张时自动清缓存并暂停耗内存任务，保留本人收能量" icon:@"memorychip.fill" action:@selector(showMemGuardDetail60)];
