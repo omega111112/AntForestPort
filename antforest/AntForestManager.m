@@ -240,6 +240,22 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
 //   对应本插件：donePhrases = afDailyFullPhrases6543，完成集合 = afDailyDoneKey6518，
 //   唯一写入口 = afMarkRoutineModuleDoneFromStage（下），afMarkDailyDone6518FromLog 收口转调。
 //   纯展示记账：日志正文零改动、不发包、不改任何调度/发包判据与风控。
+// v6.5.75: 精确识别「跳过版汇总」里的「可自动项已全部完成」：
+//   匹配「已完成 a/b 项，其余 c 项需手动交互已跳过」，当 a>0 且 a+c>=b 时说明
+//   所有可自动项都做完了，仅剩必须手动交互的项 → 应视为该模块今日已完成（置 #full）。
+//   典型「已完成 30/38 项，其余 8 项需手动交互已跳过」→ 30+8==38 → YES；
+//   「已完成 0/4 项，其余 4 项需手动交互已跳过」→ a==0 → NO，保住 v6.5.60 的 0/4 误报修复。
+static BOOL afAutoItemsAllDoneSkippedSummary75(NSString *body) {
+    if (![body containsString:@"需手动交互已跳过"]) return NO;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"已完成\\s*(\\d+)/(\\d+)\\s*项[^，]*，其余\\s*(\\d+)\\s*项需手动交互已跳过" options:0 error:nil];
+    if (!re) return NO;
+    NSTextCheckingResult *m = [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)];
+    if (!m || m.numberOfRanges < 4) return NO;
+    NSInteger a = [[body substringWithRange:[m rangeAtIndex:1]] integerValue];
+    NSInteger b = [[body substringWithRange:[m rangeAtIndex:2]] integerValue];
+    NSInteger c = [[body substringWithRange:[m rangeAtIndex:3]] integerValue];
+    return (a > 0 && b > 0 && (a + c) >= b);
+}
 static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
     if (!stage.length) return;
     NSString *body = stage;
@@ -263,17 +279,25 @@ static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
     //   不能作为看板 ✓完成 的 #full 依据；仅保留 ran 标记（看板按进度字典显示「部分 x/y」或待跑）。
     //   纯展示记账：不改任何发包判据、成功判据、门禁、去重与风控，也不改日志正文。
     BOOL skippedTail = [body containsString:@"需手动交互已跳过"];
+    // v6.5.75: 跳过版汇总里「可自动项已全部完成、仅剩手动交互项」也算完成（a>0 且 a+c>=b），
+    //   修复「已完成 30/38、其余 8 项需手动」却显示「部分」而非 ✓；0/N 全跳过仍不置 #full。
+    BOOL autoAllDone = afAutoItemsAllDoneSkippedSummary75(body);
     // 「全部完成」阶段文案（donePhrases → kw#full）
-    if (!skippedTail) {
+    if (!skippedTail || autoAllDone) {
         for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
             NSString *kw = row[0];
             if (![body containsString:kw]) continue;
+            BOOL hit = NO;
             for (NSUInteger i = 1; i < row.count; i++) {
-                if ([body containsString:row[i]]) {
-                    NSString *fk = [kw stringByAppendingString:@"#full"];
-                    if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
-                    break;
-                }
+                if ([body containsString:row[i]]) { hit = YES; break; }
+            }
+            // v6.5.75: 跳过版汇总里「可自动项已全做完」不必再逐字命中 donePhrase
+            //   （如「领奖励：当前有效活力值任务已全部完成（已完成 30/38 项，其余 8 项需手动…）」
+            //    不含「本轮常规任务与阶梯大奖已全部调度执行完毕”），直接按模块 kw 置完成。
+            if (autoAllDone) hit = YES;
+            if (hit) {
+                NSString *fk = [kw stringByAppendingString:@"#full"];
+                if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
             }
         }
     }
@@ -337,7 +361,12 @@ static void afReconcileSkippedFull660(NSString *day) {
                 BOOL hit = NO;
                 for (NSUInteger i = 1; i < row.count; i++) if ([body containsString:row[i]]) { hit = YES; break; }
                 if (!hit) continue;
-                if (skipped) hasSkippedSummary = YES; else hasCleanFull = YES;
+                // v6.5.75: 跳过版汇总若满足「可自动项已全做完、仅剩手动交互」，视为有效完成支撑，
+                //   不清除对应 #full（与 afMarkRoutineModuleDoneFromStage 口径一致）。
+                if (skipped) {
+                    if (afAutoItemsAllDoneSkippedSummary75(body)) hasCleanFull = YES;
+                    else hasSkippedSummary = YES;
+                } else hasCleanFull = YES;
             }
         }
         if (hasSkippedSummary && !hasCleanFull) {
@@ -8354,11 +8383,13 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             static NSTimeInterval sLastAIFishRescueAt = 0;
             static NSTimeInterval sLastAIFishBubbleAt = 0;
             static NSTimeInterval sLastAIFishLikeBatchAt = 0;
-            // 移植原作者 v3.5.0②：解救 pending 识别 + 60 次上限 + 10 秒断链看门狗续摸
+            // 移植原作者 v3.5.0②：解救 pending 识别 + 上限 + 10 秒断链看门狗续摸
             static NSTimeInterval sAIFishRescuePendingAt = 0;
             static NSUInteger sAIFishTouchWatchdogToken = 0;
             static NSInteger sAIFishLastKnownRemainChance = -1;
             static NSInteger sAIFishWatchdogRetries = 0;
+            // v6.5.75: 空摸收敛——连续 N 次 touchfish 回包无收益且剩余次数未给出正数即停，避免空发到上限
+            static NSInteger sAIFishNoGainStreak = 0;
             NSTimeInterval nowFish = [[NSDate date] timeIntervalSince1970];
             if (nowFish - sLastAIFishTouchAt > 180.0) sAIFishTouchesInCycle = 0;
             
@@ -8474,7 +8505,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             // 若本次回包是 rescueFish 成功（寻回/解救成功），立即重置冷却并重新拉取 homepage 以触发全部剩余摸鱼次数
             // 移植原作者 v3.5.0②：支持专用 callbackId 与解救 pending 时间窗识别，避免解救回包漏判
             NSString *dodoRespIdFish = [NSString stringWithFormat:@"%@", args[@"responseId"] ?: (args[@"callbackId"] ?: @"")];
-            BOOL isPendingAIFishRescueResp = ([opType containsString:@"rescueFish"] || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_rescue_"] || (sAIFishRescuePendingAt > 0 && (nowFish - sAIFishRescuePendingAt < 8.0) && data[@"success"] != nil));
+            // v6.5.75: 收紧解救成功判据——只认明确的 rescueFish opType 或 rpc_af_aifish_rescue_ callbackId，
+            //   移除「8 秒内任意带 success 回包」模糊兜底（homepage/touchfish 回包都带 success，
+            //   会把普通回包误判成解救成功、反复清零耗尽冷却并狂刷「重新拉取」与空摸）。
+            BOOL isPendingAIFishRescueResp = ([opType containsString:@"rescueFish"] || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_rescue_"]);
             if (fishBridge && isPendingAIFishRescueResp && [data[@"success"] boolValue]) {
                 sAIFishRescuePendingAt = 0;
                 sAIFishExhaustedUntil = 0;
@@ -8524,13 +8558,33 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     if (remainTouchVal > 0) {
                         sAIFishExhaustedUntil = 0;
                         sAIFishWatchdogRetries = 0;
+                        sAIFishNoGainStreak = 0;
                     }
                 }
                 BOOL hasExplicitZeroChance = (rawRemainTouch != nil && remainTouchVal <= 0);
-                if (touchFailed || hasExplicitZeroChance) {
+                // v6.5.75: 空摸收敛——回包里 touchRewardList 无任何实际奖励（gainedFishEnergy==0）
+                //   且没给出明确正剩余次数时累加空转计数；连续 4 次空摸即判服务端未受理/次数不可用，
+                //   停止连摸并冷却 900 秒，不再空发到 60 次上限（后台显示没摸成功正是这种空转）。
+                BOOL touchReplyHasGain = NO;
+                for (NSDictionary *rw in touchRewards) {
+                    if (![rw isKindOfClass:NSDictionary.class]) continue;
+                    NSDictionary *ext = [rw[@"extInfo"] isKindOfClass:NSDictionary.class] ? rw[@"extInfo"] : nil;
+                    NSDictionary *popup = [ext[@"popup"] isKindOfClass:NSDictionary.class] ? ext[@"popup"] : nil;
+                    if ([popup[@"rightsNums"] integerValue] > 0) { touchReplyHasGain = YES; break; }
+                }
+                BOOL isTouchFishReply = [opType containsString:@"touchfish"] || [dodoRespIdFish hasPrefix:@"rpc_af_aifish_touch_"];
+                if (isTouchFishReply && !touchReplyHasGain && remainTouchVal <= 0) sAIFishNoGainStreak++;
+                else if (touchReplyHasGain || remainTouchVal > 0) sAIFishNoGainStreak = 0;
+                BOOL noGainStop = (sAIFishNoGainStreak >= 4);
+                if (noGainStop) {
+                    sAIFishNoGainStreak = 0;
+                    sAIFishTouchesInCycle = 0; // 空摸不算「全部摸完」，避免与下方完成文案矛盾
+                    [self recordStage:@"AI摸鱼：连续 4 次摸鱼无奖励回包（服务端未受理或无可用次数），本轮暂停 15 分钟"];
+                }
+                if (touchFailed || hasExplicitZeroChance || noGainStop) {
                     sAIFishLastKnownRemainChance = 0;
                     sAIFishExhaustedUntil = nowFish + 900.0;
-                    if (sAIFishTouchesInCycle > 0) {
+                    if (!noGainStop && sAIFishTouchesInCycle > 0) {
                         [self recordStage:[NSString stringWithFormat:@"AI摸鱼：今日可用摸鱼次数已全部摸完（本轮共摸鱼 %ld 次）", (long)sAIFishTouchesInCycle]];
                         sAIFishTouchesInCycle = 0;
                     } else {
