@@ -18350,20 +18350,20 @@ static NSString *sAFLogLoadedScope6545 = nil;
         return @{@"name": name, @"state": @"pending", @"text": [NSString stringWithFormat:@"%@ 待跑", name]};
     };
 
-    // 作者 12 项 + 本地 3 项（无纸化阅读/捐蛋/捐步），doneLogs 对齐本地 afDailyFullPhrases6543 精确日志标志
+    // v6.5.79: 前 12 项 doneLogs 逐字对齐知遥 v3.5.1 dailyTaskStatusSnapshot；保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID 隔离进度源
     NSArray<NSDictionary *> *items = @[
-        makeItem(@"能量雨", @"RAIN", self.enableAutoRain, @[@"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次"], @[], NO),
-        makeItem(@"打地鼠", @"EARN", self.enableAutoEarn, @[@"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功"], @[], NO),
-        makeItem(@"光盘", @"ECOLIFE", self.enableAutoEcoLife, @[@"光盘行动：今日已完成光盘打卡"], @[], NO),
-        makeItem(@"庄园", @"MANOR", self.enableAutoManor && globalOn, @[@"蚂蚁庄园：当前有效饲料任务已全部完成"], @[@"ANTFARM_FOOD", @"MANOR"], NO),
-        makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：当前有效支金豆任务已全部完成"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
-        makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕", @"芭芭农场：当前有效肥料任务已全部完成"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
+        makeItem(@"能量雨", @"RAIN", self.enableAutoRain, @[@"能量雨：后台自动满分收取成功", @"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次", @"能量雨：今日"], @[], NO),
+        makeItem(@"打地鼠", @"EARN", self.enableAutoEarn, @[@"打地鼠：后台 6 秒拼手速结算成功", @"打地鼠：后台 6 秒拼手速本轮已结束", @"打地鼠：今日暂无可用场次", @"打地鼠：今日"], @[], NO),
+        makeItem(@"光盘", @"ECOLIFE", self.enableAutoEcoLife, @[@"光盘行动：后台自动打卡完成", @"光盘行动：今日已完成光盘打卡", @"光盘行动：今日"], @[], NO),
+        makeItem(@"庄园", @"MANOR", self.enableAutoManor && globalOn, @[@"蚂蚁庄园：今日", @"蚂蚁庄园：当前所有"], @[@"ANTFARM_FOOD", @"MANOR"], NO),
+        makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：金豆乐园砸蛋", @"金豆夺宝：金猫矿工下钩", @"金豆夺宝：求签夺宝", @"金豆夺宝：今日"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
+        makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
         makeItem(@"领奖励", @"REWARD", self.enableAutoRewardTasks && globalOn, @[@"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"], @[@"VITALITY", @"DRAW", @"LOTTERY", @"LEYUAN", @"SIGN_TODAY"], NO),
         makeItem(@"保护地", @"MONOPOLY", self.enableAutoPatrolNew && globalOn, @[@"新版保护地：当前所有任务奖励已全部领取完毕"], @[@"MONOPOLY", @"HSDWY"], NO),
-        makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前有效海洋任务与拼图已全部领取完毕", @"神奇海洋：当前有效海洋任务已全部完成"], @[@"OCEAN", @"RESCUE"], YES),
-        makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕"], @[@"AIFISH"], NO),
+        makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"], @[@"OCEAN", @"RESCUE"], YES),
+        makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：今日可用摸鱼次数已全部摸完"], @[@"AIFISH"], NO),
         makeItem(@"物种", @"DODO", self.enableAutoDodoTasks && globalOn, @[@"神奇物种：今日免费抽卡机会已全部用完"], @[@"ANTDODO", @"DODO"], NO),
-        makeItem(@"新村", @"VILLAGE", self.enableAutoAntVillage && globalOn, @[@"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"], @[], NO),
+        makeItem(@"新村", @"VILLAGE", self.enableAutoAntVillage && globalOn, @[@"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 当前账号未开通蚂蚁新村，今日不再检查", @"蚂蚁新村 · 已发起今日加速产币签到"], @[], NO),
         makeItem(@"无纸化阅读", @"BOOKREAD", [[NSUserDefaults standardUserDefaults] boolForKey:@"enableBookRead"] && globalOn, @[@"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"], @[], NO),
         makeItem(@"捐蛋", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐蛋成功·已核实", @"今日已捐蛋(成功)"], @[], NO),
         makeItem(@"捐步", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐步成功", @"今日已捐步(成功)"], @[], NO),
