@@ -103,6 +103,8 @@ python3 - "$PE" "$MGR" "$HDR" <<'PY'
 import re,sys
 pe,mgr=sys.argv[1],sys.argv[2]
 s=open(pe,encoding='utf-8').read()
+# changelog 历史文案会引用历史 RPC 名，检查代码残留时另备剔除长 changelog 行的 s_code
+s_code='\n'.join(l for l in s.splitlines() if not (l.strip().startswith('@"') and len(l.strip())>=200))
 m=open(mgr,encoding='utf-8').read()
 bad=0
 # 1) 统一入账 helper 必须存在且被能量雨/打地鼠两处结算调用
@@ -215,7 +217,7 @@ else:
         if meth in s:
             print('  ❌ v6.4.9 未清除 v6.4.6 方法 '+meth); bad+=1
     for token in ['rpc_manor_sleepq646_','rpc_manor_sleepdo646_','rpc_manor_wakeq646_','com.alipay.antfarm.wakeUp','aixinxiaowutojiating','真值回包','回包待辨']:
-        if token in s:
+        if token in s_code:
             print('  ❌ v6.4.9 未清除真值判据关键字 '+token); bad+=1
 # 7) v6.0.9 教训13：森林首页必须补高频触发（不进庄园也能睡）；榜单外观必须是原生分段控件样式。
 #    7a) 进本人森林首页必须调用 afTryChickenSleep61WithRaw。
@@ -565,12 +567,12 @@ if 'if (!mgr.enableDailyTasks) [mgr stopAutoCollectTimer];' not in s:
 if '【偷取能量开关解耦】v6.4.5' not in s:
     print('  ❌ 缺 v6.4.5 偷取能量开关解耦 changelog 条目'); bad+=1
 # v6.5.7：版本号 + 无纸化阅读对齐上游节奏+清理探测日志
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.7+ 版本号未递增'); bad+=1
 if '【无纸化阅读·对齐上游节奏+清理探测日志】v6.5.7' not in s:
     print('  ❌ 缺 v6.5.7 对齐上游节奏 changelog 条目'); bad+=1
 # v6.5.8 P0/P1: 版本号 + changelog + 统一门禁 + 业务key隔离
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.8+ 版本号未递增'); bad+=1
 if '【P0 业务去重按账号隔离】v6.5.8' not in s or '【P1 门禁单一出口】v6.5.8' not in s:
     print('  ❌ 缺 v6.5.8 P0/P1 changelog 条目'); bad+=1
@@ -579,7 +581,7 @@ if 'afStatsScopedKey(@"oceanLimitReachedToday")' not in m:
 if 'afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518])' not in s:
     print('  ❌ v6.5.8 P0 小鸡睡觉去重key未挂UID'); bad+=1
 # v6.5.9/10: 今日统计分项修复（日期戳 + 读真实分项 + 调平 + species独立）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.9+ 版本号未递增'); bad+=1
 if '【今日统计分项修复】v6.5.10' not in s:
     print('  ❌ 缺 v6.5.10 changelog 条目'); bad+=1
@@ -594,12 +596,12 @@ if 'double scale6510 = (double)todayTotal / (double)sumBreakdown;' not in s:
 if 'afAddEnergyBreakdown61(energyGram, @"species")' not in m:
     print('  ❌ 刮卡未改记 species'); bad+=1
 # v6.5.11: 切号统计串号根治 + 分项按需显示
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.11+ 版本号'); bad+=1
 if '【切号统计串号根治】v6.5.11' not in s:
     print('  ❌ 缺 v6.5.11 changelog 条目'); bad+=1
 # v6.5.13: 庄园睡眠暂停投喂修复（按真实进食状态 SLEEPY 才暂停）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.13+ 版本号'); bad+=1
 if '【庄园睡眠暂停投喂修复】v6.5.13' not in s:
     print('  ❌ 缺 v6.5.13 changelog 条目'); bad+=1
@@ -614,7 +616,7 @@ if 'afDiagManorSleepFields6512' in m or '🔍[诊断6512]' in m:
 if '【庄园回包真值临时诊断】v6.5.12' in s:
     print('  ❌ v6.5.12 临时诊断 changelog 未清理'); bad+=1
 # v6.5.14: 日常任务状态看板美化（chip 网格 + 15 项含无纸化阅读/捐蛋/捐步）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.14+ 版本号'); bad+=1
 if '【日常任务状态看板美化】v6.5.14' not in s:
     print('  ❌ 缺 v6.5.14 changelog 条目'); bad+=1
@@ -626,7 +628,7 @@ if '@[@"无纸化阅读", @"无纸化阅读"]' not in s and '@[@"无纸化阅读
 if not all((k in s) for k in ('@"捐蛋",       @"捐蛋"', '@"捐步",       @"捐步"', '@"afEnableDonate61"')):
     print('  ❌ 看板缺捐蛋/捐步项'); bad+=1
 # v6.5.15: 睡觉前判在家（实现保留）+ P0 实时进度条（changelog 保留，实现 v6.5.19 已删）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.15 版本号'); bad+=1
 if '【睡觉前判在家】v6.5.15' not in s:
     print('  ❌ 缺 v6.5.15 睡觉判在家 changelog'); bad+=1
@@ -645,7 +647,7 @@ if 'didReorder6516' in s:
 if 'boolForKey:@"afEnableGlobalAutomation"]' in m:
     print('  ❌ 进度条旧错误 key 读取未清理'); bad+=1
 # v6.5.17: 拖拽换位根因修复（历史 changelog 保留）+ 三模块只读诊断（v6.5.18 已删代码）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.17+ 版本号'); bad+=1
 if '【拖拽换位根因修复】v6.5.17' not in s or '【三模块发包只读诊断】v6.5.17' not in s:
     print('  ❌ 缺 v6.5.17 changelog 条目'); bad+=1
@@ -661,7 +663,7 @@ for _dead in ('afRoutineProgressText6515','routineProgressLabel6515','routinePro
     if _dead in _s6538:
         print(f'  ❌ v6.5.19 未删净实时进度/拖拽残留(旧符号): {_dead}'); bad+=1
 # v6.5.18: 诊断删除 + 看板旁路标记隔离（进度条惰性重载随标签一并删除、exchange 换位一并删除）
-if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73)):
+if not any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77)):
     print('  ❌ v6.5.18+ 版本号'); bad+=1
 if '【四项最优修复】v6.5.18' not in s:
     print('  ❌ 缺 v6.5.18 changelog 条目'); bad+=1
@@ -1723,6 +1725,34 @@ if bad==0: print('  ✅ 确认条先入 host 再激活约束，且 zPosition=30 
 raise SystemExit(bad)
 PY73
 if [ $? -ne 0 ]; then bad=$((bad+1)); fi
+
+say "===== 7.10 v6.5.77 三项收口移除 + 1:1 移植知遥 v3.4.5 检查更新 ====="
+python3 - <<'PY77'
+pe=open('/tmp/ant1_work/PortEntry.m').read()
+mh=open('/tmp/ant1_work/antforest/AntForestManager.h').read()
+mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
+bad=0
+for tok in ['famfeed745','famtreat745','chickpark745','afRunFamilyBundle745','afFamilyInSleepWindow745','afTryFamilyWake745','afFamilySleepNow745','famSleepTimeRow745','chickParkRow745']:
+    if tok in pe:
+        print('  ❌ 三项未清干净，仍残留', tok); bad+=1
+if '#define AF_VERSION_TAG  @"v6.5.77"' not in pe:
+    print('  ❌ 版本号未升到 v6.5.77'); bad+=1
+if '【收口移除三项无效功能 + 1:1 移植知遥 v3.4.5 检查更新】v6.5.77' not in pe:
+    print('  ❌ 缺 v6.5.77 changelog 条目'); bad+=1
+for tok in ['AF_PLUGIN_VERSION @"3.4.5"','AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"','afIsVersionNewer','currentPluginVersion','checkForUpdatesManual:(BOOL)manual']:
+    if tok not in mm:
+        print('  ❌ Manager.m 缺检查更新内核', tok); bad+=1
+if '21600.0' not in mm:
+    print('  ❌ Manager.m 缺 6 小时节流 21600.0'); bad+=1
+if '-(NSString *)currentPluginVersion;' not in mh or '-(void)checkForUpdatesManual:' not in mh:
+    print('  ❌ Manager.h 缺检查更新声明'); bad+=1
+for tok in ['checkUpdateRow','- (void)checkPluginUpdates','dismissedUpdateVersion','checkForUpdatesManual:NO','checkForUpdatesManual:YES']:
+    if tok not in pe:
+        print('  ❌ PortEntry.m 缺检查更新 UI/调度', tok); bad+=1
+if bad==0: print('  ✅ 三项已完整收口；知遥 v3.4.5 检查更新 API/设置行/手动弹窗/静默检查全齐')
+raise SystemExit(bad)
+PY77
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
 
 say "===== 8. changelog 字符串字面量转义检查（教训：v6.5.57 changelog 内写 [model[@\"sections\"] count] 未转义引号导致 CI 编译 error: expected ']' or ','）====="
 python3 - "$PE" <<'PY'
