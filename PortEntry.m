@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.75"
+#define AF_VERSION_TAG  @"v6.5.76"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5161,6 +5161,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【无纸化满额来源说明+默认日志上限提升】v6.5.76：不动无纸化运行判据/发包/记账/风控，仅补强日志可见性。①满额早退来源说明：11:28 日志「免费书54本随机挑第34本」1秒后即弹「今日已满额150/150g（服务端已打满，无需再读）」、没有中间过程——根因是首章查询 /user/forestPro 时服务端进度本就已是 150/150，本轮一章都没上报就直接 markDone 收口（150g 来自更早轮次或手动阅读）；本版在首章即满额且本轮 gained==0 时补一行「本轮首章查询即满额，能量来自服务端既有进度，本轮未上报章节（非刚读满）」，保留原「今日已满额」文案供 v6.5.54 完成标志匹配。②默认日志上限 200→300：未手动设过 logRetentionLimit 的用户默认保留 300 条（picker 已有 300 档位，已自定义者不受影响），减少 AI 摸鱼等高频模块刷屏把无纸化逐章「+Ng」进度行挤出日志。所有成功功能判据、发包判据、风控与去重零改动。",
                 @"【三项发包与计时优化+AI摸鱼空转/看板完成态修复】v6.5.75：按真机日志逐项定位并最优修复，不改任何成功功能判据/门禁/去重/风控。①【亲密家庭三项「完成0·无明细」修复】11:03:50 三项同秒注入、11:04:04 同时「完成0·无明细」：根因两处——(a) 复用 AFDonateScript61 时固定带 appName:'antfarm' 跨容器参数，而 enterFamily/feedFriendAnimal/familyEatTogether/queryOptionalPlay/antfarm.sign 均是森林首页 H5 容器内直发（Ran 4.2.4 R() 不带 appName），首包回包进不了 callback、队列停在首包；(b) 三个同相位 300s NSTimer 每 5 分钟同秒齐发三段脚本。本版三项去掉 appName:AFAPP 对齐 Ran 口径，并改单一时钟源 0/6/12 秒串行错峰。②【AI摸鱼空转60次修复】11:13–11:15 空摸 60 次且后台未成功：根因解救回包判据过宽（8 秒内任意带 success 的 homepage/touchfish 回包都误判成「解救成功」，反复清零耗尽冷却、狂刷「重新拉取」），叠加连摸只看 60 次上限、不认真实收益。本版收紧 isPendingAIFishRescueResp 只认明确 rescueFish/RPC callbackId，并新增连续 4 次无奖励回包即停、冷却 15 分钟的空转保护。③【日常任务状态已完成不显示✓修复】v6.5.60 把所有带「其余 N 项需手动交互已跳过」的汇总一刀切不置 #full，导致「已完成 30/38、其余 8 项需手动」这类自动项已全做完的模块显示「部分」而非 ✓；本版改为精确判据 a>0 且 a+c>=b 才算完成（0/N 全跳过仍不置，保住 v6.5.60 的 0/4 误报修复），同步更新纠偏口径。",
                 @"【亲密家庭三项1:1还原+保护地巡护总闸漏网日志修复】v6.5.74：按用户选定「三项一起·挂本地触发点」，逐条核对 Ran 4.2.4 反汇编真实RPC/参数/文案后 1:1 落地，不搬串场主动切页引擎、全部独立开关默认关、可单独回退。①【小鸡睡觉加叫醒+自定义时间】1:1 Ran AFFamilySleepPanel：设置页「亲密家庭·睡觉 / 起床时间」点开面板含「回家睡觉时间/叫醒时间（次日）/立刻让小鸡回家庭睡觉/立刻叫醒/关闭家庭睡觉（同时关掉上面的开关）」，默认 20:00→次日07:00、支持跨零点、两时刻不能相同；睡觉时段按自定义「回家睡觉→次日叫醒」窗判据（白天不动），手动「立刻让小鸡回家庭睡觉」走 Ran 原链 com.alipay.antfarm.enterFamily→sleep(spaceType:ChickFamily)；手动「立刻叫醒」与自动叫醒走 com.alipay.antfarm.wakeUp(source:aixinxiaowutojiating)，独立开关默认关、起床窗内一次、UID北京日去重，挂本地串行链 afChickenSleepTick61，受三件套门禁+庄园开关+软风控冷却；暂停投喂兜底时段同步跟随自定义时间。②【亲密家庭帮喂+请客】两独立开关默认关，1:1 Ran 5444 行 JS：帮喂 enterFamily 取成员、对 HOME+HUNGRY+在家小鸡逐个 feedFriendAnimal(sceneCode:ChickFamily)、服务端 feedFriendLimit 上限自动跳过；请客⚠️会消耗美食，仅早餐06–11/午餐11–16/晚餐16–20餐次、库存足够且今日未 EatTogether 才发 familyEatTogether；挂本地首页定时链、首轮46/50秒错峰、UID日去重+限流补跑冷却。③【小鸡乐园·乐园币签到】1:1 Ran AFChickPark 三段链路：com.alipay.charitygamecenter.queryOptionalPlay 查活动并领已完成任务奖 → 三候选 com.alipay.antfarm.sign / com.alipay.charitygamecenter.sign / com.alipay.charitygamecenter.gameCenterSign(version:10.8.30) → com.alipay.antiep.finishTaskopengreen 补记签到任务，独立开关默认关、首轮54秒错峰、UID日去重。④【保护地巡护总闸漏网日志修复】用户反馈总电源关了日志仍出「保护地巡护：探测到…正在通过官方专有接口收取…」：定位 AntForestManager.m matchFriendIdAndBubbles: 里 userCreatureVO 巡护探测段位于 enableAutoCollect 门禁之前、只看被动回包不打总闸，故关总电源后仍刷误导日志；实际 collectMonopolyCreatureEnergyWithCode/receiveAnimalEnergyWithPropId 首行均有 enableGlobalAutomation 总闸、并未真发包。本版在探测段前置 enableGlobalAutomation 门禁，总电源关着时连探测日志也不再刷屏，不影响切号识别与其余门禁。所有现有成功功能判据、发包判据、风控与去重零改动。",
                 @"【修复方案B点击「阅读·可开读」闪退】v6.5.73：定位到 v6.5.72 showReadForestConfirm720 里确认条 bar 的约束引用了 host.centerXAnchor/host.centerYAnchor/host.widthAnchor，但 [host addSubview:bar] 写在 [NSLayoutConstraint activateConstraints:] 之后，激活时 bar 与 host 尚无共同祖先，UIKit 抛 NSInvalidArgumentException（no common ancestor）导致点击瞬间闪退；改为先 [host addSubview:bar] 再激活约束；同时确认条补 zPosition=30，须高于灰底遮挡 readConfirmOverlay 的 zPosition=20，否则「开始/取消」按钮被遮挡层盖住点不到；方案B胶囊五态/文案/位置/门禁与无纸化运行内核均零改动。",
@@ -10956,7 +10957,9 @@ static void initializeManager(void) {
     manager.enableScheduledGlobalShutdown = [defaults boolForKey:@"enableScheduledGlobalShutdown"];
     manager.scheduledGlobalShutdownTime = [defaults stringForKey:@"scheduledGlobalShutdownTime"] ?: @"23:00";
     NSInteger logLimitInit = [defaults integerForKey:@"logRetentionLimit"];
-    if (logLimitInit < 50 || logLimitInit > 2000) logLimitInit = 200;
+    // v6.5.76: 未自定义时默认上限 200→300，避免 AI 摸鱼等高频模块刷屏把无纸化逐章进度行挤出日志；
+    //   已手动设过 logRetentionLimit 的用户完全不受影响，picker 已有 300 档位、无需改 UI。
+    if (logLimitInit < 50 || logLimitInit > 2000) logLimitInit = 300;
     manager.logRetentionLimit = logLimitInit;
     manager.reviveStartTime = [defaults stringForKey:@"reviveStartTime"] ?: @"06:00";
     manager.reviveEndTime = [defaults stringForKey:@"reviveEndTime"] ?: @"23:59";

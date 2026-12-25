@@ -1057,6 +1057,11 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                     BRRecordProgressToBoard(current, total);   // v6.5.63: 看板显示无纸化阅读 x/150
                 }
                 if (current >= total) {
+                    // v6.5.76: 首章查询即满额（本轮一章都没上报）时补一行来源说明，
+                    //   避免「只弹满额、没有中间过程」被误读成刚读满；保留原「今日已满额」文案供完成标志匹配。
+                    if (firstChapter && gained == 0) {
+                        BRLog(@"无纸化阅读 · 本轮首章查询即满额，能量来自服务端既有进度，本轮未上报章节（非刚读满）");
+                    }
                     BRLog([NSString stringWithFormat:@"无纸化阅读 · 今日已满额 %ld/%ld g（服务端已打满，无需再读）", (long)current, (long)total]);
                     [self markDone];
                     return;

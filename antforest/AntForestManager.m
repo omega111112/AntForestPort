@@ -16537,7 +16537,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
     @try {
         // 保留足够的一轮扫描记录，面板仍只显示最近几条。
         NSMutableArray *arrLog = [[AntForestManager sharedInstance] logRecord];
-        NSInteger retention = self.logRetentionLimit > 0 ? self.logRetentionLimit : 200;
+        NSInteger retention = self.logRetentionLimit > 0 ? self.logRetentionLimit : 300; // v6.5.76: 默认兜底 200→300
         if (retention < 50) retention = 50;
         if (retention > 2000) retention = 2000;
         while(arrLog.count > (NSUInteger)(retention - 1)) {
