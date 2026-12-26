@@ -18788,6 +18788,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
         for (NSInteger i = (NSInteger)logsCopy.count - 1; i >= 0; i--) {
             NSString *line = [logsCopy[i] isKindOfClass:NSString.class] ? logsCopy[i] : nil;
             if (!line.length || ![line hasPrefix:dayFull]) continue;
+            // v6.5.85: 补回金豆本地完成短语后，保住 v6.5.60/v6.5.75 的跳过版口径——
+            //   含「需手动交互已跳过」的汇总行仅当「可自动项全做完」(a>0 且 a+c>=b) 才算完成，
+            //   防止「已完成 0/N 项，其余 N 项需手动交互已跳过」被子串误判为 ✓。
+            if ([line containsString:@"需手动交互已跳过"] && !afAutoItemsAllDoneSkippedSummary75(line)) continue;
             for (NSString *kw in keywords) {
                 if ([line containsString:kw]) return YES;
             }
@@ -18812,19 +18816,23 @@ static NSString *sAFLogLoadedScope6545 = nil;
         if (!enabled || !self.enableGlobalAutomation) {
             return @{@"name": name, @"state": @"off", @"text": [NSString stringWithFormat:@"%@ 关闭", name]};
         }
+        // v6.5.85: #full 完成集合是无条件优先判据——它由 addLog 旁路逐条持久化到 NSUserDefaults，
+        //   捐蛋/捐步另由 afDonateMarkDone658 直接写同份集合，均不受内存 logRecord 300 条滚动挤出影响，
+        //   与右上角实时进度同源。金豆/保护地/摸鱼/物种走独立 RPC 不进活力任务进度字典（total=0），
+        //   捐蛋/捐步 modKey=@"" 走不到进度分支：此前 #full 补查只在 total>0 分支内，导致这六项
+        //   「跑了却显示待跑」。现对所有 15 项先无条件查 #full 命中即判 ✓，再走 done/total 与 doneLogs
+        //   回退（无 modKey 的捐蛋/捐步以 name 作 #full 键）；纯展示、零发包、不改任何判据。
+        NSString *fullKw = modKey.length ? afFullKwForDailyModKey(modKey) : nil;
+        if (!fullKw.length) fullKw = name;
+        if (fullKw.length && [doneFullMap[[fullKw stringByAppendingString:@"#full"]] boolValue]) {
+            return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
+        }
         if (modKey.length) {
             NSDictionary *p = progressCopy[modKey];
             NSInteger done = [p[@"done"] integerValue];
             NSInteger total = [p[@"total"] integerValue];
             if (total > 0) {
                 if (done >= total) {
-                    return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
-                }
-                // v6.5.80: 进度字典按任务条数写，出现「已完成 a/b 项，其余 c 项需手动交互已跳过」时
-                //   done 恒 < total；若薛版 #full 已完成集合已置位（v6.5.75 判据 a>0 且 a+c>=b，
-                //   可自动项全做完），则不降级为 partial，直接判 ✓，与右上角实时进度口径统一。
-                NSString *fullKw = afFullKwForDailyModKey(modKey);
-                if (fullKw.length && [doneFullMap[[fullKw stringByAppendingString:@"#full"]] boolValue]) {
                     return @{@"name": name, @"state": @"done", @"text": [NSString stringWithFormat:@"%@ ✓", name]};
                 }
                 return @{@"name": name, @"state": @"partial", @"text": [NSString stringWithFormat:@"%@ %ld/%ld", name, (long)done, (long)total]};
@@ -18845,12 +18853,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
 
     // v6.5.79: 前 12 项 doneLogs 逐字对齐知遥 v3.5.1 dailyTaskStatusSnapshot；保留本地 3 项（无纸化阅读/捐蛋/捐步）与 UID 隔离进度源
     // v6.5.80: makeItem 进度分支补查薛版 #full 完成集合，消除「已完成却显示 x/y」的进度降级
+    // v6.5.85: makeItem 把 #full 补查提到所有带 modKey 模块无条件执行；金豆补回本地真实完成短语
     NSArray<NSDictionary *> *items = @[
         makeItem(@"能量雨", @"RAIN", self.enableAutoRain, @[@"能量雨：后台自动满分收取成功", @"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态，今日暂无可用场次", @"能量雨：今日"], @[], NO),
         makeItem(@"打地鼠", @"EARN", self.enableAutoEarn, @[@"打地鼠：后台 6 秒拼手速结算成功", @"打地鼠：后台 6 秒拼手速本轮已结束", @"打地鼠：今日暂无可用场次", @"打地鼠：今日"], @[], NO),
         makeItem(@"光盘", @"ECOLIFE", self.enableAutoEcoLife, @[@"光盘行动：后台自动打卡完成", @"光盘行动：今日已完成光盘打卡", @"光盘行动：今日"], @[], NO),
         makeItem(@"庄园", @"MANOR", self.enableAutoManor && globalOn, @[@"蚂蚁庄园：今日", @"蚂蚁庄园：当前所有"], @[@"ANTFARM_FOOD", @"MANOR"], NO),
-        makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：金豆乐园砸蛋", @"金豆夺宝：金猫矿工下钩", @"金豆夺宝：求签夺宝", @"金豆夺宝：今日"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
+        makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：金豆乐园砸蛋", @"金豆夺宝：金猫矿工下钩", @"金豆夺宝：求签夺宝", @"金豆夺宝：今日", @"金豆夺宝：当前有效支金豆任务已全部完成"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
         makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
         makeItem(@"领奖励", @"REWARD", self.enableAutoRewardTasks && globalOn, @[@"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"], @[@"VITALITY", @"DRAW", @"LOTTERY", @"LEYUAN", @"SIGN_TODAY"], NO),
         makeItem(@"保护地", @"MONOPOLY", self.enableAutoPatrolNew && globalOn, @[@"新版保护地：当前所有任务奖励已全部领取完毕"], @[@"MONOPOLY", @"HSDWY"], NO),
@@ -20564,7 +20573,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.84"
+#define AF_PLUGIN_VERSION @"6.5.85"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
