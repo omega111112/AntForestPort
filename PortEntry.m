@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.86"
+#define AF_VERSION_TAG  @"v6.5.87"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4842,6 +4842,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【金豆夺宝回包入口无条件诊断（方案B）】v6.5.87：回应「别人能跑为什么只有我的出问题」——五份对照源码（知遥/TrollFools/薛3.3.3/太子3.3.4/Ran4.2.4）金豆核心 8 个 RPC/H5 URL/23 个回包前缀/540 行回包处理及桥接 hook 安装逻辑逐字一致，21:42 日志亦证发包桥=金豆页桥、窗口活跃、URL 正确、index 已真正下发，故差异在运行时环境（支付宝版本/注入进程/桥类/账号灰度）而非代码缺功能。v6.5.86 的 6 类回包诊断全挂在「已识别金豆特征」之后，若回包根本没进本 hook 或 respId 前缀已变则一行都不会打，形成盲区。本版在 portTransformResponseData 回包最入口（任何前置 return 与金豆特征过滤之前）无条件打一行「bridge 类名/controller 类名/respId/opType/url」，带 30s 节流防刷屏：①若连入口心跳都没有＝回包压根没进本 hook（金豆页在另一进程/另一桥类，不是代码问题）；②若有入口行但 respId 非 rpc_af_gb_*＝支付宝改了回包协议，按实际值一比一适配；③若有 rpc_af_gb_* 入口行则回到 v6.5.86 下游诊断继续定死。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
                 @"【金豆夺宝发包/回包链路诊断日志】v6.5.86：用户手动停在金豆页复测仍跑不通，严格对照知遥/TrollFools/薛3.3.3/太子3.3.4/Ran4.2.4 五份源码确认 8 个 goldenbean RPC、H5 URL、23 个回包前缀、发包与 540 行回包处理逐字一致（不缺任何功能），卡点必在运行时发包/回包某一静默环节。本版仅补纯展示诊断日志、零发包判据改动：①发包前打「发包桥类型（金豆页桥/森林首页桥回落/其它）、金豆桥窗口活跃与否、目标 URL」；②请求队列 0.25s 去重拦下金豆请求时在面板打一行（此前仅 NSLog 不可见）；③index 真正下发到 bridge 打一行，区分「入队未下发」与「已下发无回包」；④index 回包 !ok 的静默 return 补打 respId/code/desc，ok=YES 补打一行不受 300s 汇总节流掩盖；⑤回包被 isForestDraw/isManor 前置排除时打一行。跑一次即可从日志定死卡在发包、去重、桥回落、回包未到、ok=NO 还是被截胡。所有成功判据/门禁/去重/风控/发包参数零改动。",
                 @"【日常任务状态#full补查全覆盖+金豆完成短语补齐】v6.5.85：按 12-26 账号2 真机日志（日志条目=300 被打满、最老仅到 12:51:22）与截图定位「金豆/摸鱼/保护地/物种/捐蛋/捐步跑了却显示待跑/已完1」——①【#full 补查无条件前置到全部 15 项】薛版单一完成集合 afDailyDoneKey6518 由 addLog 旁路逐条持久化到 NSUserDefaults、捐蛋/捐步另由 afDonateMarkDone658 直接写同份集合，均不受内存 300 条日志滚动挤出影响，与右上角实时进度同源；原 v6.5.80 补查只写在 makeItem 的 total>0 进度分支内，而金豆/保护地/摸鱼/物种走独立 RPC 不进活力任务进度字典（total=0）、捐蛋/捐步 modKey=@\"\" 根本走不到进度分支，六项永远够不到 #full。现对所有 15 项先无条件查 #full 命中即判 ✓（无 modKey 的捐蛋/捐步以 name 作 #full 键），再走 done/total 与 doneLogs 回退。②【金豆 doneLogs 补回本地真实完成短语】v6.5.79 对齐知遥时收窄了金豆词组，本地实际打的「金豆夺宝：当前有效支金豆任务已全部完成（已完成 X/Y 项…）」不在其中，现补回；同时对 logDoneToday 增加跳过版保护——含「需手动交互已跳过」的汇总行仅当可自动项全做完(a>0 且 a+c>=b)才算完成，保住 v6.5.60/v6.5.75 的 0/N 全跳过不误报口径。纯展示判定，零发包、不改任何成功判据/门禁/去重/风控、日志上限维持 300。",
                 @"【关开关队列即时停+小鸡睡觉回退+手动面板全覆盖+检查更新双仓库】v6.5.84：①【关开关后队列残留即时停（全场景）】22:06:44 关闭芭芭农场后已入队的 13 项肥料任务仍跑到 22:11:18：根因共享 vitalityTaskQueue 仅在拉取/入队处查开关、出队执行不复查，v6.5.31 只给 OCEAN 加过出队复查。现把出队前场景复查扩展到全部 13 组（农场/海洋任务/摸鱼/物种/保护地/领奖励·寻宝·绿洲），关闭则丢弃该项异步处理下一条，正在执行的当前项自然收尾；不改任何成功/发包判据与风控。②【小鸡睡觉回退发出即记账】22:07 真机证伪 v6.5.83 回查确认：sleep 包生效、小鸡真睡，但个人小屋直发通道上 rpc_manor_sleepv683_ 状态回查回包无法到达（v5.1.23~27/v6.5.74 同款老坑），导致「7 秒未取到服务端状态·暂不判定已睡」且每 60 秒反复重发。现回退到 v6.5.82「发出即置当日名额」稳定口径，删掉 1.6 秒回查/7 秒超时/60 秒冷却/3 次上限，文案改诚实「已发送 sleep 请求（发出即记账，是否真睡以游戏内实际状态为准）」，不谎报已确认也不打误导失败；保留 v6.5.83 的 SLEEPY 真值暂停投喂日志区分（只读不依赖回查）。发包判据/参数/桥/门禁/时段/风控零改动。③【手动操作面板全覆盖】按用户要求把串行链全部 13 组及组内独立动作（能量雨/打地鼠/光盘/庄园体检/小鸡睡觉/庄园抽抽乐/金豆/农场/新村/活力值领奖/森林寻宝/绿洲乐园/阶梯大奖/保护地/海洋清理/海洋任务/AI摸鱼/神奇物种）逐项列出，跑漏可单项立即补跑，每组调用链内同一 force/单项入口，不改任何门禁/去重/风控。④【检查更新双仓库对比】按上次约定，手动「检查更新」同时查询知遥 linjianyi1998/AntForest-ZhiYao 与本人 omega111112/AntForestPort 两边 releases/latest，分别展示版本号/发布时间/更新说明/跳转链接并各自 afIsVersionNewer 独立判断，任一方 404/限流不影响另一方；纯展示/联网检查不改任何判据。",
@@ -11563,6 +11564,32 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
         NSString *bridgeUrlStr = [manager effectiveUrlForBridge:self];
         if (bridgeUrlStr.length) ctrlUrl = [NSURL URLWithString:bridgeUrlStr];
     }
+    // v6.5.87 方案B：回包最入口无条件诊断（在任何前置 return 与金豆特征过滤之前）。
+    // 目的：区分「回包压根没进本 hook（运行进程/桥类差异）」与「进了但 respId 前缀已变（支付宝协议差异）」。
+    // 金豆相关回包必打；其余回包每 5 秒打一条心跳，证明 transformResponseData: 是否被调用过。
+    @try {
+        NSDictionary *entryDict = [value isKindOfClass:NSDictionary.class] ? value : nil;
+        NSDictionary *entryRes = [entryDict[@"resData"] isKindOfClass:NSDictionary.class] ? entryDict[@"resData"] : nil;
+        NSString *entryRespId = [NSString stringWithFormat:@"%@", entryDict[@"responseId"] ?: (entryDict[@"callbackId"] ?: @"")];
+        NSString *entryOpType = [NSString stringWithFormat:@"%@", entryDict[@"operationType"] ?: (entryRes[@"operationType"] ?: (manager.lastRpcOperationType ?: @""))];
+        BOOL entryIsGb = isGoldenBeanURL(ctrlUrl) || [entryRespId containsString:@"rpc_af_gb_"] ||
+                         [entryRespId.lowercaseString containsString:@"goldenbean"] ||
+                         [entryOpType.lowercaseString containsString:@"goldenbean"];
+        static NSTimeInterval sGbEntryDiagLastAt = 0;
+        NSTimeInterval entryNow = [[NSDate date] timeIntervalSince1970];
+        if (entryIsGb || entryNow - sGbEntryDiagLastAt >= 5.0) {
+            sGbEntryDiagLastAt = entryNow;
+            NSString *entryKeysFull = entryDict.count ? [[entryDict allKeys] description] : @"(非字典)";
+            NSString *entryKeys = entryKeysFull.length > 160 ? [entryKeysFull substringToIndex:160] : entryKeysFull;
+            [manager recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断B·回包入口：bridge=%@，controller=%@，respId=%@，opType=%@，url=%@，keys=%@",
+                                  NSStringFromClass([self class]),
+                                  controller ? NSStringFromClass([controller class]) : @"nil",
+                                  entryRespId.length ? entryRespId : @"(空)",
+                                  entryOpType.length ? entryOpType : @"(空)",
+                                  ctrlUrl.absoluteString ?: @"(空)",
+                                  entryKeys]];
+        }
+    } @catch (NSException *e) {}
 #if ENABLE_PROBE_LOGS
     @try {
         NSString *resStr = nil;
