@@ -3198,6 +3198,10 @@ static const NSTimeInterval kRPCQueueDedupeWindow = 0.25; // 去重窗口（秒�
 
 static void rpcQueueFlushNow(id bridge, NSString *msg, NSString *url) {
     if (!bridge || !msg.length) return;
+    // v6.5.86 诊断：金豆 index 真正下发到 bridge 时打一行，区分「入队未下发」与「已下发但无回包」
+    if ([msg containsString:@"com.alipay.goldenbean.index"]) {
+        [[AntForestManager sharedInstance] recordStage:@"金豆夺宝 · 诊断：index 已真正下发到 bridge"];
+    }
     if ([bridge respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
         [bridge _doFlushMessageQueue:msg url:url];
     }
@@ -3249,6 +3253,10 @@ static void rpcQueueEnqueue(id bridge, NSString *msg, NSString *url) {
     sRPCQueueRecent = alive;
     for (NSDictionary *recent in sRPCQueueRecent) {
         if ([recent[@"key"] isEqualToString:key]) {
+            // v6.5.86 诊断：去重拦下金豆请求时在面板可见（此前只有 NSLog，日志面板看不到）
+            if ([msg containsString:@"com.alipay.goldenbean"]) {
+                [[AntForestManager sharedInstance] recordStage:@"金豆夺宝 · 诊断：发包被 0.25s 去重窗口拦下（未真正发出）"];
+            }
             NSLog(@"[AntForestPort][Diag] 请求队列：已拦下短时间内的重复请求");
             return;
         }
@@ -14139,6 +14147,10 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
     sGbPendingIndexAt = now;
     if (!sSerialRoutineSilentScout) {
         [self recordStage:@"金豆夺宝：正在后台拉取金豆首页与矿工状态..."];
+        // v6.5.86 诊断：把发包桥类型、金豆桥窗口活跃态与目标 URL 打进面板，定位「发包了却静默停住」
+        id gbDiagBridge = [self effectiveGoldenBeanBridge];
+        NSString *gbDiagKind = (gbDiagBridge == self.goldenBeanBridge) ? @"金豆页桥" : ((gbDiagBridge == self.jsBridge) ? @"森林首页桥(回落)" : @"其它桥");
+        [self recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断：发包桥=%@，金豆桥窗口活跃=%@，目标=%@", gbDiagKind, afBridgeHasActiveWindow(self.goldenBeanBridge) ? @"是" : @"否", [self effectiveGoldenBeanUrlForBridge:gbDiagBridge]]];
     }
     [self sendGoldenBeanRpc:@"com.alipay.goldenbean.index"
                 requestData:@[@{
@@ -15005,7 +15017,11 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
             sGbNextIndexIsRefreshOnly = NO;
             sGbPendingIndexAt = 0;
             if (!ok) {
-                if (!isRefreshOnly) [self finishGoldenBeanRoundAndSyncOrchard];
+                // v6.5.86 诊断：此前 !ok 直接静默 return，日志面板看不到回包是否已到、错误码是什么
+                if (!isRefreshOnly) {
+                    [self recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断：index 回包 ok=NO（respId=%@，code=%@，desc=%@），结束本轮", respId ?: @"(空)", resData[@"code"] ?: @"(空)", (resData[@"desc"] ?: resData[@"errorMsg"]) ?: @"(空)"]];
+                    [self finishGoldenBeanRoundAndSyncOrchard];
+                }
                 return;
             }
             
@@ -15018,6 +15034,10 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
             }
             
             if (!isRefreshOnly) {
+                // v6.5.86 诊断：index 回包 ok=YES 必打一行（不受下方 300s 汇总节流掩盖），确认回包链路是否通
+                if (!sSerialRoutineSilentScout) {
+                    [self recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断：收到 index 回包 ok=YES（respId=%@，jarInfo=%@，signInfo=%@，minerInfo=%@）", respId ?: @"(空)", jarInfo ? @"有" : @"无", resData[@"signInfo"] ? @"有" : @"无", resData[@"minerInfo"] ? @"有" : @"无"]];
+                }
                 static NSTimeInterval sLastGbSummaryAt = 0;
                 if ((!sSerialRoutineSilentScout || beanDelta > 0) && (now - sLastGbSummaryAt >= 300.0)) {
                     sLastGbSummaryAt = now;
@@ -17783,6 +17803,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                     (!respId.length && (nowRoute - sGbPendingTaskAwardAt < 8.0) && resData[@"incAwardCount"] != nil) ||
                                     (!respId.length && (nowRoute - sGbPendingFortuneAt < 10.0) && resData[@"beanDelta"] != nil) ||
                                     (!respId.length && (nowRoute - sGbPendingSignAt < 10.0) && !resData[@"taskList"] && !resData[@"taskInfoList"] && !resData[@"bubbles"]));
+            if ([respId hasPrefix:@"rpc_af_gb_"] && !isGoldenBeanResp) {
+                // v6.5.86 诊断：金豆回包被前置处理器截胡时打一行，定位「回包进了但没进金豆处理器」
+                [self recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断：回包被前置排除（respId=%@，isForestDraw=%@，isManorEarly=%@）", respId, isForestDrawResp ? @"Y" : @"N", isManorPayloadEarly ? @"Y" : @"N"]];
+            }
             if (isGoldenBeanResp) {
                 [self handleGoldenBeanResponse:dict respId:respId];
             }
@@ -20573,7 +20597,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.85"
+#define AF_PLUGIN_VERSION @"6.5.86"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
