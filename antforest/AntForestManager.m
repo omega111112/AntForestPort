@@ -2345,7 +2345,13 @@ static BOOL isNoiseProbeLog(NSString *log) {
     NSDictionary *dict = (NSDictionary *)value;
     NSDictionary *resData = [dict[@"resData"] isKindOfClass:NSDictionary.class] ? dict[@"resData"] : dict;
     
-    // v6.5.52: 先排除明确的非庄园 RPC 前缀/operationType（仅前缀与操作名，不含共享结构字段）
+    // v6.5.89: 对齐 TrollFools 原版 isManorResponse 顺序——金豆/森林/农场专属结构在第一段先排除，
+    //   必须先于下方 farmTaskList 判庄园！12-27 09:27 账号2 手动停在金豆页日志实证：
+    //   com.alipay.goldenbean.index 真回包 resKeys 同时含 jarInfo 与 farmTaskList，且本支付宝版本
+    //   回包 respId=(空)、opType 空（剥掉 callbackId），仅靠前缀排除失效，落到 farmTaskList 被误判为
+    //   庄园回包截胡，导致 isManorPayloadEarly=YES → isGoldenBeanResp=NO，handleGoldenBeanResponse
+    //   从未被调用（金豆数据已回却跑不通）。TrollFools 原版把 jarInfo 等金豆结构放最前 return NO，
+    //   故其不受回包剥 callbackId 影响。本版把金豆专属结构提前纳入第一段排除，保留知遥庄园唯一结构优先判定。
     NSString *cbIdEarly = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
     NSString *opTypeEarly = [NSString stringWithFormat:@"%@", (dict[@"operationType"] ?: resData[@"operationType"]) ?: @""];
     if ([cbIdEarly hasPrefix:@"rpc_af_farm_"] ||
@@ -2354,7 +2360,16 @@ static BOOL isNoiseProbeLog(NSString *log) {
         [cbIdEarly hasPrefix:@"rpc_gc_comp_"] ||
         [opTypeEarly containsString:@"orchard"] ||
         [opTypeEarly containsString:@"goldenbean"] ||
-        [opTypeEarly containsString:@"triggerTbTask"]) {
+        [opTypeEarly containsString:@"triggerTbTask"] ||
+        dict[@"jarInfo"] || resData[@"jarInfo"] ||
+        dict[@"fortuneDrawInfo"] || resData[@"fortuneDrawInfo"] ||
+        dict[@"minerInfo"] || resData[@"minerInfo"] ||
+        dict[@"floatingBeans"] || resData[@"floatingBeans"] ||
+        dict[@"marketingPopupTask"] || resData[@"marketingPopupTask"] ||
+        dict[@"manureExchangeInfo"] || resData[@"manureExchangeInfo"] ||
+        dict[@"sproutInfo"] || resData[@"sproutInfo"] ||
+        dict[@"receptionAwardCount"] != nil || resData[@"receptionAwardCount"] != nil ||
+        (resData[@"currentLevel"] != nil && resData[@"taskProgress"] != nil)) {
         return NO;
     }
     
@@ -20597,7 +20612,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.88"
+#define AF_PLUGIN_VERSION @"6.5.89"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

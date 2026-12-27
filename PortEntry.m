@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.88"
+#define AF_VERSION_TAG  @"v6.5.89"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -4842,6 +4842,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【金豆夺宝根因修复：isManorResponse 金豆结构排除提到 farmTaskList 之前（对齐 TrollFools 原版）】v6.5.89：12-27 09:27 账号2 手动停在金豆页日志一次定死根因——com.alipay.goldenbean.index 真回包已回到 transformResponseData（resCode=100 成功、resKeys 含 jarInfo/taskList/targetRewardInfo/taskAwardToReceive/farmTaskList），但被 isManorResponse 误判为「蚂蚁庄园回包」截胡：本支付宝版本回包 respId=(空)、opType 空（剥掉 callbackId/responseId），第一段仅靠 rpc_af_gb_/goldenbean 前缀排除失效，而我的 fork 把「farmTaskList→判庄园 YES」排在「jarInfo→排除金豆 NO」之前，导致 isManorPayloadEarly=YES → isGoldenBeanResp=NO，handleGoldenBeanResponse 从未被调用（金豆数据已回却跑不通）。对照 TrollFools 原版：jarInfo/minerInfo/fortuneDrawInfo/manureExchangeInfo 等金豆专属结构在第一段先 return NO，再判庄园，故其不受回包剥 callbackId 影响；知遥原版虽同序但依赖回包带回 rpc_af_gb_ 前缀在第一段排除。本版将金豆/森林/农场专属结构排除提前纳入 isManorResponse 第一段（与 TrollFools 1:1 顺序一致），保留知遥庄园唯一结构优先判定与其余全部判据；此前 v6.5.86~88 纯诊断不动。这才是「别人能跑只有我的不行」的真正原因——不是环境差异、不是缺功能，而是判据顺序与回包剥 callbackId 叠加。",
                 @"【金豆夺宝回包入口resData诊断（方案B补充）】v6.5.88：按 12-27 01:45 账号2 方案B日志定位——①回包确实进 hook（bridge=XRJsBridge 被自动扫描接管），推翻「回包没进本hook/桥类没覆盖」假设；②所有回包 respId=(空)、顶层 keys 仅 (resData, ariverRpcTraceId, header)，发包所带 callbackId=rpc_af_gb_* 在回包里未回传；③日志中 opType=com.alipay.goldenbean.index 实为 lastRpcOperationType 兜底值（回包自身无 operationType），紧跟其后的 enterFarm/takeLook 等森林首页正常回包同样 respId 空、被同一兜底误标，并非金豆 index 真回包；④本轮为 00:00 自动调度、金豆桥窗口不活跃，发包回落森林首页桥 home.html 上下文，本就不返回金豆首页数据。本版在诊断B入口行补打「opType 来源（回包自带/上次发包兜底）、resCode、resKeys（resData 内部字段）」，跑一次即可区分「请求没到金豆服务（resKeys 为森林首页字段）」与「金豆数据已回但 respId 空致路由失效（resKeys 含 jarInfo/minerInfo）」与「服务端拒绝（resCode 错误）」。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
                 @"【金豆夺宝回包入口无条件诊断（方案B）】v6.5.87：回应「别人能跑为什么只有我的出问题」——五份对照源码（知遥/TrollFools/薛3.3.3/太子3.3.4/Ran4.2.4）金豆核心 8 个 RPC/H5 URL/23 个回包前缀/540 行回包处理及桥接 hook 安装逻辑逐字一致，21:42 日志亦证发包桥=金豆页桥、窗口活跃、URL 正确、index 已真正下发，故差异在运行时环境（支付宝版本/注入进程/桥类/账号灰度）而非代码缺功能。v6.5.86 的 6 类回包诊断全挂在「已识别金豆特征」之后，若回包根本没进本 hook 或 respId 前缀已变则一行都不会打，形成盲区。本版在 portTransformResponseData 回包最入口（任何前置 return 与金豆特征过滤之前）无条件打一行「bridge 类名/controller 类名/respId/opType/url」，带 30s 节流防刷屏：①若连入口心跳都没有＝回包压根没进本 hook（金豆页在另一进程/另一桥类，不是代码问题）；②若有入口行但 respId 非 rpc_af_gb_*＝支付宝改了回包协议，按实际值一比一适配；③若有 rpc_af_gb_* 入口行则回到 v6.5.86 下游诊断继续定死。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
                 @"【金豆夺宝发包/回包链路诊断日志】v6.5.86：用户手动停在金豆页复测仍跑不通，严格对照知遥/TrollFools/薛3.3.3/太子3.3.4/Ran4.2.4 五份源码确认 8 个 goldenbean RPC、H5 URL、23 个回包前缀、发包与 540 行回包处理逐字一致（不缺任何功能），卡点必在运行时发包/回包某一静默环节。本版仅补纯展示诊断日志、零发包判据改动：①发包前打「发包桥类型（金豆页桥/森林首页桥回落/其它）、金豆桥窗口活跃与否、目标 URL」；②请求队列 0.25s 去重拦下金豆请求时在面板打一行（此前仅 NSLog 不可见）；③index 真正下发到 bridge 打一行，区分「入队未下发」与「已下发无回包」；④index 回包 !ok 的静默 return 补打 respId/code/desc，ok=YES 补打一行不受 300s 汇总节流掩盖；⑤回包被 isForestDraw/isManor 前置排除时打一行。跑一次即可从日志定死卡在发包、去重、桥回落、回包未到、ok=NO 还是被截胡。所有成功判据/门禁/去重/风控/发包参数零改动。",
