@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.90"
+#define AF_VERSION_TAG  @"v6.5.91"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2398,30 +2398,49 @@ static void afRunDonate61(void) {
     // v6.5.10：无论是否带 _day 日期戳，都读取分项真实值。
     //   v6.5.9 曾因"缺 _day 就整份当空"导致老数据全部归到"其它"——已废弃该做法。
     //   跨天残留改由写入端日期戳在下次入账时重建，显示端只做"按今日总和调平"，保证每项保留真实占比。
-    NSInteger rain    = [bd[@"rain"] integerValue];
-    NSInteger mole    = [bd[@"mole"] integerValue];
-    NSInteger friendG = [bd[@"friend"] integerValue];
-    NSInteger reward  = [bd[@"reward"] integerValue];
-    NSInteger animal  = [bd[@"animal"] integerValue];
-    NSInteger species = [bd[@"species"] integerValue]; // v6.5.9 神奇物种独立分项
-    NSInteger selfG   = [bd[@"self"] integerValue];
+    // v6.5.91: 分项按来源具名展示——除固定 7 个来源外，breakdown 里其余带名称的来源
+    //   (如 AFBookRead 用中文 key 写入的「无纸化阅读」) 一律按原名带数值列出，不再笼统归进「其它」。
+    //   仅真正无名称的差额才叫「其它」；纯展示改动，不改任何入账口径/Σ分项==今日总和 的调平原则。
+    NSArray<NSString *> *afFixedOrder = @[@"rain", @"mole", @"friend", @"species", @"reward", @"animal", @"self"];
+    NSDictionary<NSString *, NSString *> *afFixedNames = @{
+        @"rain":@"能量雨", @"mole":@"打地鼠", @"friend":@"其它收取",
+        @"species":@"神奇物种", @"reward":@"领奖", @"animal":@"保护地巡护", @"self":@"自己"
+    };
+    NSMutableArray<NSMutableDictionary *> *afBreakdownItems = [NSMutableArray array];
+    for (NSString *k in afFixedOrder) {
+        NSInteger v = [bd[k] integerValue];
+        if (v > 0) [afBreakdownItems addObject:[@{@"name": afFixedNames[k], @"val": @(v)} mutableCopy]];
+    }
+    // 具名来源（非固定 key、非 _day、值>0）：按 key 升序稳定排列，名称即原 key（如「无纸化阅读」）。
+    NSMutableArray<NSString *> *afNamedKeys = [NSMutableArray array];
+    for (NSString *k in bd) {
+        if (![k isKindOfClass:NSString.class] || [k isEqualToString:@"_day"] || afFixedNames[k]) continue;
+        id v651 = bd[k];
+        if (![v651 respondsToSelector:@selector(integerValue)] || [v651 integerValue] <= 0) continue;
+        [afNamedKeys addObject:k];
+    }
+    [afNamedKeys sortUsingSelector:@selector(compare:)];
+    for (NSString *k in afNamedKeys) {
+        [afBreakdownItems addObject:[@{@"name": k, @"val": @([bd[k] integerValue])} mutableCopy]];
+    }
     NSInteger todayTotal = [AntForestManager sharedInstance].todayCollectedEnergy;
 
     // v6.5.10 显示调平：保证分解之和严格等于今日总和，每项都保留真实数值。
     //   today<=0→全归零；Σ分项>today(旧数据残留)→按比例压缩、误差归"其它"；Σ分项<today(未打标签)→差额归"其它"。
-    if (todayTotal <= 0) { rain = mole = friendG = reward = animal = species = selfG = 0; }
-    NSInteger sumBreakdown = rain + mole + friendG + reward + animal + species + selfG;
+    NSInteger sumBreakdown = 0;
+    for (NSDictionary *it in afBreakdownItems) sumBreakdown += [it[@"val"] integerValue];
     NSInteger other = 0;
-    if (todayTotal > 0 && sumBreakdown > todayTotal) {
+    if (todayTotal <= 0) {
+        [afBreakdownItems removeAllObjects];
+    } else if (sumBreakdown > todayTotal) {
         double scale6510 = (double)todayTotal / (double)sumBreakdown;
-        rain    = (NSInteger)(rain    * scale6510);
-        mole    = (NSInteger)(mole    * scale6510);
-        friendG = (NSInteger)(friendG * scale6510);
-        reward  = (NSInteger)(reward  * scale6510);
-        animal  = (NSInteger)(animal  * scale6510);
-        species = (NSInteger)(species * scale6510);
-        selfG   = (NSInteger)(selfG   * scale6510);
-        other = todayTotal - (rain + mole + friendG + reward + animal + species + selfG); // 吸收舍入误差
+        NSInteger used6510 = 0;
+        for (NSMutableDictionary *it in afBreakdownItems) {
+            NSInteger v = (NSInteger)([it[@"val"] integerValue] * scale6510);
+            it[@"val"] = @(v);
+            used6510 += v;
+        }
+        other = todayTotal - used6510; // 吸收舍入误差
         if (other < 0) other = 0;
     } else {
         other = todayTotal - sumBreakdown;
@@ -2430,17 +2449,15 @@ static void afRunDonate61(void) {
 
     NSString *afRankName4833 = (self.segment.selectedSegmentIndex == 1) ? @"森友榜" : @"好友榜";
     // v6.5.11：分项一律按需显示(值>0才列出)，不再无条件显示"能量雨0+打地鼠0+好友0"；
-    //   且分项名去掉误导性的"好友"字样——breakdown 的 friend 实为兜底归类，非真实收好友能量，
-    //   真实好友收取见"好友榜合计"。这里统一改称"其它收取"避免与好友榜混淆。
+    //   v6.5.91：分项名统一按来源具名展示（含 breakdown 中的中文具名来源），不再把「无纸化阅读」等吞进「其它」。
     NSMutableString *line2 = [NSMutableString stringWithFormat:@"今日 %ld g", (long)todayTotal];
     BOOL afHasTerm6511 = NO;
-    if (rain    > 0) { [line2 appendFormat:@" = 能量雨 %ld", (long)rain];    afHasTerm6511 = YES; }
-    if (mole    > 0) { [line2 appendFormat:@"%@ 打地鼠 %ld", afHasTerm6511 ? @" +" : @" =", (long)mole];    afHasTerm6511 = YES; }
-    if (friendG > 0) { [line2 appendFormat:@"%@ 其它收取 %ld", afHasTerm6511 ? @" +" : @" =", (long)friendG]; afHasTerm6511 = YES; }
-    if (species > 0) { [line2 appendFormat:@"%@ 神奇物种 %ld", afHasTerm6511 ? @" +" : @" =", (long)species]; afHasTerm6511 = YES; }
-    if (reward  > 0) { [line2 appendFormat:@"%@ 领奖 %ld", afHasTerm6511 ? @" +" : @" =", (long)reward];  afHasTerm6511 = YES; }
-    if (animal  > 0) { [line2 appendFormat:@"%@ 巡护 %ld", afHasTerm6511 ? @" +" : @" =", (long)animal];  afHasTerm6511 = YES; }
-    if (selfG   > 0) { [line2 appendFormat:@"%@ 自己 %ld", afHasTerm6511 ? @" +" : @" =", (long)selfG];   afHasTerm6511 = YES; }
+    for (NSDictionary *it in afBreakdownItems) {
+        NSInteger v = [it[@"val"] integerValue];
+        if (v <= 0) continue;
+        [line2 appendFormat:@"%@ %@ %ld", afHasTerm6511 ? @" +" : @" =", it[@"name"], (long)v];
+        afHasTerm6511 = YES;
+    }
     if (other   > 0) { [line2 appendFormat:@"%@ 其它 %ld", afHasTerm6511 ? @" +" : @" =", (long)other];   afHasTerm6511 = YES; }
 
     h.numberOfLines = 3;
@@ -4991,6 +5008,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【好友榜今日能量分项具名展示+手动日志去重】v6.5.91：①好友榜页头统计行此前只认 rain/mole/friend/reward/animal/species/self 七个固定 key，其余带名称来源（如 AFBookRead 以中文 key「无纸化阅读」写入的 150g）全被吞进「其它」，导致截图出现「其它 150」看不出来源。现改为通用具名分项：固定来源保留原名并把 animal「巡护」明确为「保护地巡护」，breakdown 中所有其余具名 key（值>0）按 key 原名带数值列出并计入调平，仅真正无名称的差额才叫「其它」；本次截图即变为「能量雨 190 + 打地鼠 13 + 其它收取 75 + 无纸化阅读 150」，今后任何新增具名来源自动带名称。纯展示改动，不改入账口径/Σ分项==今日总和 的调平原则/发包/判据/风控。②修复手动面板运动路线/步数复活按钮日志「立即执行立即执行…」重复前缀（label 已含「立即执行」时不再重复拼接）。",
                 @"【删除金豆诊断+移植运动路线(收运动币)+步数复活/任务找回】v6.5.90：①金豆夺宝已于 12-27 09:54 日志确认闭环跑通（签到+588支/求签+128支/27项支金豆任务/攒豆链路全通），按用户要求删净 v6.5.86~88 全部纯诊断日志（PortEntry.m 方案B回包入口整块，AntForestManager.m 7处金豆诊断与诊断专用变量），保留 v6.5.89 isManorResponse 根因修复与历史 changelog。②【运动路线（收运动币）】1:1 移植薛宇航3.3.3原生发包模板(iOS clientOS、15项 features、13条 sportsplay/sportshealth RPC)与 Ran4.2.4 pathWalk 决策逻辑（优先完成次数最少的未锁定主题、排除5个 bad 城市、选未完成路线、queryPath 步数推进计算、go/receiveEvent 开宝箱），串联每日签到+运动任务领币+收运动币+行走路线推进开宝箱四子链。③【步数复活/任务找回】1:1 移植 Ran4.2.4 steprevive 全套：queryTaskList→triggerTask→completeTask 做今日复活任务换次数，queryUserReviveStepT2→reviveSteps 用次数找回历史步数（挑 count 最大日期、跳过 max）。两项各自独立开关默认关、按 UID+北京日去重、复用前端自闭环队列/三件套门禁/软风控冷却/限流补跑冷却，设置页第6组与手动面板各增一键入口。不涉钱不浏览、不改任何现有成功判据。",
                 @"【金豆夺宝根因修复：isManorResponse 金豆结构排除提到 farmTaskList 之前（对齐 TrollFools 原版）】v6.5.89：12-27 09:27 账号2 手动停在金豆页日志一次定死根因——com.alipay.goldenbean.index 真回包已回到 transformResponseData（resCode=100 成功、resKeys 含 jarInfo/taskList/targetRewardInfo/taskAwardToReceive/farmTaskList），但被 isManorResponse 误判为「蚂蚁庄园回包」截胡：本支付宝版本回包 respId=(空)、opType 空（剥掉 callbackId/responseId），第一段仅靠 rpc_af_gb_/goldenbean 前缀排除失效，而我的 fork 把「farmTaskList→判庄园 YES」排在「jarInfo→排除金豆 NO」之前，导致 isManorPayloadEarly=YES → isGoldenBeanResp=NO，handleGoldenBeanResponse 从未被调用（金豆数据已回却跑不通）。对照 TrollFools 原版：jarInfo/minerInfo/fortuneDrawInfo/manureExchangeInfo 等金豆专属结构在第一段先 return NO，再判庄园，故其不受回包剥 callbackId 影响；知遥原版虽同序但依赖回包带回 rpc_af_gb_ 前缀在第一段排除。本版将金豆/森林/农场专属结构排除提前纳入 isManorResponse 第一段（与 TrollFools 1:1 顺序一致），保留知遥庄园唯一结构优先判定与其余全部判据；此前 v6.5.86~88 纯诊断不动。这才是「别人能跑只有我的不行」的真正原因——不是环境差异、不是缺功能，而是判据顺序与回包剥 callbackId 叠加。",
                 @"【金豆夺宝回包入口resData诊断（方案B补充）】v6.5.88：按 12-27 01:45 账号2 方案B日志定位——①回包确实进 hook（bridge=XRJsBridge 被自动扫描接管），推翻「回包没进本hook/桥类没覆盖」假设；②所有回包 respId=(空)、顶层 keys 仅 (resData, ariverRpcTraceId, header)，发包所带 callbackId=rpc_af_gb_* 在回包里未回传；③日志中 opType=com.alipay.goldenbean.index 实为 lastRpcOperationType 兜底值（回包自身无 operationType），紧跟其后的 enterFarm/takeLook 等森林首页正常回包同样 respId 空、被同一兜底误标，并非金豆 index 真回包；④本轮为 00:00 自动调度、金豆桥窗口不活跃，发包回落森林首页桥 home.html 上下文，本就不返回金豆首页数据。本版在诊断B入口行补打「opType 来源（回包自带/上次发包兜底）、resCode、resKeys（resData 内部字段）」，跑一次即可区分「请求没到金豆服务（resKeys 为森林首页字段）」与「金豆数据已回但 respId 空致路由失效（resKeys 含 jarInfo/minerInfo）」与「服务端拒绝（resCode 错误）」。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
@@ -9435,7 +9453,7 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     }
     // v6.5.90：运动路线/步数复活为 PortEntry.m 静态注入链，手动面板在此直接触发 force 入口。
     if ([action isEqualToString:@"sportsroute"] || [action isEqualToString:@"steprevive"]) {
-        [mgr recordStage:[NSString stringWithFormat:@"手动操作 · 立即执行%@", label]];
+        [mgr recordStage:[NSString stringWithFormat:@"手动操作 · %@%@", [label hasPrefix:@"立即执行"] ? @"" : @"立即执行", label]];
         afRunSportsNewModule690Force([action isEqualToString:@"sportsroute"] ? @"sportspath" : @"steprevive");
         return;
     }
