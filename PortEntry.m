@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.91"
+#define AF_VERSION_TAG  @"v6.5.92"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1278,7 +1278,7 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"var PH={apiVersion:'energy',canAddHome:false,chInfo:'medical_health',clientAuthStatus:'not_support',clientOS:'ios',features:FEAT,topTaskId:''};"
                @"var QBM={apiVersion:'energy',bubbleId:'',canAddHome:false,chInfo:'ch_shouquan_shouye',clientAuthStatus:'not_support',clientOS:'ios',distributionChannel:'',features:FEAT,outBizNo:''};"
                @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.signInCoinTask',[{operatorType:'signIn'}],function(r){"
-               @"var sg=first(r,'signed',null);if(sg===false||sg===0||sg==='false'){MEMO='运动路线·今日已签到';}else if(okr(r)||!BAD(r)){CLAIM++;MK();MEMO='运动路线·每日签到完成';}"
+               @"var sg=first(r,'signed',null);if(sg===false||sg===0||sg==='false'){MEMO='运动路线·今日已签到';L('签到:已签');}else if(okr(r)||!BAD(r)){CLAIM++;MK();MEMO='运动路线·每日签到完成';L('签到:完成');}"
                @"});"
                @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.queryCoinTaskPanel',[PH],function(r){"
                @"var list=first(r,'taskList',[]);if(!Array.isArray(list))list=[];"
@@ -1287,18 +1287,18 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"if(st==='HAS_RECEIVED'||st==='RECEIVED')return;"
                @"if(st==='WAIT_RECEIVE'){var aid=t.assetId||'';if(aid)push('com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy',[{apiVersion:'energy',medEnergyBallInfoRecordIds:[aid],pickAllEnergyBall:false,source:'SPORT'}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});return;}"
                @"if(!act||!tid)return;"
-               @"function doneTask(){push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.completeTask',[{taskAction:act,taskId:tid}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});}"
+               @"function doneTask(){push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.completeTask',[{taskAction:act,taskId:tid}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();L('领币:'+tid);}});}"
                @"if(t.needSignUp)push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.signUpTask',[{taskId:tid}],function(u){if(okr(u)||!BAD(u))doneTask();});else doneTask();"
                @"})(list[i]);"
                @"});"
                @"push('com.alipay.sportshealth.biz.rpc.sportsHealthHomeRpc.queryEnergyBubbleModule',[QBM],function(r){"
                @"var bl=first(r,'recBubbleList',[]);if(!Array.isArray(bl))bl=[];"
-               @"for(var i=0;i<bl.length;i++)(function(b){var id=b.energyBallInfoRecordId||b.recordId||b.bubbleId||b.assetId||'';if(id)push('com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy',[{apiVersion:'energy',medEnergyBallInfoRecordIds:[id],pickAllEnergyBall:false,source:'SPORT'}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});})(bl[i]);"
+               @"for(var i=0;i<bl.length;i++)(function(b){var id=b.energyBallInfoRecordId||b.recordId||b.bubbleId||b.assetId||'';if(id)push('com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy',[{apiVersion:'energy',medEnergyBallInfoRecordIds:[id],pickAllEnergyBall:false,source:'SPORT'}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();L('收运动气泡');}});})(bl[i]);"
                @"});"
                @"push('com.alipay.sportsplay.biz.rpc.walk.theme.queryThemeList',[{}],function(rt){"
-               @"var tl=first(rt,'themeList',[]);if(!Array.isArray(tl)||!tl.length){MEMO='路线主题为空';return;}"
+               @"var tl=first(rt,'themeList',[]);if(!Array.isArray(tl)||!tl.length){MEMO='路线主题为空';L('路线主题为空');return;}"
                @"var th=null,best=999999;for(var i=0;i<tl.length;i++){var c=Number(tl[i].completeCount||0);if(!tl[i].locked&&c<best){best=c;th=tl[i];}}th=th||tl[0];"
-               @"var tid=th.themeId||th.id||'';if(!tid)return;"
+               @"var tid=th.themeId||th.id||'';if(!tid)return;L('主题:'+tid);"
                @"push('com.alipay.sportsplay.biz.rpc.walk.queryWorldMap',[{themeId:tid}],function(rm){"
                @"var cl=first(rm,'cityList',[]);if(!Array.isArray(cl))cl=[];var cid='';"
                @"for(var i=0;i<cl.length;i++){var c=cl[i]||{},id=String(c.cityId||'');if(!id||BADCity[id]||c.locked)continue;cid=id;break;}"
@@ -1308,17 +1308,17 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"for(var j=0;j<pl.length;j++){var p=pl[j]||{};if(String(p.pathCompleteStatus||'')==='COMPLETED'||p.hasQuit)continue;pid=p.pathId||'';break;}"
                @"if(!pid&&pl.length)pid=pl[0].pathId||'';if(!pid){MEMO='没有可用行走路线';return;}"
                @"push('com.alipay.sportsplay.biz.rpc.walk.joinPath',[{pathId:pid}],function(rj){"
-               @"var bj=BAD(rj);if(bj.indexOf('PAGE_NO_PERM')>=0){MEMO='路线RPC无权限';return;}"
+               @"var bj=BAD(rj);if(bj.indexOf('PAGE_NO_PERM')>=0){MEMO='路线RPC无权限';L('路线无权限');return;}"
                @"var today=TODAY();"
                @"push('com.alipay.sportsplay.biz.rpc.walk.queryPath',[{apiVersion:'energy',chInfo:'medical_health',clientOS:'ios',date:today,enableNewVersion:true,features:FEAT,pathId:pid,timezoneId:'Asia/Shanghai'}],function(rq){"
-               @"var pth=(rq&&rq.path)||{},ups=(rq&&rq.userPathStep)||{};if(!Object.keys(pth).length){MEMO='queryPath未给路线';return;}"
+               @"var pth=(rq&&rq.path)||{},ups=(rq&&rq.userPathStep)||{};if(!Object.keys(pth).length){MEMO='queryPath未给路线';L('queryPath无路线');return;}"
                @"var minGo=Number(pth.minGoStepCount||0),span=Number(pth.dailyMaxGoStepCount||pth.pathStepCount||0);"
                @"var fwd=Number(ups.forwardStepCount||0),remain=Number(ups.remainStepCount||0);"
-               @"if(ups.dayLimit){MEMO='今日路线步数已用完';return;}"
+               @"if(ups.dayLimit){MEMO='今日路线步数已用完';L('今日步数用完');return;}"
                @"var cap=span>0?Math.max(span-(fwd%span),minGo):remain,use=Math.min(remain,cap);"
-               @"if(use<minGo||use<=0){MEMO='剩余步数不够走';return;}"
-               @"push('com.alipay.sportsplay.biz.rpc.walk.go',[{date:today,pathId:pid,useStepCount:String(use)}],function(rg){if(!BAD(rg)){CLAIM++;MK();MEMO='行走路线推进'+use+'步';}});"
-               @"var tb=first(rq,'treasureBoxList',[]);if(Array.isArray(tb))for(var k=0;k<tb.length;k++){var bn=tb[k].boxNo||tb[k].eventBillNo||'';if(bn)push('com.alipay.sportsplay.biz.rpc.walk.receiveEvent',[{eventBillNo:bn}],function(rd){if(okr(rd)||!BAD(rd)){CLAIM++;MK();}});}"
+               @"if(use<minGo||use<=0){MEMO='剩余步数不够走';L('步数不够');return;}"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.go',[{date:today,pathId:pid,useStepCount:String(use)}],function(rg){if(!BAD(rg)){CLAIM++;MK();MEMO='行走路线推进'+use+'步';L('走路线'+use+'步');}});"
+               @"var tb=first(rq,'treasureBoxList',[]);if(Array.isArray(tb))for(var k=0;k<tb.length;k++){var bn=tb[k].boxNo||tb[k].eventBillNo||'';if(bn)push('com.alipay.sportsplay.biz.rpc.walk.receiveEvent',[{eventBillNo:bn}],function(rd){if(okr(rd)||!BAD(rd)){CLAIM++;MK();L('开宝箱');}});}"
                @"});"
                @"});"
                @"});"
@@ -1336,24 +1336,37 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"var BAD=function(x){if(!x||typeof x!=='object')return '空回包';var e=x['错误']||x['错误Message']||x.error||x.errorMsg||x.errMsg||'';if(e)return String(e);var rc=String(x.resultCode===undefined?'':x.resultCode);if(rc&&rc!=='0'&&rc!=='100'&&rc!=='200'&&rc!=='1000'&&rc!=='成功'&&rc!=='SUCCESS'&&rc!=='success'&&rc!=='ok'&&rc!=='OK'&&rc!=='-')return 'resultCode '+rc;if(x.success===false)return 'success=false';var m=String((x.memo||x.resultMsg||x.memoMsg)||'');if(m==='成功'||m==='SUCCESS'||m==='ok'||m==='OK'||m==='-')return '';return m;};"
                @"push(P+'queryTaskList',[{}],function(r){"
                @"var d=(r&&r.data)||r||{},bx=d.data||d,list=bx.reviveTaskLists||bx.taskList||[];if(!Array.isArray(list))list=[];"
+               @"var todo=[];"
                @"for(var i=0;i<list.length;i++)(function(t){"
                @"var st=String(t.taskStatus||''),id=t.taskId||'',cid=t.taskCenterId||'',nm=t.taskName||id||'?';"
                @"if(!id||st==='FINISHED'||st==='RECEIVED'||st==='COMPLETED'||st==='DONE')return;"
                @"if(String(nm).indexOf('橱窗')>=0)return;"
-               @"push(P+'triggerTask',[{taskId:id,taskCenterId:cid}],function(r1){"
-               @"if(BAD(r1))return;"
-               @"push(P+'completeTask',[{taskId:id,taskCenterId:cid}],function(r2){if(!BAD(r2)){CLAIM++;MK();MEMO='复活任务完成「'+nm+'」';}});"
-               @"});"
+               @"todo.push({id:id,cid:cid,nm:nm});"
                @"})(list[i]);"
-               @"});"
+               @"L('复活任务'+todo.length+'项');"
+               @"var LEFT=todo.length;"
+               @"function reviveUse(){"
                @"push(P+'queryUserReviveStepT2',[{timeZone:'Asia/Shanghai'}],function(r0){"
                @"var d0=(r0&&r0.data)||r0||{},bx=d0.data||d0,times=Number(bx.remainReviveTimes||0),list=bx.stepRevives||[];"
-               @"if(!Array.isArray(list))list=[];if(!(times>0)){MEMO='无复活次数';return;}"
+               @"if(!Array.isArray(list))list=[];L('复活次数'+times);"
+               @"if(!(times>0)){MEMO='无复活次数';L('无复活次数');return;}"
                @"var cand='',best=-1;"
                @"for(var i=0;i<list.length;i++){var it=list[i]||{},dt=it.date||'';if(!dt||it.max)continue;var c=Number(it.count||0);if(c>best){best=c;cand=dt;}}"
                @"if(!cand&&list.length){cand=(list[0]||{}).date||'';best=Number((list[0]||{}).count||0);}"
-               @"if(!cand){MEMO='无可找回日期';return;}"
-               @"push(P+'reviveSteps',[{stepDate:cand,timeZone:'Asia/Shanghai'}],function(r2){if(!BAD(r2)){CLAIM++;MK();MEMO='找回'+cand+'的'+best+'步';}});"
+               @"if(!cand){MEMO='无可找回日期';L('无可找回日期');return;}"
+               @"push(P+'reviveSteps',[{stepDate:cand,timeZone:'Asia/Shanghai'}],function(r2){if(!BAD(r2)){CLAIM++;MK();MEMO='找回'+cand+'的'+best+'步';L('找回'+cand+':'+best+'步');}});"
+               @"});"
+               @"}"
+               @"if(!LEFT){reviveUse();return;}"
+               @"for(var i=0;i<todo.length;i++)(function(t){"
+               @"push(P+'triggerTask',[{taskId:t.id,taskCenterId:t.cid}],function(r1){"
+               @"if(BAD(r1)){L('开始任务失败:'+t.nm);LEFT--;if(LEFT<=0)reviveUse();return;}"
+               @"push(P+'completeTask',[{taskId:t.id,taskCenterId:t.cid}],function(r2){"
+               @"if(!BAD(r2)){CLAIM++;MK();MEMO='复活任务完成「'+t.nm+'」';L('复活任务:'+t.nm);}else{L('完成任务失败:'+t.nm);}"
+               @"LEFT--;if(LEFT<=0)reviveUse();"
+               @"});"
+               @"});"
+               @"})(todo[i]);"
                @"});";
     }
     return @"";
@@ -1365,12 +1378,13 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
     NSString *rk = [NSString stringWithFormat:@"__afextActions_%@", mid];
     NSMutableString *js = [NSMutableString stringWithString:@"(function(){try{"];
     [js appendFormat:@"var RKEY='%@',B=window.AlipayJSBridge,MEMO='',STOP=0;"
-        @"function SAVE(o){o=o||{};if(MEMO&&!o.memo)o.memo=MEMO;var s=JSON.stringify(o);try{localStorage.setItem(RKEY,s);}catch(e){}try{window[RKEY]=s;}catch(e){}};"
+        @"function SAVE(o){o=o||{};if(MEMO&&!o.memo)o.memo=MEMO;if(LOG.length&&!o.log)o.log=LOG.join('|');var s=JSON.stringify(o);try{localStorage.setItem(RKEY,s);}catch(e){}try{window[RKEY]=s;}catch(e){}};"
         @"function ABORT(m){MEMO=String(m||'').slice(0,150);STOP=1;SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});}"
         @"if(!B||!B.call){SAVE({act:0,claim:0,memo:'页面无AlipayJSBridge',fin:1});return;}"
         @"var H={source:'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'};"
         @"var UID='%@',AFAPP='%@';", rk, uid ?: @"", appName ?: @"antfarm"];
-    [js appendString:@"var Q=[],IDX=0,GAP=350,IDLECAP=8,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[];"];
+    [js appendString:@"var Q=[],IDX=0,GAP=350,IDLECAP=8,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[],LOG=[];"];
+    [js appendString:@"function L(x){try{if(LOG.length<12)LOG.push(String(x).slice(0,32));}catch(e){}}"];
     [js appendString:@"function walk(o,key,out,d){if(o==null||d>6)return out;if(Object.prototype.toString.call(o)==='[object Array]'){for(var i=0;i<o.length;i++)walk(o[i],key,out,d+1);return out;}if(typeof o!=='object')return out;for(var k in o){if(!Object.prototype.hasOwnProperty.call(o,k))continue;if(k===key)out.push(o[k]);walk(o[k],key,out,d+1);}return out;}"];
     [js appendString:@"function first(o,key,def){var a=walk(o,key,[],0);return a.length?a[0]:def;}"];
     [js appendString:@"function strs(o,key,lim){var a=walk(o,key,[],0),r=[],seen={};for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!=='string'||!v||v.length>120)continue;if(seen[v])continue;seen[v]=1;r.push(v);if(lim&&r.length>=lim)break;}return r;}"];
@@ -1612,6 +1626,21 @@ static BOOL afSportsRouteOn690(void) {
 static BOOL afStepReviveOn690(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableStepRevive690"];
 }
+// v6.5.91: 运动路线/步数复活日志中文名 + 子链打点展示（一眼确认每条子链跑没跑）
+static NSString *afSportsNewMidLabel691(NSString *mid) {
+    if ([mid isEqualToString:@"sportspath"]) return @"运动路线（收运动币）";
+    if ([mid isEqualToString:@"steprevive"]) return @"步数复活/任务找回";
+    return nil;
+}
+static NSString *afSportsNewDetail691(NSDictionary *jo) {
+    NSString *logStr = jo[@"log"] ?: @"";
+    NSString *memo = jo[@"memo"] ?: @"";
+    NSString *got = jo[@"got"] ?: @"";
+    if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+    NSString *d = logStr.length ? logStr : (memo.length ? memo : (got.length ? got : @"无明细"));
+    if (d.length > 150) d = [[d substringToIndex:150] stringByAppendingString:@"…"];
+    return d;
+}
 static void afRunSportsBundle630(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afSportsBundleOn630() && !afSportsRouteOn690() && !afStepReviveOn690()) return;
@@ -1660,17 +1689,24 @@ static void afRunSportsBundle630(void) {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                         NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                         NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                        NSDictionary *jo = nil;
                         if ([raw hasPrefix:@"{"]) {
-                            NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                            jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
                             if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
                         }
                         if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                         NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
+                        NSString *label691 = afSportsNewMidLabel691(mid);
+                        // v6.5.91: 运动路线/步数复活改中文名并展示各子链打点(log)，一眼确认每步跑没跑
+                        if (label691) {
+                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 领奖%ld · %@%@", label691, (long)claim, afSportsNewDetail691(jo), stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                        } else {
+                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                        }
                         // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
                         if (stopped) { afClaimNoteRetry637(mid); }
                         else if (claim > 0) afSportsBundleMarkDone630(mid);
                         else afClaimNoteEmpty642(mid); // v6.4.2：无奖可领记较长冷却，避免反复重发
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
                     });
                 } @catch (NSException *e) {}
             });
@@ -1708,15 +1744,17 @@ static void afRunSportsNewModule690Force(NSString *mid) {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                NSDictionary *jo = nil;
                 if ([raw hasPrefix:@"{"]) {
-                    NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
                     if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
                 }
                 if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                 NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
+                NSString *label691 = afSportsNewMidLabel691(mid);
                 if (stopped) { afClaimNoteRetry637(mid); }
                 else if (claim > 0) afSportsBundleMarkDone630(mid);
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·运动新链·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·%@ · 领奖%ld · %@%@", label691 ?: [NSString stringWithFormat:@"运动新链·%@", mid], (long)claim, label691 ? afSportsNewDetail691(jo) : detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
             });
         } @catch (NSException *e) {}
     });
@@ -5008,6 +5046,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【运动路线/步数复活时序对齐+日志子链打点】v6.5.92：①【步数复活/任务找回时序修复】对应 Ran4.2.4 revTask→count→revUse 原版顺序：v6.5.90 把 queryUserReviveStepT2 与 queryTaskList 平级入队，而 triggerTask/completeTask 在 queryTaskList 回调里动态追加到队尾，导致「查复活次数/找回步数」跑在「做今日复活任务换次数」之前，次数尚未增加就判「无复活次数」、换到的次数本轮用不上。现改为 queryTaskList 回调内用 LEFT 计数串行驱动：全部 triggerTask→completeTask 完成（或失败）后才调用 reviveUse() 触发 queryUserReviveStepT2→reviveSteps，严格对齐 Ran 原版「先做任务换次数、再查次数找回历史步数」。②【两模块日志中文化+子链独立打点】通用队列框架新增 LOG 数组与 L() 打点并随 SAVE.log 落盘，sportspath 对签到/领币/收运动气泡/主题/走路线步数/开宝箱/路线无权限、steprevive 对复活任务项数/开始与完成失败/复活次数/找回日期步数各关键子链逐一打点；自动调度与手动 force 两处回读日志把英文 mid 改为中文「运动路线（收运动币）·」「步数复活/任务找回 ·」，并优先展示 log 子链明细，一眼确认每条子链是否执行，既便于定位也不再被英文缩写与空泛「无明细」误导。纯时序编排/展示优化，不改任何 RPC 参数、成功判据、门禁、去重、风控与入账口径。",
                 @"【好友榜今日能量分项具名展示+手动日志去重】v6.5.91：①好友榜页头统计行此前只认 rain/mole/friend/reward/animal/species/self 七个固定 key，其余带名称来源（如 AFBookRead 以中文 key「无纸化阅读」写入的 150g）全被吞进「其它」，导致截图出现「其它 150」看不出来源。现改为通用具名分项：固定来源保留原名并把 animal「巡护」明确为「保护地巡护」，breakdown 中所有其余具名 key（值>0）按 key 原名带数值列出并计入调平，仅真正无名称的差额才叫「其它」；本次截图即变为「能量雨 190 + 打地鼠 13 + 其它收取 75 + 无纸化阅读 150」，今后任何新增具名来源自动带名称。纯展示改动，不改入账口径/Σ分项==今日总和 的调平原则/发包/判据/风控。②修复手动面板运动路线/步数复活按钮日志「立即执行立即执行…」重复前缀（label 已含「立即执行」时不再重复拼接）。",
                 @"【删除金豆诊断+移植运动路线(收运动币)+步数复活/任务找回】v6.5.90：①金豆夺宝已于 12-27 09:54 日志确认闭环跑通（签到+588支/求签+128支/27项支金豆任务/攒豆链路全通），按用户要求删净 v6.5.86~88 全部纯诊断日志（PortEntry.m 方案B回包入口整块，AntForestManager.m 7处金豆诊断与诊断专用变量），保留 v6.5.89 isManorResponse 根因修复与历史 changelog。②【运动路线（收运动币）】1:1 移植薛宇航3.3.3原生发包模板(iOS clientOS、15项 features、13条 sportsplay/sportshealth RPC)与 Ran4.2.4 pathWalk 决策逻辑（优先完成次数最少的未锁定主题、排除5个 bad 城市、选未完成路线、queryPath 步数推进计算、go/receiveEvent 开宝箱），串联每日签到+运动任务领币+收运动币+行走路线推进开宝箱四子链。③【步数复活/任务找回】1:1 移植 Ran4.2.4 steprevive 全套：queryTaskList→triggerTask→completeTask 做今日复活任务换次数，queryUserReviveStepT2→reviveSteps 用次数找回历史步数（挑 count 最大日期、跳过 max）。两项各自独立开关默认关、按 UID+北京日去重、复用前端自闭环队列/三件套门禁/软风控冷却/限流补跑冷却，设置页第6组与手动面板各增一键入口。不涉钱不浏览、不改任何现有成功判据。",
                 @"【金豆夺宝根因修复：isManorResponse 金豆结构排除提到 farmTaskList 之前（对齐 TrollFools 原版）】v6.5.89：12-27 09:27 账号2 手动停在金豆页日志一次定死根因——com.alipay.goldenbean.index 真回包已回到 transformResponseData（resCode=100 成功、resKeys 含 jarInfo/taskList/targetRewardInfo/taskAwardToReceive/farmTaskList），但被 isManorResponse 误判为「蚂蚁庄园回包」截胡：本支付宝版本回包 respId=(空)、opType 空（剥掉 callbackId/responseId），第一段仅靠 rpc_af_gb_/goldenbean 前缀排除失效，而我的 fork 把「farmTaskList→判庄园 YES」排在「jarInfo→排除金豆 NO」之前，导致 isManorPayloadEarly=YES → isGoldenBeanResp=NO，handleGoldenBeanResponse 从未被调用（金豆数据已回却跑不通）。对照 TrollFools 原版：jarInfo/minerInfo/fortuneDrawInfo/manureExchangeInfo 等金豆专属结构在第一段先 return NO，再判庄园，故其不受回包剥 callbackId 影响；知遥原版虽同序但依赖回包带回 rpc_af_gb_ 前缀在第一段排除。本版将金豆/森林/农场专属结构排除提前纳入 isManorResponse 第一段（与 TrollFools 1:1 顺序一致），保留知遥庄园唯一结构优先判定与其余全部判据；此前 v6.5.86~88 纯诊断不动。这才是「别人能跑只有我的不行」的真正原因——不是环境差异、不是缺功能，而是判据顺序与回包剥 callbackId 叠加。",
