@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.89"
+#define AF_VERSION_TAG  @"v6.5.90"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1262,6 +1262,100 @@ static NSString *AFDonateBody61(NSString *mid) {
                @"});"
                @"});";
     }
+    // v6.5.90 移植：运动路线（收运动币）——薛3.3.3原生发包模板(iOS)+Ran4.2.4决策逻辑 1:1。
+    //   appName=sportshealth；四项子链：每日签到、运动任务领币、收运动币、行走路线推进与开宝箱。
+    //   发包 operationType/requestData 逐字对齐薛版 cstring 7030-7102（clientOS:'ios'、15项 features）；
+    //   路线选择/步数计算/宝箱逐字对齐 Ran 5461 pathWalk（优先完成次数最少主题、排除 bad 城市）。
+    if ([mid isEqualToString:@"sportspath"]) {
+        return @"var DK='__afeg_v690_sportspath_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日运动路线已跑(成功)',fin:1});return;}}catch(e){}"
+               @"IDLECAP=50;GAP=650;"
+               @"var FEAT=['DAILY_STEPS_RANK_V2','STEP_BATTLE','CLUB_HOME_CARD','NEW_HOME_PAGE_STATIC','CLOUD_SDK_AUTH','STAY_ON_COMPLETE','EXTRA_TREASURE_BOX','SUPPORT_AI','SUPPORT_TAB3','SUPPORT_FLYRABBIT','SUPPORT_NEW_MATCH','EXTERNAL_ADVERTISEMENT_TASK','PROP','PROPV2','ASIAN_GAMES'];"
+               @"var MK=function(){try{localStorage.setItem(DK,'1');}catch(e){}};"
+               @"var BAD=function(x){if(!x||typeof x!=='object')return '空回包';var e=x['错误']||x['错误Message']||x.error||x.errorMsg||x.errMsg||'';if(e)return String(e);var rc=String(x.resultCode===undefined?'':x.resultCode);if(rc&&rc!=='0'&&rc!=='100'&&rc!=='200'&&rc!=='1000'&&rc!=='成功'&&rc!=='SUCCESS'&&rc!=='success'&&rc!=='ok'&&rc!=='OK'&&rc!=='-')return 'resultCode '+rc;if(x.success===false)return 'success=false';var m=String((x.memo||x.resultMsg||x.memoMsg)||'');if(m==='成功'||m==='SUCCESS'||m==='ok'||m==='OK'||m==='-')return '';return m;};"
+               @"var TODAY=function(){return new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);};"
+               @"var BADCity={'000000':1,'232700':1,'620900':1,'653100':1,'710100':1};"
+               @"var PH={apiVersion:'energy',canAddHome:false,chInfo:'medical_health',clientAuthStatus:'not_support',clientOS:'ios',features:FEAT,topTaskId:''};"
+               @"var QBM={apiVersion:'energy',bubbleId:'',canAddHome:false,chInfo:'ch_shouquan_shouye',clientAuthStatus:'not_support',clientOS:'ios',distributionChannel:'',features:FEAT,outBizNo:''};"
+               @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.signInCoinTask',[{operatorType:'signIn'}],function(r){"
+               @"var sg=first(r,'signed',null);if(sg===false||sg===0||sg==='false'){MEMO='运动路线·今日已签到';}else if(okr(r)||!BAD(r)){CLAIM++;MK();MEMO='运动路线·每日签到完成';}"
+               @"});"
+               @"push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.queryCoinTaskPanel',[PH],function(r){"
+               @"var list=first(r,'taskList',[]);if(!Array.isArray(list))list=[];"
+               @"for(var i=0;i<list.length;i++)(function(t){"
+               @"var st=String(t.taskStatus||''),tid=t.taskId||'',act=t.taskAction||'';"
+               @"if(st==='HAS_RECEIVED'||st==='RECEIVED')return;"
+               @"if(st==='WAIT_RECEIVE'){var aid=t.assetId||'';if(aid)push('com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy',[{apiVersion:'energy',medEnergyBallInfoRecordIds:[aid],pickAllEnergyBall:false,source:'SPORT'}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});return;}"
+               @"if(!act||!tid)return;"
+               @"function doneTask(){push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.completeTask',[{taskAction:act,taskId:tid}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});}"
+               @"if(t.needSignUp)push('com.alipay.sportshealth.biz.rpc.SportsHealthCoinTaskRpc.signUpTask',[{taskId:tid}],function(u){if(okr(u)||!BAD(u))doneTask();});else doneTask();"
+               @"})(list[i]);"
+               @"});"
+               @"push('com.alipay.sportshealth.biz.rpc.sportsHealthHomeRpc.queryEnergyBubbleModule',[QBM],function(r){"
+               @"var bl=first(r,'recBubbleList',[]);if(!Array.isArray(bl))bl=[];"
+               @"for(var i=0;i<bl.length;i++)(function(b){var id=b.energyBallInfoRecordId||b.recordId||b.bubbleId||b.assetId||'';if(id)push('com.alipay.neverland.biz.rpc.pickBubbleTaskEnergy',[{apiVersion:'energy',medEnergyBallInfoRecordIds:[id],pickAllEnergyBall:false,source:'SPORT'}],function(d){if(okr(d)||!BAD(d)){CLAIM++;MK();}});})(bl[i]);"
+               @"});"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.theme.queryThemeList',[{}],function(rt){"
+               @"var tl=first(rt,'themeList',[]);if(!Array.isArray(tl)||!tl.length){MEMO='路线主题为空';return;}"
+               @"var th=null,best=999999;for(var i=0;i<tl.length;i++){var c=Number(tl[i].completeCount||0);if(!tl[i].locked&&c<best){best=c;th=tl[i];}}th=th||tl[0];"
+               @"var tid=th.themeId||th.id||'';if(!tid)return;"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.queryWorldMap',[{themeId:tid}],function(rm){"
+               @"var cl=first(rm,'cityList',[]);if(!Array.isArray(cl))cl=[];var cid='';"
+               @"for(var i=0;i<cl.length;i++){var c=cl[i]||{},id=String(c.cityId||'');if(!id||BADCity[id]||c.locked)continue;cid=id;break;}"
+               @"if(!cid){MEMO='没有可用路线城市';return;}"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.queryCityPath',[{cityId:cid}],function(rc){"
+               @"var pl=first(rc,'cityPathList',[]);if(!Array.isArray(pl))pl=[];var pid='';"
+               @"for(var j=0;j<pl.length;j++){var p=pl[j]||{};if(String(p.pathCompleteStatus||'')==='COMPLETED'||p.hasQuit)continue;pid=p.pathId||'';break;}"
+               @"if(!pid&&pl.length)pid=pl[0].pathId||'';if(!pid){MEMO='没有可用行走路线';return;}"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.joinPath',[{pathId:pid}],function(rj){"
+               @"var bj=BAD(rj);if(bj.indexOf('PAGE_NO_PERM')>=0){MEMO='路线RPC无权限';return;}"
+               @"var today=TODAY();"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.queryPath',[{apiVersion:'energy',chInfo:'medical_health',clientOS:'ios',date:today,enableNewVersion:true,features:FEAT,pathId:pid,timezoneId:'Asia/Shanghai'}],function(rq){"
+               @"var pth=(rq&&rq.path)||{},ups=(rq&&rq.userPathStep)||{};if(!Object.keys(pth).length){MEMO='queryPath未给路线';return;}"
+               @"var minGo=Number(pth.minGoStepCount||0),span=Number(pth.dailyMaxGoStepCount||pth.pathStepCount||0);"
+               @"var fwd=Number(ups.forwardStepCount||0),remain=Number(ups.remainStepCount||0);"
+               @"if(ups.dayLimit){MEMO='今日路线步数已用完';return;}"
+               @"var cap=span>0?Math.max(span-(fwd%span),minGo):remain,use=Math.min(remain,cap);"
+               @"if(use<minGo||use<=0){MEMO='剩余步数不够走';return;}"
+               @"push('com.alipay.sportsplay.biz.rpc.walk.go',[{date:today,pathId:pid,useStepCount:String(use)}],function(rg){if(!BAD(rg)){CLAIM++;MK();MEMO='行走路线推进'+use+'步';}});"
+               @"var tb=first(rq,'treasureBoxList',[]);if(Array.isArray(tb))for(var k=0;k<tb.length;k++){var bn=tb[k].boxNo||tb[k].eventBillNo||'';if(bn)push('com.alipay.sportsplay.biz.rpc.walk.receiveEvent',[{eventBillNo:bn}],function(rd){if(okr(rd)||!BAD(rd)){CLAIM++;MK();}});}"
+               @"});"
+               @"});"
+               @"});"
+               @"});"
+               @"});";
+    }
+    // v6.5.90 移植：步数复活/任务找回——Ran4.2.4 steprevive 全套 1:1（做今日任务换次数 + 用次数找回步数）。
+    //   appName=sportshealth；严格照 Ran 5461 revTask/revUse 的 RPC、参数、时序与 BAD 成功判据。
+    if ([mid isEqualToString:@"steprevive"]) {
+        return @"var DK='__afeg_v690_steprevive_'+UID+'_'+new Date(Date.now()+8*3600*1000).toISOString().slice(0,10);"
+               @"try{if(localStorage.getItem(DK+'_done')){SAVE({act:0,claim:0,memo:'今日步数复活已跑(成功)',fin:1});return;}}catch(e){}"
+               @"GAP=1500;IDLECAP=40;"
+               @"var P='com.alipay.sportsplay.biz.rpc.walk.steprevive.';"
+               @"var MK=function(){try{localStorage.setItem(DK,'1');}catch(e){}};"
+               @"var BAD=function(x){if(!x||typeof x!=='object')return '空回包';var e=x['错误']||x['错误Message']||x.error||x.errorMsg||x.errMsg||'';if(e)return String(e);var rc=String(x.resultCode===undefined?'':x.resultCode);if(rc&&rc!=='0'&&rc!=='100'&&rc!=='200'&&rc!=='1000'&&rc!=='成功'&&rc!=='SUCCESS'&&rc!=='success'&&rc!=='ok'&&rc!=='OK'&&rc!=='-')return 'resultCode '+rc;if(x.success===false)return 'success=false';var m=String((x.memo||x.resultMsg||x.memoMsg)||'');if(m==='成功'||m==='SUCCESS'||m==='ok'||m==='OK'||m==='-')return '';return m;};"
+               @"push(P+'queryTaskList',[{}],function(r){"
+               @"var d=(r&&r.data)||r||{},bx=d.data||d,list=bx.reviveTaskLists||bx.taskList||[];if(!Array.isArray(list))list=[];"
+               @"for(var i=0;i<list.length;i++)(function(t){"
+               @"var st=String(t.taskStatus||''),id=t.taskId||'',cid=t.taskCenterId||'',nm=t.taskName||id||'?';"
+               @"if(!id||st==='FINISHED'||st==='RECEIVED'||st==='COMPLETED'||st==='DONE')return;"
+               @"if(String(nm).indexOf('橱窗')>=0)return;"
+               @"push(P+'triggerTask',[{taskId:id,taskCenterId:cid}],function(r1){"
+               @"if(BAD(r1))return;"
+               @"push(P+'completeTask',[{taskId:id,taskCenterId:cid}],function(r2){if(!BAD(r2)){CLAIM++;MK();MEMO='复活任务完成「'+nm+'」';}});"
+               @"});"
+               @"})(list[i]);"
+               @"});"
+               @"push(P+'queryUserReviveStepT2',[{timeZone:'Asia/Shanghai'}],function(r0){"
+               @"var d0=(r0&&r0.data)||r0||{},bx=d0.data||d0,times=Number(bx.remainReviveTimes||0),list=bx.stepRevives||[];"
+               @"if(!Array.isArray(list))list=[];if(!(times>0)){MEMO='无复活次数';return;}"
+               @"var cand='',best=-1;"
+               @"for(var i=0;i<list.length;i++){var it=list[i]||{},dt=it.date||'';if(!dt||it.max)continue;var c=Number(it.count||0);if(c>best){best=c;cand=dt;}}"
+               @"if(!cand&&list.length){cand=(list[0]||{}).date||'';best=Number((list[0]||{}).count||0);}"
+               @"if(!cand){MEMO='无可找回日期';return;}"
+               @"push(P+'reviveSteps',[{stepDate:cand,timeZone:'Asia/Shanghai'}],function(r2){if(!BAD(r2)){CLAIM++;MK();MEMO='找回'+cand+'的'+best+'步';}});"
+               @"});";
+    }
     return @"";
 }
 
@@ -1276,7 +1370,7 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
         @"if(!B||!B.call){SAVE({act:0,claim:0,memo:'页面无AlipayJSBridge',fin:1});return;}"
         @"var H={source:'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'};"
         @"var UID='%@',AFAPP='%@';", rk, uid ?: @"", appName ?: @"antfarm"];
-    [js appendString:@"var Q=[],IDX=0,GAP=350,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[];"];
+    [js appendString:@"var Q=[],IDX=0,GAP=350,IDLECAP=8,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[];"];
     [js appendString:@"function walk(o,key,out,d){if(o==null||d>6)return out;if(Object.prototype.toString.call(o)==='[object Array]'){for(var i=0;i<o.length;i++)walk(o[i],key,out,d+1);return out;}if(typeof o!=='object')return out;for(var k in o){if(!Object.prototype.hasOwnProperty.call(o,k))continue;if(k===key)out.push(o[k]);walk(o[k],key,out,d+1);}return out;}"];
     [js appendString:@"function first(o,key,def){var a=walk(o,key,[],0);return a.length?a[0]:def;}"];
     [js appendString:@"function strs(o,key,lim){var a=walk(o,key,[],0),r=[],seen={};for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!=='string'||!v||v.length>120)continue;if(seen[v])continue;seen[v]=1;r.push(v);if(lim&&r.length>=lim)break;}return r;}"];
@@ -1303,7 +1397,7 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
         //         (memo/resultMsg/errorMsg/errorMessage/message/subMsg/resultCode)里取文本再匹配，
         //         并去掉宽泛单字词“频繁”，换成“操作/访问/请求频繁”“触发限流”等限流语义词。
         //         命中真限流仍立即 STOP，判据语义不变，仅消除业务文案误伤。
-    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&GOT.length<6){if(!_g){var _p=String(t.op||'').split('.');_g='动作「'+_p[_p.length-1]+'」';}GOT.push(_g);}}var _er='';try{_er=[first(r,'memo',''),first(r,'resultMsg',''),first(r,'errorMsg',''),first(r,'errorMessage',''),first(r,'message',''),first(r,'subMsg',''),first(r,'resultCode','')].map(function(v){return String(v||'');}).join(' ');}catch(e){}var _mr=_er.match(/操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|TOO_MANY|RATE_LIMIT/);if(_mr){MEMO='服务端限流降温·命中['+_mr[0]+']原文:'+_er.slice(0,50);STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=8&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
+    [js appendString:@"function next(){if(IDX>=Q.length){done();return;}var t=Q[IDX++];ACT++;SAVE({act:ACT,claim:CLAIM,q:IDX,op:t.op,en:EN,memo:MEMO,got:GOT.join('|'),run:1});try{B.call('rpc',{operationType:t.op,showError:false,showLoading:false,headers:H,requestData:t.req,appName:AFAPP,getResponse:true},function(r){if(t.cb){var _c0=CLAIM;try{t.cb(r);}catch(e){MEMO='cb异常:'+String(e&&e.message);}var _g=pick(r);if(CLAIM>_c0&&GOT.length<6){if(!_g){var _p=String(t.op||'').split('.');_g='动作「'+_p[_p.length-1]+'」';}GOT.push(_g);}}var _er='';try{_er=[first(r,'memo',''),first(r,'resultMsg',''),first(r,'errorMsg',''),first(r,'errorMessage',''),first(r,'message',''),first(r,'subMsg',''),first(r,'resultCode','')].map(function(v){return String(v||'');}).join(' ');}catch(e){}var _mr=_er.match(/操作存在异常|请稍后再试|操作频繁|访问频繁|请求频繁|触发限流|TOO_MANY|RATE_LIMIT/);if(_mr){MEMO='服务端限流降温·命中['+_mr[0]+']原文:'+_er.slice(0,50);STOP=1;done();return;}if(STOP){done();return;}SAVE({act:ACT,claim:CLAIM,q:IDX,en:EN,memo:MEMO,got:GOT.join('|'),run:1});if(IDX>=IDLECAP&&CLAIM===0&&!STOP){MEMO='连续发包无奖励，提前停止（避免空转撞风控）';STOP=1;done();return;}if(IDX<Q.length)setTimeout(next,GAP+Math.floor(Math.random()*500));else done();});}catch(e){MEMO='发包异常:'+String(e&&e.message);SAVE({act:ACT,claim:CLAIM,q:IDX,fin:1});STOP=1;}}"];
     [js appendString:@"function run(){SAVE({act:0,claim:0,q:0,run:1});if(Q.length)setTimeout(next,0);else done();}"];
     [js appendString:body];
     [js appendString:@"run();}catch(e){SAVE({act:0,claim:0,memo:'脚本异常:'+String(e&&e.message),fin:1});}})()"];
@@ -1512,9 +1606,15 @@ static void afSportsBundleMarkDone630(NSString *mid) {
     [[NSUserDefaults standardUserDefaults] setObject:[fmt stringFromDate:[NSDate date]]
                                               forKey:[NSString stringWithFormat:@"afSportsBundleLastDay630_%@_%@", mid, uid]];
 }
+static BOOL afSportsRouteOn690(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableSportsRoute690"];
+}
+static BOOL afStepReviveOn690(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableStepRevive690"];
+}
 static void afRunSportsBundle630(void) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
-    if (!afSportsBundleOn630()) return;
+    if (!afSportsBundleOn630() && !afSportsRouteOn690() && !afStepReviveOn690()) return;
     if ([[NSUserDefaults standardUserDefaults] doubleForKey:@"afSoftRiskCooldownUntil72"] > [[NSDate date] timeIntervalSince1970]) return;
     id controller = findAnyForestController();
     if (!controller) return;
@@ -1527,9 +1627,14 @@ static void afRunSportsBundle630(void) {
     // v6.3.7：按 mid 独立过滤——今天已完成的、或限流中断处于补跑冷却期的子模块都不注入，
     //   未完成的子模块照常补跑，互不影响。
     NSMutableArray *mods = [NSMutableArray array];
-    if (!afSportsBundleRanToday630(@"sportscoin") && !afClaimRetryWait637(@"sportscoin")) [mods addObject:@{@"mid": @"sportscoin", @"app": @"sportshealth", @"delay": @0}];
-    if (!afSportsBundleRanToday630(@"sports")      && !afClaimRetryWait637(@"sports"))      [mods addObject:@{@"mid": @"sports",      @"app": @"sportshealth", @"delay": @6}];
-    if (!afSportsBundleRanToday630(@"merchant")    && !afClaimRetryWait637(@"merchant"))    [mods addObject:@{@"mid": @"merchant",    @"app": @"mrchservbase", @"delay": @12}];
+    if (afSportsBundleOn630()) {
+        if (!afSportsBundleRanToday630(@"sportscoin") && !afClaimRetryWait637(@"sportscoin")) [mods addObject:@{@"mid": @"sportscoin", @"app": @"sportshealth", @"delay": @0}];
+        if (!afSportsBundleRanToday630(@"sports")      && !afClaimRetryWait637(@"sports"))      [mods addObject:@{@"mid": @"sports",      @"app": @"sportshealth", @"delay": @6}];
+        if (!afSportsBundleRanToday630(@"merchant")    && !afClaimRetryWait637(@"merchant"))    [mods addObject:@{@"mid": @"merchant",    @"app": @"mrchservbase", @"delay": @12}];
+    }
+    // v6.5.90：运动路线（收运动币）与步数复活/任务找回，各自独立开关，复用同套去重复读框架，错峰 18/24s。
+    if (afSportsRouteOn690() && !afSportsBundleRanToday630(@"sportspath") && !afClaimRetryWait637(@"sportspath")) [mods addObject:@{@"mid": @"sportspath", @"app": @"sportshealth", @"delay": @18}];
+    if (afStepReviveOn690()  && !afSportsBundleRanToday630(@"steprevive") && !afClaimRetryWait637(@"steprevive")) [mods addObject:@{@"mid": @"steprevive", @"app": @"sportshealth", @"delay": @24}];
     if (!mods.count) return;
     __weak id weakWV = webView;
     for (NSDictionary *pair in mods) {
@@ -1547,8 +1652,9 @@ static void afRunSportsBundle630(void) {
                 NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
                 ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, clr, nil);
             } @catch (NSException *e) {}
-            // 每模块注入后 14s 回读进度：任一模块 claim>0 即写当日总标记；记日志。
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            // 每模块注入后回读进度：常规 14s；v6.5.90 运动路线/步数复活为多步依赖链，放宽到 40s。
+            NSTimeInterval readWait = ([mid isEqualToString:@"sportspath"] || [mid isEqualToString:@"steprevive"]) ? 40.0 : 14.0;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(readWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()", mid, mid];
                 @try {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
@@ -1570,7 +1676,50 @@ static void afRunSportsBundle630(void) {
             });
         });
     }
-    [[AntForestManager sharedInstance] recordStage:@"运动/商家三模块 · 已串行注入自闭环脚本（0/6/12秒错峰，前端发包）"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动/商家%@ · 已串行注入自闭环脚本（前端发包）", afSportsRouteOn690() || afStepReviveOn690() ? @"+运动路线/步数复活" : @"三模块"]];
+}
+
+// v6.5.90：手动面板单项触发运动路线/步数复活——绕过开关与当日去重，仅保留三件套门禁，
+//   便于真机验证；注入与回读写去重口径与自动调度完全一致。
+static void afRunSportsNewModule690Force(NSString *mid) {
+    if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;
+    id controller = findAnyForestController();
+    if (!controller) return;
+    id webView = findWebViewInController(controller);
+    SEL evalSel = @selector(evaluateJavaScript:completionHandler:);
+    if (!webView || ![webView respondsToSelector:evalSel]) return;
+    NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    NSString *js = AFDonateScript61(mid, uid, @"sportshealth");
+    if (!js.length) return;
+    __weak id weakWV = webView;
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
+    } @catch (NSException *e) {}
+    @try {
+        NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
+    } @catch (NSException *e) {}
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id wv = weakWV;
+        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()", mid, mid];
+        @try {
+            ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
+                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                if ([raw hasPrefix:@"{"]) {
+                    NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                }
+                if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
+                NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
+                if (stopped) { afClaimNoteRetry637(mid); }
+                else if (claim > 0) afSportsBundleMarkDone630(mid);
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·运动新链·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+            });
+        } @catch (NSException *e) {}
+    });
 }
 
 // v6.5.2: 小镇领奖已删除，余下蚂蚁保障/芝麻会员两模块。蚂蚁保障为纯领奖；芝麻会员炼金消耗芝麻粒换金豆，
@@ -4842,6 +4991,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【删除金豆诊断+移植运动路线(收运动币)+步数复活/任务找回】v6.5.90：①金豆夺宝已于 12-27 09:54 日志确认闭环跑通（签到+588支/求签+128支/27项支金豆任务/攒豆链路全通），按用户要求删净 v6.5.86~88 全部纯诊断日志（PortEntry.m 方案B回包入口整块，AntForestManager.m 7处金豆诊断与诊断专用变量），保留 v6.5.89 isManorResponse 根因修复与历史 changelog。②【运动路线（收运动币）】1:1 移植薛宇航3.3.3原生发包模板(iOS clientOS、15项 features、13条 sportsplay/sportshealth RPC)与 Ran4.2.4 pathWalk 决策逻辑（优先完成次数最少的未锁定主题、排除5个 bad 城市、选未完成路线、queryPath 步数推进计算、go/receiveEvent 开宝箱），串联每日签到+运动任务领币+收运动币+行走路线推进开宝箱四子链。③【步数复活/任务找回】1:1 移植 Ran4.2.4 steprevive 全套：queryTaskList→triggerTask→completeTask 做今日复活任务换次数，queryUserReviveStepT2→reviveSteps 用次数找回历史步数（挑 count 最大日期、跳过 max）。两项各自独立开关默认关、按 UID+北京日去重、复用前端自闭环队列/三件套门禁/软风控冷却/限流补跑冷却，设置页第6组与手动面板各增一键入口。不涉钱不浏览、不改任何现有成功判据。",
                 @"【金豆夺宝根因修复：isManorResponse 金豆结构排除提到 farmTaskList 之前（对齐 TrollFools 原版）】v6.5.89：12-27 09:27 账号2 手动停在金豆页日志一次定死根因——com.alipay.goldenbean.index 真回包已回到 transformResponseData（resCode=100 成功、resKeys 含 jarInfo/taskList/targetRewardInfo/taskAwardToReceive/farmTaskList），但被 isManorResponse 误判为「蚂蚁庄园回包」截胡：本支付宝版本回包 respId=(空)、opType 空（剥掉 callbackId/responseId），第一段仅靠 rpc_af_gb_/goldenbean 前缀排除失效，而我的 fork 把「farmTaskList→判庄园 YES」排在「jarInfo→排除金豆 NO」之前，导致 isManorPayloadEarly=YES → isGoldenBeanResp=NO，handleGoldenBeanResponse 从未被调用（金豆数据已回却跑不通）。对照 TrollFools 原版：jarInfo/minerInfo/fortuneDrawInfo/manureExchangeInfo 等金豆专属结构在第一段先 return NO，再判庄园，故其不受回包剥 callbackId 影响；知遥原版虽同序但依赖回包带回 rpc_af_gb_ 前缀在第一段排除。本版将金豆/森林/农场专属结构排除提前纳入 isManorResponse 第一段（与 TrollFools 1:1 顺序一致），保留知遥庄园唯一结构优先判定与其余全部判据；此前 v6.5.86~88 纯诊断不动。这才是「别人能跑只有我的不行」的真正原因——不是环境差异、不是缺功能，而是判据顺序与回包剥 callbackId 叠加。",
                 @"【金豆夺宝回包入口resData诊断（方案B补充）】v6.5.88：按 12-27 01:45 账号2 方案B日志定位——①回包确实进 hook（bridge=XRJsBridge 被自动扫描接管），推翻「回包没进本hook/桥类没覆盖」假设；②所有回包 respId=(空)、顶层 keys 仅 (resData, ariverRpcTraceId, header)，发包所带 callbackId=rpc_af_gb_* 在回包里未回传；③日志中 opType=com.alipay.goldenbean.index 实为 lastRpcOperationType 兜底值（回包自身无 operationType），紧跟其后的 enterFarm/takeLook 等森林首页正常回包同样 respId 空、被同一兜底误标，并非金豆 index 真回包；④本轮为 00:00 自动调度、金豆桥窗口不活跃，发包回落森林首页桥 home.html 上下文，本就不返回金豆首页数据。本版在诊断B入口行补打「opType 来源（回包自带/上次发包兜底）、resCode、resKeys（resData 内部字段）」，跑一次即可区分「请求没到金豆服务（resKeys 为森林首页字段）」与「金豆数据已回但 respId 空致路由失效（resKeys 含 jarInfo/minerInfo）」与「服务端拒绝（resCode 错误）」。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
                 @"【金豆夺宝回包入口无条件诊断（方案B）】v6.5.87：回应「别人能跑为什么只有我的出问题」——五份对照源码（知遥/TrollFools/薛3.3.3/太子3.3.4/Ran4.2.4）金豆核心 8 个 RPC/H5 URL/23 个回包前缀/540 行回包处理及桥接 hook 安装逻辑逐字一致，21:42 日志亦证发包桥=金豆页桥、窗口活跃、URL 正确、index 已真正下发，故差异在运行时环境（支付宝版本/注入进程/桥类/账号灰度）而非代码缺功能。v6.5.86 的 6 类回包诊断全挂在「已识别金豆特征」之后，若回包根本没进本 hook 或 respId 前缀已变则一行都不会打，形成盲区。本版在 portTransformResponseData 回包最入口（任何前置 return 与金豆特征过滤之前）无条件打一行「bridge 类名/controller 类名/respId/opType/url」，带 30s 节流防刷屏：①若连入口心跳都没有＝回包压根没进本 hook（金豆页在另一进程/另一桥类，不是代码问题）；②若有入口行但 respId 非 rpc_af_gb_*＝支付宝改了回包协议，按实际值一比一适配；③若有 rpc_af_gb_* 入口行则回到 v6.5.86 下游诊断继续定死。纯展示诊断，零发包判据/门禁/去重/风控/参数改动。",
@@ -5414,6 +5564,12 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *aikitchenSwitch620 = [[UISwitch alloc] init]; aikitchenSwitch620.on = afAiKitchenOn620(); afFixSwitchAutoLayoutSize(aikitchenSwitch620); [aikitchenSwitch620 addTarget:self action:@selector(toggleAiKitchen620:) forControlEvents:UIControlEventValueChanged]; [aikitchenRow620 addSubview:aikitchenSwitch620];
     UIButton *sportsBundleRow630 = [self settingsButtonWithTitle:@"运动/商家领奖（默认关）" detail:@"每日运动币签到+运动健康+商家服务领奖；三模块0/6/12秒串行错峰发包，命中限流即停（默认关，需真机验证）" icon:@"figure.walk.circle.fill" action:nil];
     UISwitch *sportsBundleSwitch630 = [[UISwitch alloc] init]; sportsBundleSwitch630.on = afSportsBundleOn630(); afFixSwitchAutoLayoutSize(sportsBundleSwitch630); [sportsBundleSwitch630 addTarget:self action:@selector(toggleSportsBundle630:) forControlEvents:UIControlEventValueChanged]; [sportsBundleRow630 addSubview:sportsBundleSwitch630];
+    // v6.5.90: 运动路线（收运动币）——薛3.3.3/Ran4.2.4 1:1 移植，独立开关默认关
+    UIButton *sportsRouteRow690 = [self settingsButtonWithTitle:@"运动路线（收运动币·默认关）" detail:@"支付宝运动每日签到+运动任务领币+收运动币+行走路线推进与开宝箱；1:1移植薛3.3.3原生发包参数与Ran4.2.4路线决策，独立开关+按UID/日期去重（默认关，需真机验证）" icon:@"figure.walk.circle.fill" action:nil];
+    UISwitch *sportsRouteSwitch690 = [[UISwitch alloc] init]; sportsRouteSwitch690.on = afSportsRouteOn690(); afFixSwitchAutoLayoutSize(sportsRouteSwitch690); [sportsRouteSwitch690 addTarget:self action:@selector(toggleSportsRoute690:) forControlEvents:UIControlEventValueChanged]; [sportsRouteRow690 addSubview:sportsRouteSwitch690];
+    // v6.5.90: 步数复活/任务找回——Ran4.2.4 steprevive 1:1 移植，独立开关默认关
+    UIButton *stepReviveRow690 = [self settingsButtonWithTitle:@"步数复活/任务找回（默认关）" detail:@"支付宝运动→任务找回：做今日复活任务换次数(triggerTask→completeTask)，再用次数找回历史步数(reviveSteps)；纯步数找回不涉钱，独立开关+按UID/日期去重（默认关，需真机验证）" icon:@"arrow.uturn.backward.circle.fill" action:nil];
+    UISwitch *stepReviveSwitch690 = [[UISwitch alloc] init]; stepReviveSwitch690.on = afStepReviveOn690(); afFixSwitchAutoLayoutSize(stepReviveSwitch690); [stepReviveSwitch690 addTarget:self action:@selector(toggleStepRevive690:) forControlEvents:UIControlEventValueChanged]; [stepReviveRow690 addSubview:stepReviveSwitch690];
     UIButton *extClaimRow640 = [self settingsButtonWithTitle:@"蚂蚁保障领奖（默认关）" detail:@"每日蚂蚁保障(保障金/抽奖/安心豆)领奖；纯领奖无副作用，前端发包（默认关，需真机验证）" icon:@"building.2.fill" action:nil];
     UISwitch *extClaimSwitch640 = [[UISwitch alloc] init]; extClaimSwitch640.on = afExtClaimOn640(); afFixSwitchAutoLayoutSize(extClaimSwitch640); [extClaimSwitch640 addTarget:self action:@selector(toggleExtClaim640:) forControlEvents:UIControlEventValueChanged]; [extClaimRow640 addSubview:extClaimSwitch640];
     UIButton *sesameRow640 = [self settingsButtonWithTitle:@"芝麻会员炼金（默认关·消耗芝麻粒）" detail:@"每日炼金(消耗芝麻粒换金豆)+积分宝箱开箱；⚠️会消耗你的芝麻粒，非纯领奖，请谨慎开启（默认关，需真机验证）" icon:@"sparkles.rectanglestack.fill" action:nil];
@@ -5442,7 +5598,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -5522,7 +5678,11 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [memberSubSTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubSTaskRow6527.trailingAnchor constant:-18], [memberSubSTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubSTaskRow6527.centerYAnchor],
         [memberSubWTaskRow6527.topAnchor constraintEqualToAnchor:memberSubSTaskRow6527.bottomAnchor constant:12], [memberSubWTaskRow6527.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberSubWTaskRow6527.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberSubWTaskRow6527.heightAnchor constraintEqualToConstant:80],
         [memberSubWTaskSw6527.trailingAnchor constraintEqualToAnchor:memberSubWTaskRow6527.trailingAnchor constant:-18], [memberSubWTaskSw6527.centerYAnchor constraintEqualToAnchor:memberSubWTaskRow6527.centerYAnchor],
-        [memberSubWTaskRow6527.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [sportsRouteRow690.topAnchor constraintEqualToAnchor:memberSubWTaskRow6527.bottomAnchor constant:12], [sportsRouteRow690.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [sportsRouteRow690.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [sportsRouteRow690.heightAnchor constraintEqualToConstant:80],
+        [sportsRouteSwitch690.trailingAnchor constraintEqualToAnchor:sportsRouteRow690.trailingAnchor constant:-18], [sportsRouteSwitch690.centerYAnchor constraintEqualToAnchor:sportsRouteRow690.centerYAnchor],
+        [stepReviveRow690.topAnchor constraintEqualToAnchor:sportsRouteRow690.bottomAnchor constant:12], [stepReviveRow690.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [stepReviveRow690.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [stepReviveRow690.heightAnchor constraintEqualToConstant:80],
+        [stepReviveSwitch690.trailingAnchor constraintEqualToAnchor:stepReviveRow690.trailingAnchor constant:-18], [stepReviveSwitch690.centerYAnchor constraintEqualToAnchor:stepReviveRow690.centerYAnchor],
+        [stepReviveRow690.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -5554,7 +5714,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         @3: @[farmTasks, goldenBean, manorTasks, manorSettingsRow, antVillage, villageStallHours, villageKick, aikitchenRow620, sleepRow61],
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
         @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
-        @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653],
+        @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653, sportsRouteRow690, stepReviveRow690],
         @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow],
     };
     [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
@@ -6380,6 +6540,14 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 - (void)toggleSportsBundle630:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableSportsBundle630"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动/商家领奖 · 已%@", sender.on ? @"开启（运动币签到+运动健康+商家服务，三模块错峰，下次进蚂蚁森林自动尝试）" : @"关闭"]];
+}
+- (void)toggleSportsRoute690:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableSportsRoute690"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动路线（收运动币） · 已%@", sender.on ? @"开启（每日签到+运动任务领币+收运动币+行走路线推进开宝箱，下次进蚂蚁森林自动尝试）" : @"关闭"]];
+}
+- (void)toggleStepRevive690:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableStepRevive690"];
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"步数复活/任务找回 · 已%@", sender.on ? @"开启（做今日复活任务换次数+用次数找回历史步数，下次进蚂蚁森林自动尝试）" : @"关闭"]];
 }
 - (void)toggleExtClaim640:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableExtClaim640"];
@@ -9191,6 +9359,8 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
         @{@"title": @"立即执行神奇物种任务", @"detail": @"神奇物种任务与领奖", @"icon": @"hare.fill", @"action": @"dodo"},
         @{@"section": @"其他独立功能"},
         @{@"title": @"立即检查 1V1 能量挑战", @"detail": @"查询是否未开启（自动开启）并领取待领奖励", @"icon": @"figure.fencing", @"action": @"pvp"},
+        @{@"title": @"立即执行运动路线（收运动币）", @"detail": @"签到+运动任务领币+收运动币+行走路线推进开宝箱（前端发包）", @"icon": @"figure.walk.circle.fill", @"action": @"sportsroute"},
+        @{@"title": @"立即执行步数复活/任务找回", @"detail": @"做今日复活任务换次数+用次数找回历史步数（前端发包）", @"icon": @"arrow.uturn.backward.circle.fill", @"action": @"steprevive"},
     ];
     for (NSUInteger i = 0; i < items.count; i++) {
         NSDictionary *it = items[i];
@@ -9261,6 +9431,12 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     if (!mgr.enableGlobalAutomation) {
         afShowToast(@"全局自动化已关闭，无法执行手动操作");
         [mgr recordStage:[NSString stringWithFormat:@"手动操作 · %@ 被跳过：全局自动化已关闭", label]];
+        return;
+    }
+    // v6.5.90：运动路线/步数复活为 PortEntry.m 静态注入链，手动面板在此直接触发 force 入口。
+    if ([action isEqualToString:@"sportsroute"] || [action isEqualToString:@"steprevive"]) {
+        [mgr recordStage:[NSString stringWithFormat:@"手动操作 · 立即执行%@", label]];
+        afRunSportsNewModule690Force([action isEqualToString:@"sportsroute"] ? @"sportspath" : @"steprevive");
         return;
     }
     [mgr manualRunAction:action];
@@ -11566,39 +11742,6 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
         NSString *bridgeUrlStr = [manager effectiveUrlForBridge:self];
         if (bridgeUrlStr.length) ctrlUrl = [NSURL URLWithString:bridgeUrlStr];
     }
-    // v6.5.87 方案B：回包最入口无条件诊断（在任何前置 return 与金豆特征过滤之前）。
-    // 目的：区分「回包压根没进本 hook（运行进程/桥类差异）」与「进了但 respId 前缀已变（支付宝协议差异）」。
-    // 金豆相关回包必打；其余回包每 5 秒打一条心跳，证明 transformResponseData: 是否被调用过。
-    @try {
-        NSDictionary *entryDict = [value isKindOfClass:NSDictionary.class] ? value : nil;
-        NSDictionary *entryRes = [entryDict[@"resData"] isKindOfClass:NSDictionary.class] ? entryDict[@"resData"] : nil;
-        NSString *entryRespId = [NSString stringWithFormat:@"%@", entryDict[@"responseId"] ?: (entryDict[@"callbackId"] ?: @"")];
-        NSString *entryOpType = [NSString stringWithFormat:@"%@", entryDict[@"operationType"] ?: (entryRes[@"operationType"] ?: (manager.lastRpcOperationType ?: @""))];
-        BOOL entryIsGb = isGoldenBeanURL(ctrlUrl) || [entryRespId containsString:@"rpc_af_gb_"] ||
-                         [entryRespId.lowercaseString containsString:@"goldenbean"] ||
-                         [entryOpType.lowercaseString containsString:@"goldenbean"];
-        static NSTimeInterval sGbEntryDiagLastAt = 0;
-        NSTimeInterval entryNow = [[NSDate date] timeIntervalSince1970];
-        if (entryIsGb || entryNow - sGbEntryDiagLastAt >= 5.0) {
-            sGbEntryDiagLastAt = entryNow;
-            NSString *entryKeysFull = entryDict.count ? [[entryDict allKeys] description] : @"(非字典)";
-            NSString *entryKeys = entryKeysFull.length > 160 ? [entryKeysFull substringToIndex:160] : entryKeysFull;
-            NSString *entryResKeysFull = entryRes.count ? [[entryRes allKeys] description] : @"(resData非字典/空)";
-            NSString *entryResKeys = entryResKeysFull.length > 220 ? [entryResKeysFull substringToIndex:220] : entryResKeysFull;
-            NSString *entryOpSrc = (entryDict[@"operationType"] || entryRes[@"operationType"]) ? @"回包自带" : @"上次发包兜底";
-            NSString *entryRc = [NSString stringWithFormat:@"%@", entryRes[@"resultCode"] ?: (entryRes[@"code"] ?: (entryDict[@"resultCode"] ?: (entryDict[@"error"] ?: @"")))];
-            [manager recordStage:[NSString stringWithFormat:@"金豆夺宝 · 诊断B·回包入口：bridge=%@，controller=%@，respId=%@，opType=%@(%@)，resCode=%@，url=%@，keys=%@，resKeys=%@",
-                                  NSStringFromClass([self class]),
-                                  controller ? NSStringFromClass([controller class]) : @"nil",
-                                  entryRespId.length ? entryRespId : @"(空)",
-                                  entryOpType.length ? entryOpType : @"(空)",
-                                  entryOpSrc,
-                                  entryRc.length ? entryRc : @"(空)",
-                                  ctrlUrl.absoluteString ?: @"(空)",
-                                  entryKeys,
-                                  entryResKeys]];
-        }
-    } @catch (NSException *e) {}
 #if ENABLE_PROBE_LOGS
     @try {
         NSString *resStr = nil;
