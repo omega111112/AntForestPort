@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.94"
+#define AF_VERSION_TAG  @"v6.5.95"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1387,7 +1387,7 @@ static NSString *AFDonateScript61(NSString *mid, NSString *uid, NSString *appNam
         @"var H={source:'chInfo_ch_appcenter__chsub_9patch','ags-source':'chInfo_ch_appcenter__chsub_9patch'};"
         @"var UID='%@',AFAPP='%@';", rk, uid ?: @"", appName ?: @"antfarm"];
     [js appendString:@"var Q=[],IDX=0,GAP=350,IDLECAP=8,ACT=0,CLAIM=0,DONE=0,EN=0,GOT=[],LOG=[];"];
-    [js appendString:@"function L(x){try{if(LOG.length<12)LOG.push(String(x).slice(0,32));}catch(e){}}"];
+    [js appendString:@"function L(x){try{if(LOG.length<24)LOG.push(String(x).slice(0,32));}catch(e){}}"];
     [js appendString:@"function walk(o,key,out,d){if(o==null||d>6)return out;if(Object.prototype.toString.call(o)==='[object Array]'){for(var i=0;i<o.length;i++)walk(o[i],key,out,d+1);return out;}if(typeof o!=='object')return out;for(var k in o){if(!Object.prototype.hasOwnProperty.call(o,k))continue;if(k===key)out.push(o[k]);walk(o[k],key,out,d+1);}return out;}"];
     [js appendString:@"function first(o,key,def){var a=walk(o,key,[],0);return a.length?a[0]:def;}"];
     [js appendString:@"function strs(o,key,lim){var a=walk(o,key,[],0),r=[],seen={};for(var i=0;i<a.length;i++){var v=a[i];if(typeof v!=='string'||!v||v.length>120)continue;if(seen[v])continue;seen[v]=1;r.push(v);if(lim&&r.length>=lim)break;}return r;}"];
@@ -1641,7 +1641,7 @@ static NSString *afSportsNewDetail691(NSDictionary *jo) {
     NSString *got = jo[@"got"] ?: @"";
     if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
     NSString *d = logStr.length ? logStr : (memo.length ? memo : (got.length ? got : @"无明细"));
-    if (d.length > 150) d = [[d substringToIndex:150] stringByAppendingString:@"…"];
+    if (d.length > 240) d = [[d substringToIndex:240] stringByAppendingString:@"…"];
     return d;
 }
 static void afRunSportsBundle630(void) {
@@ -1684,8 +1684,8 @@ static void afRunSportsBundle630(void) {
                 NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
                 ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, clr, nil);
             } @catch (NSException *e) {}
-            // 每模块注入后回读进度：常规 14s；v6.5.90 运动路线/步数复活为多步依赖链，放宽到 40s。
-            NSTimeInterval readWait = ([mid isEqualToString:@"sportspath"] || [mid isEqualToString:@"steprevive"]) ? 40.0 : 14.0;
+            // 每模块注入后回读进度：常规 14s；sportspath 40s；steprevive 17项任务×两跳≈60s，v6.5.95 放宽到 75s 以免回读落在链条中途。
+            NSTimeInterval readWait = [mid isEqualToString:@"steprevive"] ? 75.0 : ([mid isEqualToString:@"sportspath"] ? 40.0 : 14.0);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(readWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()", mid, mid];
                 @try {
@@ -1739,7 +1739,8 @@ static void afRunSportsNewModule690Force(NSString *mid) {
         NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
     } @catch (NSException *e) {}
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(40.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSTimeInterval readWait695 = [mid isEqualToString:@"steprevive"] ? 75.0 : ([mid isEqualToString:@"sportspath"] ? 40.0 : 14.0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(readWait695 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id wv = weakWV;
         if (!wv || ![wv respondsToSelector:evalSel]) return;
         NSString *readJs = [NSString stringWithFormat:@"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()", mid, mid];
@@ -5049,6 +5050,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【步数复活回读窗口与子链打点扩容】v6.5.95：针对 v6.5.94 复测日志「手动·步数复活/任务找回 · 领奖4 · 复活任务17项…」（resData 剥包根因已修复、读到17项待办并实际领奖，但回读只抓到前4项）——17项×triggerTask+completeTask 两跳≈34次发包、GAP=1500ms 合计约60s，而自动与手动回读窗口均仅40s，回读落在链条中途导致日志看起来「没跑完」；另 L() 上限12条会被17个「复活任务:任务名」占满、把「复活次数N/找回步数」关键结果挤掉，afSportsNewDetail691 展示上限150字亦截断。本版纯展示/回读窗口优化：steprevive 回读窗口 40s→75s（自动调度与手动 force 两处，sportspath 保持40s、其余模块14s），通用队列 L() 上限 12→24，afSportsNewDetail691 展示上限 150→240；零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余模块零影响。",
                 @"【步数复活resData剥包根因修复+删运动路线诊断】v6.5.94：①【步数复活/任务找回根因修复】v6.5.93 诊断与 12-27 17:12 账号2日志（换号且有可复活步数仍报「复活任务0项|复活次数0|无复活次数|领奖0」）证明不是账号状态：Ran4.2.4 原版 D(r)=r.resData||r 剥的是 resData，而 v6.5.90 移植时误写为 (r.data||r) 再 d.data||d；本支付宝版本回包顶层为 [resData,ariverRpcTraceId,header]，业务字段 reviveTaskLists/remainReviveTimes/stepRevives 全在 resData 内，浅层读 data 全落空导致误判无任务无次数、整条链空转。现 steprevive 入口加 DR(z)=z.resData||z 对齐 Ran 原版 D()，BAD() 改接收 DR(z) 并补 first() 递归兜底，queryTaskList/queryUserReviveStepT2 统一用 DR()+first() 读业务字段；不改任何 RPC、参数、成功判据语义、门禁、去重、风控与入账口径。②【删运动路线回包诊断】12-27 17:12 日志「手动·运动路线（收运动币）· 领奖33」+ signInCoinTask/queryCoinTaskPanel/queryEnergyBubbleModule/queryThemeList/pickBubbleTaskEnergy 全链路「发/收 k[resData,ariverRpcTraceId,header]」确认运动路线早已跑通，v6.5.92「领奖0·无明细」为当时账号状态/时机所致；按约定删净 v6.5.93 全部 DION/D/DIAG/afSportsNewDetail691 diag 展示，恢复 v6.5.92 子链 log 展示，其余模块零影响。",
                 @"【运动路线回包诊断】v6.5.93：针对「手动·运动路线（收运动币）· 领奖0 · 无明细」，仅 sportspath 入口启用 DION=1 回包诊断，逐条 RPC 记录「发 操作名」「收 操作名:顶层keys/resultCode/错误文案」与「终 队列长度/发包数/领奖数/停标/memo」，随 SAVE.diag 落盘；手动 force 与自动调度两处回读在 afSportsNewDetail691 中把 diag 诊断与 log 子链打点拼接展示（上限480字），一次手动跑即可定死卡点在「发包桥未通/回包剥callbackId/回包无业务字段/服务端报错」哪一环。纯展示诊断零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余全部模块 DIAG 恒空、日志零影响。",
                 @"【运动路线/步数复活时序对齐+日志子链打点】v6.5.92：①【步数复活/任务找回时序修复】对应 Ran4.2.4 revTask→count→revUse 原版顺序：v6.5.90 把 queryUserReviveStepT2 与 queryTaskList 平级入队，而 triggerTask/completeTask 在 queryTaskList 回调里动态追加到队尾，导致「查复活次数/找回步数」跑在「做今日复活任务换次数」之前，次数尚未增加就判「无复活次数」、换到的次数本轮用不上。现改为 queryTaskList 回调内用 LEFT 计数串行驱动：全部 triggerTask→completeTask 完成（或失败）后才调用 reviveUse() 触发 queryUserReviveStepT2→reviveSteps，严格对齐 Ran 原版「先做任务换次数、再查次数找回历史步数」。②【两模块日志中文化+子链独立打点】通用队列框架新增 LOG 数组与 L() 打点并随 SAVE.log 落盘，sportspath 对签到/领币/收运动气泡/主题/走路线步数/开宝箱/路线无权限、steprevive 对复活任务项数/开始与完成失败/复活次数/找回日期步数各关键子链逐一打点；自动调度与手动 force 两处回读日志把英文 mid 改为中文「运动路线（收运动币）·」「步数复活/任务找回 ·」，并优先展示 log 子链明细，一眼确认每条子链是否执行，既便于定位也不再被英文缩写与空泛「无明细」误导。纯时序编排/展示优化，不改任何 RPC 参数、成功判据、门禁、去重、风控与入账口径。",
