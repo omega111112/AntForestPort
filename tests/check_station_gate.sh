@@ -3,7 +3,7 @@ set -eu
 source_file="$(dirname "$0")/../antforest/AntForestManager.m"
 
 echo "[1/2] Checking the scan watchdog judges by progress instead of a fixed timeout..."
-grep -Fq 'static const NSTimeInterval kScanStallSeconds = 45.0;' "$source_file"
+grep -Fq 'static const NSTimeInterval kScanStallSeconds = 75.0;' "$source_file"
 grep -Fq 'static const NSTimeInterval kScanHardCapSeconds = 240.0;' "$source_file"
 grep -Fq 'self.lastScanStartTime = [[NSDate date] timeIntervalSince1970]; // 每一轮都刷新计时' "$source_file"
 grep -Fq 'sScanHardStartAt = now;' "$source_file"

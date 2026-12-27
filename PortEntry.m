@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.96"
+#define AF_VERSION_TAG  @"v6.5.97"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5062,6 +5062,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【确认重跑+进森林立即补漏+看门狗75s（对齐太子野3.3.4-34）】v6.5.97：针对「链路没跑完退出、下次链尾保护地/摸鱼/物种时而跑时而不跑」与顶栏圆圈箭头只有「立即扫描」不能重启链路，横向对照薛宇航3.3.3(815)原生步进断点续跑、太子野3.3.4-34「确认重跑/进森林立即补漏/超时解锁」，选定太子野方案落地（薛版需重写原生步进链、依赖原生判定步完成，与本版前端队列+动态push架构不符，风险最大）。①【首页顶栏「确认重跑」按钮】把顶栏圆圈箭头（用户圈出的那个）升级为短按「确认重跑一轮日常任务」（弹系统确认框、保留旋转动画），长按保留原「立即扫描」入口；顶栏 6 钮一比一布局零改动、零功能丢失，另在手动操作面板顶部同步加独立「确认重跑」卡片双入口。确认后调 afForceRerunDailyRoutine697：重置当日完成/补漏/侦察状态(内存+scoped key)并强制 runMode=0 全链重跑，重跑期间靠既有 isScanRunning/sSerialRoutineRunning 锁串行化，90s 后自动恢复；带 afAutomationBaseGateOpen/活跃时段/能量静默/风控门禁与防重入「重跑已在运行中」；服务端幂等保证已领不重复入账。②【进入森林立即补漏】portViewDidAppear 本人森林首页分支错峰4.5s(晚于首页就绪链3.5s扫描)调 afTryEnterForestGapFill697：120分钟间隔防抖+跨天重置+isScanRunning/sSerialRoutineRunning门禁，不与现有扫描/串行链冲突；若当日已封板且补漏用尽，放开一次补漏机会并清等待门槛让链尾残留模块立即补跑。③【扫描挂起看门狗75s】kScanStallSeconds 45→75 对齐太子野「检测到前一轮扫描超时挂起 >75s 自动解除死锁并重置状态」。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【终态驱动补跑：修复链路没跑完退出后被锁死/时而跑时而不跑】v6.5.96：针对「第一次链路没跑完就退出、下次进去没跑完的链路时而跑时而不跑」——参考薛宇航3.3.3(815)「从断点续跑/只认真正结束」与太子野3.3.4-34「进森林补漏/超时解锁」思路，核对本版前端自闭环队列 AFDonateScript61：所有收尾路径(done()/ABORT()/发包catch/最外层catch/body早退)均写 fin:1，仅中途退出页、切后台回收 webView、JS上下文消失时停在 run:1 快照、无 fin:1；而原生 4 处回读块(aikitchen/自动调度/手动force/扩展领奖)旧判据全不读 fin，中途退出只要回读瞬间 claim>0 就写当日完成标记锁死一整天，claim==0 则记 2h 空奖冷却，致未跑完链路长时不再补跑。现统一改终态驱动四态：stopped→20min 限流冷却；fin:1&&claim>0→写当日完成标记；fin:1&&claim==0→2h 空奖冷却；无 fin→不写当日锁、记 3min 短冷却(afClaimNoteIncomplete696)，下次进森林/后台循环快速补跑，服务端幂等保证已领不重复入账；并给无 fin 补跑日志加「（未跑完·3分钟后补跑）」提示。公益捐赠沿用 afDonateReadSuccess658 独立判据(失败30min重试不写当日锁)不动。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【步数复活回读窗口与子链打点扩容】v6.5.95：针对 v6.5.94 复测日志「手动·步数复活/任务找回 · 领奖4 · 复活任务17项…」（resData 剥包根因已修复、读到17项待办并实际领奖，但回读只抓到前4项）——17项×triggerTask+completeTask 两跳≈34次发包、GAP=1500ms 合计约60s，而自动与手动回读窗口均仅40s，回读落在链条中途导致日志看起来「没跑完」；另 L() 上限12条会被17个「复活任务:任务名」占满、把「复活次数N/找回步数」关键结果挤掉，afSportsNewDetail691 展示上限150字亦截断。本版纯展示/回读窗口优化：steprevive 回读窗口 40s→75s（自动调度与手动 force 两处，sportspath 保持40s、其余模块14s），通用队列 L() 上限 12→24，afSportsNewDetail691 展示上限 150→240；零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余模块零影响。",
                 @"【步数复活resData剥包根因修复+删运动路线诊断】v6.5.94：①【步数复活/任务找回根因修复】v6.5.93 诊断与 12-27 17:12 账号2日志（换号且有可复活步数仍报「复活任务0项|复活次数0|无复活次数|领奖0」）证明不是账号状态：Ran4.2.4 原版 D(r)=r.resData||r 剥的是 resData，而 v6.5.90 移植时误写为 (r.data||r) 再 d.data||d；本支付宝版本回包顶层为 [resData,ariverRpcTraceId,header]，业务字段 reviveTaskLists/remainReviveTimes/stepRevives 全在 resData 内，浅层读 data 全落空导致误判无任务无次数、整条链空转。现 steprevive 入口加 DR(z)=z.resData||z 对齐 Ran 原版 D()，BAD() 改接收 DR(z) 并补 first() 递归兜底，queryTaskList/queryUserReviveStepT2 统一用 DR()+first() 读业务字段；不改任何 RPC、参数、成功判据语义、门禁、去重、风控与入账口径。②【删运动路线回包诊断】12-27 17:12 日志「手动·运动路线（收运动币）· 领奖33」+ signInCoinTask/queryCoinTaskPanel/queryEnergyBubbleModule/queryThemeList/pickBubbleTaskEnergy 全链路「发/收 k[resData,ariverRpcTraceId,header]」确认运动路线早已跑通，v6.5.92「领奖0·无明细」为当时账号状态/时机所致；按约定删净 v6.5.93 全部 DION/D/DIAG/afSportsNewDetail691 diag 展示，恢复 v6.5.92 子链 log 展示，其余模块零影响。",
@@ -6983,7 +6984,11 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     UIButton *clearButton = [self topBarButtonWithIcon:@"trash.fill" action:@selector(clearLogs) accessibilityLabel:@"清空日志"];
     UIButton *copyButton = [self topBarButtonWithIcon:@"doc.on.doc.fill" action:@selector(copyDiagnosticLogs:) accessibilityLabel:@"复制日志"];
     UIButton *waterButton = [self topBarButtonWithIcon:@"drop.fill" action:@selector(showQuickWater) accessibilityLabel:@"好友浇水"];
-    UIButton *scanButton = [self topBarButtonWithIcon:@"arrow.clockwise" action:@selector(triggerQuickScan:) accessibilityLabel:@"立即扫描"];
+    UIButton *scanButton = [self topBarButtonWithIcon:@"arrow.clockwise" action:@selector(triggerRerunConfirm697:) accessibilityLabel:@"确认重跑日常任务（长按立即扫描）"];
+    // v6.5.97: 长按圆圈箭头保留原「立即扫描」入口，短按=确认重跑，首页一键重启链路且顶栏 6 钮布局零改动。
+    UILongPressGestureRecognizer *scanLongPress697 = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(scanButtonLongPressed697:)];
+    scanLongPress697.minimumPressDuration = 0.5;
+    [scanButton addGestureRecognizer:scanLongPress697];
     UIButton *settingsButton = [self topBarButtonWithIcon:@"gearshape.fill" action:@selector(showSettings) accessibilityLabel:@"功能设置"];
     UIStackView *rightButtons = [[UIStackView alloc] initWithArrangedSubviews:@[powerButton, clearButton, copyButton, waterButton, scanButton, settingsButton]];
     rightButtons.axis = UILayoutConstraintAxisHorizontal;
@@ -7726,6 +7731,34 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
         [manager autoCollectBubbles];
     }
     [self refresh];
+}
+
+// v6.5.97: 顶栏圆圈箭头短按=确认重跑一轮日常任务（对齐太子野 3.3.4-34 确认重跑弹窗）
+- (void)triggerRerunConfirm697:(UIButton *)sender {
+    [UIView animateWithDuration:0.35 animations:^{
+        sender.transform = CGAffineTransformMakeRotation(M_PI);
+    } completion:^(__unused BOOL finished) {
+        sender.transform = CGAffineTransformIdentity;
+    }];
+    AntForestManager *manager = AntForestManager.sharedInstance;
+    if (!manager.enableGlobalAutomation) {
+        afShowToast(@"全局自动化已关闭，无法重跑");
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认重跑？"
+                                                                    message:@"将立即重跑一轮日常任务；重跑期间原有后台循环与在跑任务暂停，重跑完成后自动恢复之前的任务运作。长按圆圈箭头仍可立即扫描。"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"重跑" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+        [manager afForceRerunDailyRoutine697];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+// v6.5.97: 长按圆圈箭头保留原「立即扫描」入口（短按重跑、长按扫描，顶栏 6 钮布局零改动）
+- (void)scanButtonLongPressed697:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    [self triggerQuickScan:nil];
 }
 
 - (void)rebuildFilteredEntries {
@@ -9410,7 +9443,10 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
 
     // v6.5.84: 按用户要求把串行链全部 13 组及组内各独立动作一一列出，跑漏可单项立即补跑。
     //   每项直接调用对应链内同一入口（force/单项），不改任何门禁/发包判据/去重/风控。
+    // v6.5.97: 对齐太子野 3.3.4-34「确认重跑」——独立入口，不覆盖顶栏「立即扫描」；点击弹确认框，重置今日完成/补漏/侦察状态并强制全链重跑。
     NSArray<NSDictionary *> *items = @[
+        @{@"section": @"链路重跑"},
+        @{@"title": @"确认重跑一轮日常任务", @"detail": @"重置今日完成/补漏/侦察状态，暂停原有后台任务与在跑队列，严格按自定义顺序从头重跑；跑完自动恢复", @"icon": @"arrow.triangle.2.circlepath", @"action": @"rerun"},
         @{@"section": @"能量与浇水"},
         @{@"title": @"立即扫描并收取好友能量", @"detail": @"等同后台循环的一次正常扫描（受风控与全局开关约束）", @"icon": @"arrow.clockwise", @"action": @"collect"},
         @{@"title": @"立即收取自己能量", @"detail": @"查询本人首页并收取成熟能量球", @"icon": @"person.fill", @"action": @"self"},
@@ -9508,6 +9544,18 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
     if (!mgr.enableGlobalAutomation) {
         afShowToast(@"全局自动化已关闭，无法执行手动操作");
         [mgr recordStage:[NSString stringWithFormat:@"手动操作 · %@ 被跳过：全局自动化已关闭", label]];
+        return;
+    }
+    // v6.5.97: 确认重跑一轮日常任务（对齐太子野 3.3.4-34 确认弹窗），独立入口不覆盖任何现有功能。
+    if ([action isEqualToString:@"rerun"]) {
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"确认重跑？"
+                                                                        message:@"将立即重跑一轮日常任务；重跑期间原有后台循环与在跑任务暂停，重跑完成后自动恢复之前的任务运作。"
+                                                                 preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"重跑" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+            [mgr afForceRerunDailyRoutine697];
+        }]];
+        [self presentViewController:alert animated:YES completion:nil];
         return;
     }
     // v6.5.90：运动路线/步数复活为 PortEntry.m 静态注入链，手动面板在此直接触发 force 入口。
@@ -11195,6 +11243,13 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
     //   ForestHomeStartKey 根本不会被设置，零残留、不锁死首页跳转；总开关重开后下次进首页自动恢复。
     if (isSelfHome && manager.enableGlobalAutomation && (manager.enableWaterOnLaunch || manager.enableAutoCollect || manager.enableDailyTasks)) {
         startForestHomeWhenBridgeReady(self);
+    }
+    // v6.5.97: 对齐太子野 3.3.4-34「进入森林立即补漏」——错峰 4.5s（晚于首页就绪链 3.5s 扫描），
+    //   内部已有 120 分钟间隔防抖 + isScanRunning/sSerialRoutineRunning 门禁，不与现有扫描/串行链冲突。
+    if (isSelfHome) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [manager afTryEnterForestGapFill697];
+        });
     } else if (forestHome && !isSelfHome) {
         // 在好友森林页面：严禁运行首页动物收集脉冲，自动扫描并关闭“河姆渡福猪”等动物引导弹窗
         NSArray<NSNumber *> *delays = @[@200, @600, @1200, @2000, @3200];

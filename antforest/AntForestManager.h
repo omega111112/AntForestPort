@@ -243,6 +243,9 @@ NS_ASSUME_NONNULL_BEGIN
 -(void)reviveEnergy:(NSString*)uid signId:(NSString*)signId; //貌似查询
 -(void)autoCollectBubbles;
 -(void)autoCollectBubblesWithRush:(BOOL)isRush;
+// v6.5.97: 对齐太子野 3.3.4-34 —— 确认重跑一轮日常任务（重置今日完成/补漏/侦察状态，强制 runMode=0 全链）与进森林立即补漏（间隔防抖）
+-(void)afForceRerunDailyRoutine697;
+-(void)afTryEnterForestGapFill697;
 -(void)matchFriendIdAndBubbles:(id)args;
 -(void)recordCollectedEnergyFromResponse:(id)args;
 -(NSString*)getUserName:(NSString*)uid;

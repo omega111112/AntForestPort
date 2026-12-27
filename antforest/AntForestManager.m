@@ -908,7 +908,7 @@ static NSUInteger takeLookTotalRounds = 0;
 static const NSUInteger kTakeLookMaxRounds = 60;
 static const NSUInteger kTakeLookMaxPasses = 1;
 static BOOL rankScanPending = NO;
-static const NSTimeInterval kScanStallSeconds = 45.0;   // 扫描超过这么久没有任何新进展才判定卡死（每一轮找能量都会刷新计时）
+static const NSTimeInterval kScanStallSeconds = 75.0;   // v6.5.97: 对齐太子野 3.3.4-34「检测到前一轮扫描超时挂起 >75s 自动解除死锁并重置状态」（原 45 秒）
 static const NSTimeInterval kScanHardCapSeconds = 240.0; // 单轮扫描的硬上限
 static NSTimeInterval sScanHardStartAt = 0;
 static NSUInteger collectionCycle = 0;
@@ -2535,7 +2535,7 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
 -(void)checkScanDeadlockWatchdog {
     if (self.isScanRunning) {
         NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-        // 只有两种情况才判定卡死：超过 45 秒没有任何新进展，或单轮总时长超过 4 分钟
+        // 只有两种情况才判定卡死：超过 75 秒没有任何新进展（v6.5.97 对齐太子野 3.3.4-34），或单轮总时长超过 4 分钟
         BOOL noProgress = (self.lastScanStartTime > 0 && now - self.lastScanStartTime > kScanStallSeconds);
         BOOL overCap = (sScanHardStartAt > 0 && now - sScanHardStartAt > kScanHardCapSeconds);
         if (noProgress || overCap) {
@@ -16146,6 +16146,101 @@ static BOOL oceanPlanLoggedThisRound = NO;
 
 
 // 每隔300秒一次
+// v6.5.97: 对齐太子野 3.3.4-34「确认重跑」——重置今日完成/补漏/侦察状态、强制 runMode=0 从头重跑一轮完整串行链，
+//   重跑期间原有后台循环与在跑队列靠既有 isScanRunning/sSerialRoutineRunning 锁串行化，跑完自动恢复；
+//   门禁（总闸/静默/非活跃/风控）原样不动，零发包参数/成功判据/风控/入账口径改动。
+-(void)afForceRerunDailyRoutine697 {
+    if (![self afAutomationBaseGateOpen]) {
+        [self recordStage:@"日常任务 · 确认重跑已按规则暂缓（全局总闸/任务总闸/静默期未开）"];
+        return;
+    }
+    static BOOL sForceRerunInProgress697 = NO;
+    if (sForceRerunInProgress697 || sSerialRoutineRunning) {
+        [self recordStage:@"日常任务 · 重跑已在运行中，请勿重复触发"];
+        return;
+    }
+    if (!isWithinTaskActiveHours() || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) {
+        [self recordStage:@"日常任务 · 重新执行串行已按规则暂缓（能量优先静默期 / 非活跃期 / 风控冷却）"];
+        return;
+    }
+    sForceRerunInProgress697 = YES;
+    [self recordStage:@"日常任务 · 确认重跑：暂停原有后台任务与在跑队列，重置今日完成/补漏/侦察状态，严格按自定义顺序"];
+
+    // 重置今日三级调度状态（内存 + NSUserDefaults scoped key），使 runMode 回到 0 全量
+    NSString *today = getCurrentDateString();
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    sLastRoutineActiveDay = nil;
+    sLastRoutineCompletedDay = nil;
+    sLastSerialRoutineCompletedAt = 0;
+    sLastSerialScoutAt = 0;
+    sSerialRoutineStartedAt = 0;
+    sSerialRoutineRunning = NO;
+    sSerialRoutineSilentScout = NO;
+    sSerialRoutineRunToken++;
+    sSerialGapFillDay = today;
+    sSerialGapFillPending = NO;
+    sSerialGapFillCountToday = 0;
+    sSerialGapFillMinWaitSec = 1500.0;
+    sSerialScoutDay = today;
+    sSerialScoutCountToday = 0;
+    sManorSkippedInRound1 = NO;
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineGapFillDay")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineScoutDay")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineScoutCount")];
+    [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineLastScoutAt")];
+    [ud synchronize];
+
+    // 走完整扫描+串行链入口（post-scan 错峰触发 scheduleSerialRoutineModules，此时 runMode=0 全量）
+    [self autoCollectBubblesWithRush:YES];
+
+    // 约 90 秒后解除重跑防重入标志，恢复原有后台任务运作
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        sForceRerunInProgress697 = NO;
+        [self recordStage:@"日常任务 · 重跑已完成，恢复原有后台任务运作"];
+    });
+}
+
+// v6.5.97: 对齐太子野 3.3.4-34「进入森林立即补漏」——进本人森林首页即补漏一次，
+//   当天跑过后按间隔（默认 120 分钟，跨天自动重置）防抖，不等 5 分钟循环；
+//   若串行链当日已封板且链尾残留未补，放开一次补漏机会并清等待门槛，让残留模块立刻补跑；
+//   门禁原样不动，零发包参数/成功判据/风控/入账口径改动。
+-(void)afTryEnterForestGapFill697 {
+    if (![self afAutomationBaseGateOpen]) return;
+    if (!self.enableDailyTasks || !isWithinTaskActiveHours() || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return;
+    NSString *today = getCurrentDateString();
+    NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+    NSString *keyAt = afStatsScopedKey(@"afEnterForestGapFillAt697");
+    NSString *keyDay = afStatsScopedKey(@"afEnterForestGapFillDay697");
+    NSString *lastDay = [ud stringForKey:keyDay];
+    NSTimeInterval lastAt = [ud doubleForKey:keyAt];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if ([lastDay isEqualToString:today] && lastAt > 0 && (now - lastAt < 7200.0)) return; // 当天间隔内不重复
+    if (sSerialRoutineRunning || self.isScanRunning) return;                               // 正在跑则不打断
+    [ud setObject:today forKey:keyDay];
+    [ud setDouble:now forKey:keyAt];
+    [ud synchronize];
+    // 若今日已封板但补漏已用尽，放开一次补漏机会并清等待门槛，让链尾残留模块（保护地/摸鱼/物种等）立即补跑
+    if ([sLastRoutineCompletedDay isEqualToString:today] && !sSerialGapFillPending && sSerialGapFillCountToday >= 2) {
+        sSerialGapFillPending = YES;
+        sSerialGapFillCountToday = 1;
+        sLastSerialRoutineCompletedAt = 0;
+        sLastSerialScoutAt = 0;
+        sSerialRoutineStartedAt = 0;
+        sSerialGapFillMinWaitSec = 0;
+        [ud setBool:YES forKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+        [ud setInteger:1 forKey:afStatsScopedKey(@"serialRoutineGapFillCount")];
+        [ud synchronize];
+    }
+    [self recordStage:@"日常任务 · 检测到进入蚂蚁森林首页，立即执行一次补漏，间隔 120 分钟，不等 5 分钟循环"];
+    [self autoCollectBubblesWithRush:YES];
+}
+
 -(void)autoCollectBubbles {
     [self autoCollectBubblesWithRush:NO];
 }
@@ -20590,7 +20685,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.96"
+#define AF_PLUGIN_VERSION @"6.5.97"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
