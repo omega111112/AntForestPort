@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.95"
+#define AF_VERSION_TAG  @"v6.5.96"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1445,6 +1445,15 @@ static void afClaimNoteEmpty642(NSString *mid) {
     [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 7200.0) forKey:afClaimRetryKey637(mid)];
 }
 
+// v6.5.96 终态驱动补跑：前端自闭环队列正常/异常收尾都会写 fin:1（done()/ABORT()/catch/body早退）；
+//   只有中途退出页、切后台被回收 webView、JS 上下文消失时才停在 run:1 快照、无 fin:1。
+//   旧回读不认 fin：中途退出只要回读瞬间 claim>0 就写当日完成标记锁死一整天，claim==0 则记 2h 空奖冷却，
+//   造成「第一次链路没跑完退出、下次没跑完的链路时而跑时而不跑」。现无 fin 时不写当日锁、记 3 分钟短冷却，
+//   下次进森林/后台循环即可快速补跑；服务端对已领任务幂等拒收，不会重复入账。
+static void afClaimNoteIncomplete696(NSString *mid) {
+    [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 180.0) forKey:afClaimRetryKey637(mid)];
+}
+
 static BOOL afDonateOn61(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"];
 }
@@ -1575,20 +1584,20 @@ static void afRunAiKitchen620(void) {
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO, finished = NO;
                 if ([raw hasPrefix:@"{"]) {
                     NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; finished = [jo[@"fin"] integerValue] > 0; }
                 } else {
                     memo = @"页面上下文不可用（未进入蚂蚁森林 H5 容器），本轮跳过";
                 }
                 if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                 NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
-                // v6.3.7：仅整链正常跑完(stop=0)且有领奖才写当日去重；限流中断(stop=1)不占位、记补跑冷却，下轮补跑未领子任务。
+                // v6.5.96：终态驱动——只有 fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
                 if (stopped) { afClaimNoteRetry637(@"aikitchen"); }
-                else if (claim > 0) afAiKitchenMarkDone620();
-                else afClaimNoteEmpty642(@"aikitchen"); // v6.4.2：无奖可领记较长冷却，避免反复重发
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@%@", (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                else if (finished) { if (claim > 0) afAiKitchenMarkDone620(); else afClaimNoteEmpty642(@"aikitchen"); }
+                else afClaimNoteIncomplete696(@"aikitchen");
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@%@%@", (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
             });
         } @catch (NSException *e) {}
     });
@@ -1691,25 +1700,26 @@ static void afRunSportsBundle630(void) {
                 @try {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                         NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO, finished = NO;
                         NSDictionary *jo = nil;
                         if ([raw hasPrefix:@"{"]) {
                             jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; finished = [jo[@"fin"] integerValue] > 0; }
                         }
                         if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                         NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                         NSString *label691 = afSportsNewMidLabel691(mid);
+                        NSString *tail696 = stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）");
                         // v6.5.91: 运动路线/步数复活改中文名并展示各子链打点(log)，一眼确认每步跑没跑
                         if (label691) {
-                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 领奖%ld · %@%@", label691, (long)claim, afSportsNewDetail691(jo), stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 领奖%ld · %@%@", label691, (long)claim, afSportsNewDetail691(jo), tail696]];
                         } else {
-                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                            [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, tail696]];
                         }
-                        // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
+                        // v6.5.96：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
                         if (stopped) { afClaimNoteRetry637(mid); }
-                        else if (claim > 0) afSportsBundleMarkDone630(mid);
-                        else afClaimNoteEmpty642(mid); // v6.4.2：无奖可领记较长冷却，避免反复重发
+                        else if (finished) { if (claim > 0) afSportsBundleMarkDone630(mid); else afClaimNoteEmpty642(mid); }
+                        else afClaimNoteIncomplete696(mid);
                     });
                 } @catch (NSException *e) {}
             });
@@ -1747,18 +1757,20 @@ static void afRunSportsNewModule690Force(NSString *mid) {
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO, finished = NO;
                 NSDictionary *jo = nil;
                 if ([raw hasPrefix:@"{"]) {
                     jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                    if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; finished = [jo[@"fin"] integerValue] > 0; }
                 }
                 if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                 NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                 NSString *label691 = afSportsNewMidLabel691(mid);
+                // v6.5.96：手动 force 同样以 fin:1 为准，未跑完不写当日完成标记。
                 if (stopped) { afClaimNoteRetry637(mid); }
-                else if (claim > 0) afSportsBundleMarkDone630(mid);
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·%@ · 领奖%ld · %@%@", label691 ?: [NSString stringWithFormat:@"运动新链·%@", mid], (long)claim, label691 ? afSportsNewDetail691(jo) : detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                else if (finished && claim > 0) afSportsBundleMarkDone630(mid);
+                else if (!finished) afClaimNoteIncomplete696(mid);
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·%@ · 领奖%ld · %@%@", label691 ?: [NSString stringWithFormat:@"运动新链·%@", mid], (long)claim, label691 ? afSportsNewDetail691(jo) : detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
             });
         } @catch (NSException *e) {}
     });
@@ -1843,18 +1855,18 @@ static void afRunExtClaim640(void) {
                 @try {
                     ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
                         NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
-                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO;
+                        NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO, finished = NO;
                         if ([raw hasPrefix:@"{"]) {
                             NSDictionary *jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; }
+                            if ([jo isKindOfClass:NSDictionary.class]) { claim = [jo[@"claim"] integerValue]; memo = jo[@"memo"] ?: @""; got = jo[@"got"] ?: @""; stopped = [jo[@"stop"] integerValue] > 0; finished = [jo[@"fin"] integerValue] > 0; }
                         }
                         if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                         NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
-                        // v6.3.7：限流中断不占位、记补跑冷却；整链正常跑完且有奖才写当日去重。
+                        // v6.5.96：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
                         if (stopped) { afClaimNoteRetry637(mid); }
-                        else if (claim > 0) afExtClaimMarkDone640(mid);
-                        else afClaimNoteEmpty642(mid); // v6.4.2：无奖可领记较长冷却，避免反复重发
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@·%@ · 领奖%ld · %@%@", afExtLabel640(mid), mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : @""]];
+                        else if (finished) { if (claim > 0) afExtClaimMarkDone640(mid); else afClaimNoteEmpty642(mid); }
+                        else afClaimNoteIncomplete696(mid);
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@·%@ · 领奖%ld · %@%@", afExtLabel640(mid), mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
                     });
                 } @catch (NSException *e) {}
             });
@@ -5050,6 +5062,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【终态驱动补跑：修复链路没跑完退出后被锁死/时而跑时而不跑】v6.5.96：针对「第一次链路没跑完就退出、下次进去没跑完的链路时而跑时而不跑」——参考薛宇航3.3.3(815)「从断点续跑/只认真正结束」与太子野3.3.4-34「进森林补漏/超时解锁」思路，核对本版前端自闭环队列 AFDonateScript61：所有收尾路径(done()/ABORT()/发包catch/最外层catch/body早退)均写 fin:1，仅中途退出页、切后台回收 webView、JS上下文消失时停在 run:1 快照、无 fin:1；而原生 4 处回读块(aikitchen/自动调度/手动force/扩展领奖)旧判据全不读 fin，中途退出只要回读瞬间 claim>0 就写当日完成标记锁死一整天，claim==0 则记 2h 空奖冷却，致未跑完链路长时不再补跑。现统一改终态驱动四态：stopped→20min 限流冷却；fin:1&&claim>0→写当日完成标记；fin:1&&claim==0→2h 空奖冷却；无 fin→不写当日锁、记 3min 短冷却(afClaimNoteIncomplete696)，下次进森林/后台循环快速补跑，服务端幂等保证已领不重复入账；并给无 fin 补跑日志加「（未跑完·3分钟后补跑）」提示。公益捐赠沿用 afDonateReadSuccess658 独立判据(失败30min重试不写当日锁)不动。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【步数复活回读窗口与子链打点扩容】v6.5.95：针对 v6.5.94 复测日志「手动·步数复活/任务找回 · 领奖4 · 复活任务17项…」（resData 剥包根因已修复、读到17项待办并实际领奖，但回读只抓到前4项）——17项×triggerTask+completeTask 两跳≈34次发包、GAP=1500ms 合计约60s，而自动与手动回读窗口均仅40s，回读落在链条中途导致日志看起来「没跑完」；另 L() 上限12条会被17个「复活任务:任务名」占满、把「复活次数N/找回步数」关键结果挤掉，afSportsNewDetail691 展示上限150字亦截断。本版纯展示/回读窗口优化：steprevive 回读窗口 40s→75s（自动调度与手动 force 两处，sportspath 保持40s、其余模块14s），通用队列 L() 上限 12→24，afSportsNewDetail691 展示上限 150→240；零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余模块零影响。",
                 @"【步数复活resData剥包根因修复+删运动路线诊断】v6.5.94：①【步数复活/任务找回根因修复】v6.5.93 诊断与 12-27 17:12 账号2日志（换号且有可复活步数仍报「复活任务0项|复活次数0|无复活次数|领奖0」）证明不是账号状态：Ran4.2.4 原版 D(r)=r.resData||r 剥的是 resData，而 v6.5.90 移植时误写为 (r.data||r) 再 d.data||d；本支付宝版本回包顶层为 [resData,ariverRpcTraceId,header]，业务字段 reviveTaskLists/remainReviveTimes/stepRevives 全在 resData 内，浅层读 data 全落空导致误判无任务无次数、整条链空转。现 steprevive 入口加 DR(z)=z.resData||z 对齐 Ran 原版 D()，BAD() 改接收 DR(z) 并补 first() 递归兜底，queryTaskList/queryUserReviveStepT2 统一用 DR()+first() 读业务字段；不改任何 RPC、参数、成功判据语义、门禁、去重、风控与入账口径。②【删运动路线回包诊断】12-27 17:12 日志「手动·运动路线（收运动币）· 领奖33」+ signInCoinTask/queryCoinTaskPanel/queryEnergyBubbleModule/queryThemeList/pickBubbleTaskEnergy 全链路「发/收 k[resData,ariverRpcTraceId,header]」确认运动路线早已跑通，v6.5.92「领奖0·无明细」为当时账号状态/时机所致；按约定删净 v6.5.93 全部 DION/D/DIAG/afSportsNewDetail691 diag 展示，恢复 v6.5.92 子链 log 展示，其余模块零影响。",
                 @"【运动路线回包诊断】v6.5.93：针对「手动·运动路线（收运动币）· 领奖0 · 无明细」，仅 sportspath 入口启用 DION=1 回包诊断，逐条 RPC 记录「发 操作名」「收 操作名:顶层keys/resultCode/错误文案」与「终 队列长度/发包数/领奖数/停标/memo」，随 SAVE.diag 落盘；手动 force 与自动调度两处回读在 afSportsNewDetail691 中把 diag 诊断与 log 子链打点拼接展示（上限480字），一次手动跑即可定死卡点在「发包桥未通/回包剥callbackId/回包无业务字段/服务端报错」哪一环。纯展示诊断零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余全部模块 DIAG 恒空、日志零影响。",
