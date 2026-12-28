@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.8.9"
+#define AF_VERSION_TAG  @"v6.9.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2760,55 +2760,82 @@ static void afSleepSkip61(NSString *why) {
 //          未抓到 PK 队伍名单 → 一律好友榜（等价 v6.1.5，保守兜底、零误判）。
 //   ④归位改为双向幂等（无一次性标记）：每次写榜/开榜按当前判据把两榜条目重新归位并合并能量，
 //     既把历史误记的好友（理/可乐）归位好友榜，也把真实随机森友归位森友榜；跨天两榜清零。
+// v6.9.0: 支付宝好友权威证据并集。v6.8.9 只认 friendsName ∪ friendsRank，
+//   但「之前收过能量的好友」往往只留在气泡/浇水/能量雨缓存里，PK 榜回包又常含好友（历史诊断
+//   实测「森友队伍=81 队伍∩支付宝好友=19」），导致这些好友命中 PK 队伍名单却没命中好友名册，
+//   归位时被反复判回森友榜、看起来「捕获了名单但历史错位没归位」。
+//   以下五个数据源均来自非 PK 的支付宝好友链路，绝不被 PK 回包污染。
+- (NSMutableSet *)afPkAlipayFriendSet690 {
+    NSMutableSet *s = [NSMutableSet set];
+    [s addObjectsFromArray:(self.friendsName.allKeys ?: @[])];
+    [s addObjectsFromArray:(self.friendsRank.allKeys ?: @[])];
+    [s addObjectsFromArray:(self.friendsBubbles.allKeys ?: @[])];
+    if ([self.waterFriendIds isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.waterFriendIds];
+    if ([self.energyRainGrantFriends isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.energyRainGrantFriends];
+    return s;
+}
+
 - (BOOL)afPkTeamSplitEligible689ForUser:(NSString *)userId {
     if (!userId.length) return NO;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds")];
     if (!teamIds.count) return NO; // 无真实队伍名单证据 → 不分榜（v6.1.5 兜底，零误判）
-    NSMutableSet *friendSet = [NSMutableSet setWithArray:(self.friendsName.allKeys ?: @[])];
-    [friendSet addObjectsFromArray:(self.friendsRank.allKeys ?: @[])];
+    NSMutableSet *friendSet = [self afPkAlipayFriendSet690];
     if ([friendSet containsObject:userId]) return NO; // 支付宝好友永远归好友榜
     return [teamIds containsObject:userId];
 }
 
 - (void)afMigratePkRankToFriendRank615 {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    // v6.8.9：双向幂等归位（去掉 v6.3.3 "无条件清空森友榜"——现在森友榜有合法数据）。
-    //   幂等：无 boolForKey 一次性早退；每次调用都按当前判据把两榜合并重算，
-    //   无效项(uid异常/grams<=0/本人)直接丢弃，合法项按目标榜合并能量与真名。
-    //   v6.5.1: 榜单按账号隔离，归位只在当前账号作用域内进行。
+    // v6.9.0：好友榜「只进不出」+ 森友榜按判据重判，彻底根治「之前收的错位好友归位不了」。
+    //   ①好友榜已有条目一律保留好友榜（只剔除本人/无效项），绝不因判据波动被搬去森友榜；
+    //   ②森友榜条目用扩展后的支付宝好友证据重判：命中任一好友证据 → 归位好友榜并累加能量；
+    //      「不在好友证据且确在 PK 队伍名单」的真实随机森友才留森友榜；
+    //   ③无一次性标记早退、不清空森友榜、按账号 UID 隔离，捕获 PK 名单后亦会即时触发；
+    //   ④实际发生归位时打一条可验证日志，日志可确认归位人数。
     NSString *pkKey = afPortStatsScopedKey(@"afPkFriendCollectRankToday");
     NSString *frKey = afPortStatsScopedKey(@"afFriendCollectRankToday");
     NSDictionary *frRank = [d dictionaryForKey:frKey] ?: @{};
     NSDictionary *pkRank = [d dictionaryForKey:pkKey] ?: @{};
     if (!frRank.count && !pkRank.count) return;
     NSString *selfUid = self.myUserId.length ? self.myUserId : ([d stringForKey:@"lastKnownUserId"] ?: @"");
-    NSMutableArray *items = [NSMutableArray array];
-    for (NSDictionary *src in @[frRank, pkRank]) {
-        for (NSString *uid in src.allKeys) {
-            if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
-            if (selfUid.length && [uid isEqualToString:selfUid]) continue;
-            NSDictionary *e = [src[uid] isKindOfClass:NSDictionary.class] ? src[uid] : nil;
-            NSInteger grams = [e[@"e"] integerValue];
-            if (grams <= 0) continue;
-            [items addObject:@{@"uid": uid, @"e": @(grams), @"n": (e[@"n"] ?: @"")}];
-        }
-    }
     NSMutableDictionary *outFriend = [NSMutableDictionary dictionary];
+    for (NSString *uid in frRank.allKeys) {
+        if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
+        if (selfUid.length && [uid isEqualToString:selfUid]) continue;
+        NSDictionary *e = [frRank[uid] isKindOfClass:NSDictionary.class] ? frRank[uid] : nil;
+        NSInteger grams = [e[@"e"] integerValue];
+        if (grams <= 0) continue;
+        NSMutableDictionary *entry = [e mutableCopy] ?: [NSMutableDictionary dictionary];
+        entry[@"e"] = @(grams);
+        outFriend[uid] = entry;
+    }
     NSMutableDictionary *outPk = [NSMutableDictionary dictionary];
-    for (NSDictionary *item in items) {
-        NSString *uid = item[@"uid"];
+    NSInteger movedToFriend = 0;
+    for (NSString *uid in pkRank.allKeys) {
+        if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
+        if (selfUid.length && [uid isEqualToString:selfUid]) continue;
+        NSDictionary *e = [pkRank[uid] isKindOfClass:NSDictionary.class] ? pkRank[uid] : nil;
+        NSInteger grams = [e[@"e"] integerValue];
+        if (grams <= 0) continue;
         BOOL toPk = [self afPkTeamSplitEligible689ForUser:uid];
         NSMutableDictionary *dest = toPk ? outPk : outFriend;
         NSMutableDictionary *entry = [dest[uid] isKindOfClass:NSDictionary.class] ? [dest[uid] mutableCopy] : [NSMutableDictionary dictionary];
-        entry[@"e"] = @([entry[@"e"] integerValue] + [item[@"e"] integerValue]);
-        NSString *nm = [item[@"n"] isKindOfClass:NSString.class] ? item[@"n"] : nil;
+        entry[@"e"] = @([entry[@"e"] integerValue] + grams);
+        NSString *nm = [e[@"n"] isKindOfClass:NSString.class] ? e[@"n"] : nil;
         if (!nm.length) nm = [self friendDisplayNameForUser:uid];
         if (nm.length && ![nm isEqualToString:@"好友"]) entry[@"n"] = nm;
         dest[uid] = entry;
+        if (!toPk) movedToFriend++;
     }
+    BOOL changed = (outFriend.count != frRank.count || outPk.count != pkRank.count);
     [d setObject:outFriend forKey:frKey];
     [d setObject:outPk forKey:pkKey];
+    if (movedToFriend > 0 || changed) {
+        NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds")] ?: @[];
+        [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 → 好友榜（好友榜 %lu / 森友榜 %lu，PK队伍名单 %lu 位）",
+                           (long)movedToFriend, (unsigned long)outFriend.count, (unsigned long)outPk.count, (unsigned long)teamIds.count]];
+    }
 }
 
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal {
@@ -5128,6 +5155,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【分榜归位根治：历史错位好友即时归位+好友榜只进不出】v6.9.0：修复v6.8.9真机「已捕获PK队伍名单但之前收的错位好友仍未归位」问题。①根因：v6.8.9只认friendsName∪friendsRank作支付宝好友证据，而之前收过能量的好友常只留在气泡/浇水/能量雨缓存，PK榜回包又含支付宝好友（历史诊断实测「队伍∩支付宝好友=19」），导致这些好友命中PK队伍名单却没命中好友名册，归位时被反复判回森友榜；②扩展好友权威证据为friendsName∪friendsRank∪friendsBubbles∪waterFriendIds∪energyRainGrantFriends（全为非PK支付宝好友链路），捕获PK队伍名单时源头剔除好友，队伍名单绝不混入支付宝好友；③归位改「好友榜只进不出+森友榜按判据重判」，已在好友榜的条目绝不因判据波动搬回森友榜，历史错位好友命中任一好友证据即归位好友榜并合并能量，真实随机森友仍留森友榜；④捕获PK名单后即时触发归位，无需再手动打开榜单，实际归位时打印「榜单归位 · 归位好友N位 → 好友榜」可验证日志；⑤跨天两榜清零与账号UID隔离保持，V781每日去重代次升690，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【好友榜/森友榜分榜恢复+历史误判根治】v6.8.9：按用户选择走方案③恢复分榜，逐项对齐 5.x 原版 v4.8.62 判据并补齐真实 PK 队伍名单数据源，杜绝 v6.1.5/v6.3.3 反复踩过的坑：①AntForestManager 从真 PK 赛回包 10 个榜/头像字段(friendRanking/pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo)只读捕获真实队伍名单 afPkRankFriendIds，剔除自己、同周(周一06:00换周)累积合并、封顶100、按账号UID隔离，绝不影响前端 PK 视图与 friendsRank/friendsName 总榜缓存；②归类判据=支付宝好友权威名册(friendsName.allKeys ∪ friendsRank.allKeys，含通讯录 contactsDicArray，绝不单独用 friendsRank 窄集合)优先归好友榜，非好友且在 PK 队伍名单内才归森友榜；未抓到 PK 队伍名单时一律好友榜(等价 v6.1.5 保守兜底，零误判)；③归位由「单向清空森友榜」改为双向幂等(无一次性标记早退，每次写榜/开榜按当前判据把两榜合并重算、丢弃无效项、合并能量与真名)，存量「理/可乐」等误记好友归位好友榜，真实随机森友归位森友榜；跨天两榜清零与账号隔离保持。④庄园V781每日去重代次升689，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【庄园V781真机收尾：汇总链尾对齐+AI厨房固定3种食材+失败明细直出】v6.8.8：v6.8.7真机(版本=687)日志证实8入口/15发15收/0超时/0空壳，并首次落地「AI厨房任务领奖 成功(服务端确认成功)」。针对日志暴露的3处问题收尾：①本轮汇总此前在kitchen_tasks延迟0.6s的step入队前打印，漏计后续领奖成功(显示成功0/成功项无)；新增延迟块活跃计数sV781PendingBlocks688，仅在队列、在途、延迟块三者全空时才打汇总；②AI厨房回包{memo=做饭食材个数错误;resultCode=AI_KITCHEN11;success=0}，根因是旧PickKitchenCombo按「最多3种」取不足3种也发包；对齐薛_afManorV781PickKitchenCombo改为count>0的ingredientId升序排序后恰好取3种，不足3种直接跳过并写明原因；③失败明细新增afV781ErrDetail687优先输出服务端memo/resultCode，AI厨房与乐园改分不再用「未返回评分/奖励明细」掩盖真实错误。每日去重代次升688，零森林首页链路/榜单/开关/门禁/风控/入账口径改动。",
                 @"【庄园V781全量最优加固：4处缺陷修复+5项真收益增强+可验证成败汇总】v6.8.7：①缺陷修复：信封元字段ariverRpcTraceId/header纳入载荷白名单，彻底修掉内层{success=1}被外层壳抢占；空壳判定改为跨进程「本轮是否有业务字段回包」累加，不再被最后一条回包覆盖；桥卸载/风控时清队列防卡死，超时认领窗口与6s对齐并加1s迟到忽略，每日90包/连续10次空壳熔断；AI厨房与集市回包统一同步foodStock/foodStockLimit。②真收益增强：新增庄园侧游戏中心宝箱(ANTFARM queryGameList→drawGameCenterAward，对齐薛manor_gc_list/manor_chest_draw)、小鸡睡眠/叫醒(queryLoveCabin→sleep/wakeUp，仅设定时段且服务端明确canSleep/!hasSleepToday/非进食才发)、乐园改分奖励明细与剩余局数驱动(最多5局)、厨房任务relist重试、家庭/厨房任务安全过滤afV781TaskIsSafe687。③细粒度开关：「蚂蚁庄园设置」新增第三分区，7个独立开关(亲密家庭/AI厨房/零食机/乐园改分/集市与宝箱/限定活动/小鸡睡眠)及做面包保留饲料(默认1710g)/最早小时/睡眠开始时间(默认22:00)可调，默认全开。④可验证性：每项落地统一打印「庄园V781：结果 <功能名> 成功/跳过/未成功（明细）」，一轮结束打印「庄园V781：本轮汇总（入口/发包/回包/成功/跳过/超时/空壳/成功项）」，凭汇总行即可确认功能成败。每日去重代次升687，零森林首页链路/门禁/风控熔断/入账口径改动。",

@@ -2902,6 +2902,7 @@ static NSString *afPkWeekKey689(NSDate *date) {
     ];
     NSMutableArray *pkIds = [NSMutableArray array];
     NSMutableSet *pkSeen = [NSMutableSet set];
+    NSMutableSet *friendSet690 = [self afPkAlipayFriendSet690]; // v6.9.0: 源头剔除支付宝好友
     NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
     for (id arrObj in pkArrays) {
         if (![arrObj isKindOfClass:NSArray.class]) continue;
@@ -2909,12 +2910,12 @@ static NSString *afPkWeekKey689(NSDate *date) {
             if (![item isKindOfClass:NSDictionary.class]) continue;
             NSString *uid = [AntForestManager extractUserIdFromDictionary:item];
             if (!uid.length || [uid isEqualToString:selfUid]) continue; // 自己不是队友
+            if ([friendSet690 containsObject:uid]) continue; // v6.9.0: 支付宝好友绝不进 PK 队伍名单
             if ([pkSeen containsObject:uid]) continue;
             [pkSeen addObject:uid];
             [pkIds addObject:uid];
         }
     }
-    if (!pkIds.count) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSString *idKey = afStatsScopedKey(@"afPkRankFriendIds");
     NSString *weekKey = afStatsScopedKey(@"afPkRankFriendWeek");
@@ -2940,6 +2941,8 @@ static NSString *afPkWeekKey689(NSDate *date) {
     if (merged.count > 100) [merged removeObjectsInRange:NSMakeRange(100, merged.count - 100)]; // 原版封顶100人
     [d setObject:merged forKey:idKey];
     [d setObject:curWeek forKey:weekKey];
+    // v6.9.0: 捕获名单后即时触发归位，无需再手动点开榜单；归位函数自身仅在两榜实际变化时打日志。
+    [self afMigratePkRankToFriendRank615];
     if (added > 0) {
         [self recordStage:[NSString stringWithFormat:@"PK队伍名单捕获 · 本周 %lu 位（新增 %lu，opType=%@）", (unsigned long)merged.count, (unsigned long)added, opType.length ? opType : @"未知"]];
     }
@@ -12346,10 +12349,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch689 = @"689";
+static NSString *const afV781Epoch690 = @"690";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch689, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch690, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12916,7 +12919,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch689,
+            afV781Epoch690,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -22306,7 +22309,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.9"
+#define AF_PLUGIN_VERSION @"6.9.0"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
