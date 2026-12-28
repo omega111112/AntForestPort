@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.0"
+#define AF_VERSION_TAG  @"v6.9.1"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2753,7 +2753,7 @@ static void afSleepSkip61(NSString *why) {
 //     （friendsName 由 contactsDicArray 通讯录 + 真支付宝总榜 + 浇水列表填充，
 //       且均走 isTotalRankResponse/非 PK 回包守卫，不被 PK 回包污染；
 //       friendsRank 仅作并集补充，绝不单独充当判据——v6.1.5 教训："理"曾因此被误判进森友榜）。
-//   ②PK 队伍名单 afPkRankFriendIds：AntForestManager 从真实 PK 赛回包 10 个字段采集，
+//   ②PK 队伍名单 afPkRankFriendIds691：AntForestManager 从真实 PK 赛回包 10 个字段采集，
 //     同周合并、封顶 100、剔除自己、按账号 UID 隔离（v6.8.9 新增）。
 //   ③归类：在支付宝好友名册 → 好友榜（无条件，好友绝不误进森友榜）；
 //          不在名册且在 PK 队伍名单 → 森友榜；
@@ -2778,7 +2778,7 @@ static void afSleepSkip61(NSString *why) {
 - (BOOL)afPkTeamSplitEligible689ForUser:(NSString *)userId {
     if (!userId.length) return NO;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds")];
+    NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds691")];
     if (!teamIds.count) return NO; // 无真实队伍名单证据 → 不分榜（v6.1.5 兜底，零误判）
     NSMutableSet *friendSet = [self afPkAlipayFriendSet690];
     if ([friendSet containsObject:userId]) return NO; // 支付宝好友永远归好友榜
@@ -2832,7 +2832,7 @@ static void afSleepSkip61(NSString *why) {
     [d setObject:outFriend forKey:frKey];
     [d setObject:outPk forKey:pkKey];
     if (movedToFriend > 0 || changed) {
-        NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds")] ?: @[];
+        NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds691")] ?: @[];
         [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 → 好友榜（好友榜 %lu / 森友榜 %lu，PK队伍名单 %lu 位）",
                            (long)movedToFriend, (unsigned long)outFriend.count, (unsigned long)outPk.count, (unsigned long)teamIds.count]];
     }
@@ -5155,6 +5155,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【分榜污染根治：收紧PK名单采集硬闸+作废旧污染名单】v6.9.1：v6.9.0真机日志定位到根因——PK队伍名单捕获挂在过宽的isPkOrPvp分支且采集了friendRanking（支付宝好友排行榜），导致collectEnergy/queryEnergyRanking/queryFriendHomePage/listTaskopengreen等普通好友回包全被灌进队伍名单（真机「本周100位」），「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友因不在缓存名册却命中污染名单而被判进森友榜，故归位只搬回1位。①采集加严格硬闸：仅isStrictPkOperationName为真且非filluserrobflag的真PK赛opType才采，且彻底删除friendRanking采集源（仅留pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo）；②队伍名单与周键升为afPkRankFriendIds691/afPkRankFriendWeek691，被污染的旧名单整体作废、无一次性标记、装上即清净重抓；③好友证据并集与好友榜只进不出归位保持，旧污染名单失效后森友榜残留好友在下次打开榜单/收能量时自动归位好友榜；④V781每日去重代次升691，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜归位根治：历史错位好友即时归位+好友榜只进不出】v6.9.0：修复v6.8.9真机「已捕获PK队伍名单但之前收的错位好友仍未归位」问题。①根因：v6.8.9只认friendsName∪friendsRank作支付宝好友证据，而之前收过能量的好友常只留在气泡/浇水/能量雨缓存，PK榜回包又含支付宝好友（历史诊断实测「队伍∩支付宝好友=19」），导致这些好友命中PK队伍名单却没命中好友名册，归位时被反复判回森友榜；②扩展好友权威证据为friendsName∪friendsRank∪friendsBubbles∪waterFriendIds∪energyRainGrantFriends（全为非PK支付宝好友链路），捕获PK队伍名单时源头剔除好友，队伍名单绝不混入支付宝好友；③归位改「好友榜只进不出+森友榜按判据重判」，已在好友榜的条目绝不因判据波动搬回森友榜，历史错位好友命中任一好友证据即归位好友榜并合并能量，真实随机森友仍留森友榜；④捕获PK名单后即时触发归位，无需再手动打开榜单，实际归位时打印「榜单归位 · 归位好友N位 → 好友榜」可验证日志；⑤跨天两榜清零与账号UID隔离保持，V781每日去重代次升690，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【好友榜/森友榜分榜恢复+历史误判根治】v6.8.9：按用户选择走方案③恢复分榜，逐项对齐 5.x 原版 v4.8.62 判据并补齐真实 PK 队伍名单数据源，杜绝 v6.1.5/v6.3.3 反复踩过的坑：①AntForestManager 从真 PK 赛回包 10 个榜/头像字段(friendRanking/pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo)只读捕获真实队伍名单 afPkRankFriendIds，剔除自己、同周(周一06:00换周)累积合并、封顶100、按账号UID隔离，绝不影响前端 PK 视图与 friendsRank/friendsName 总榜缓存；②归类判据=支付宝好友权威名册(friendsName.allKeys ∪ friendsRank.allKeys，含通讯录 contactsDicArray，绝不单独用 friendsRank 窄集合)优先归好友榜，非好友且在 PK 队伍名单内才归森友榜；未抓到 PK 队伍名单时一律好友榜(等价 v6.1.5 保守兜底，零误判)；③归位由「单向清空森友榜」改为双向幂等(无一次性标记早退，每次写榜/开榜按当前判据把两榜合并重算、丢弃无效项、合并能量与真名)，存量「理/可乐」等误记好友归位好友榜，真实随机森友归位森友榜；跨天两榜清零与账号隔离保持。④庄园V781每日去重代次升689，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【庄园V781真机收尾：汇总链尾对齐+AI厨房固定3种食材+失败明细直出】v6.8.8：v6.8.7真机(版本=687)日志证实8入口/15发15收/0超时/0空壳，并首次落地「AI厨房任务领奖 成功(服务端确认成功)」。针对日志暴露的3处问题收尾：①本轮汇总此前在kitchen_tasks延迟0.6s的step入队前打印，漏计后续领奖成功(显示成功0/成功项无)；新增延迟块活跃计数sV781PendingBlocks688，仅在队列、在途、延迟块三者全空时才打汇总；②AI厨房回包{memo=做饭食材个数错误;resultCode=AI_KITCHEN11;success=0}，根因是旧PickKitchenCombo按「最多3种」取不足3种也发包；对齐薛_afManorV781PickKitchenCombo改为count>0的ingredientId升序排序后恰好取3种，不足3种直接跳过并写明原因；③失败明细新增afV781ErrDetail687优先输出服务端memo/resultCode，AI厨房与乐园改分不再用「未返回评分/奖励明细」掩盖真实错误。每日去重代次升688，零森林首页链路/榜单/开关/门禁/风控/入账口径改动。",

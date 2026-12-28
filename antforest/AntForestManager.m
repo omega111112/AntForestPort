@@ -2886,10 +2886,17 @@ static NSString *afPkWeekKey689(NSDate *date) {
 }
 
 - (void)afCapturePkTeamIds689FromResponse:(NSDictionary *)resData raw:(NSDictionary *)raw opType:(NSString *)opType {
+    // v6.9.1 真机取证修复：v6.8.9/v6.9.0 把捕获挂在宽泛的 isPkOrPvp 分支上，且采集了
+    //   好友排行榜字段（支付宝好友排行，并非 PK 队伍），导致 collectEnergy / queryEnergyRanking /
+    //   queryFriendHomePage / listTaskopengreen 等普通好友链路全被当成「PK 队伍名单」灌入，
+    //   真机日志出现「本周100位」且把「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友判进森友榜。
+    //   硬闸：只认严格 PK 赛 opType（排除 filluserrobflag 好友保护扫描），且绝不采 friendRanking。
+    if (!isStrictPkOperationName(opType)) return;
+    NSString *opLower691 = [opType lowercaseString];
+    if ([opLower691 containsString:@"filluserrobflag"]) return;
     NSDictionary *ext = [resData[@"extendInfo"] isKindOfClass:NSDictionary.class] ? resData[@"extendInfo"] : nil;
     NSDictionary *rawExt = [raw[@"extendInfo"] isKindOfClass:NSDictionary.class] ? raw[@"extendInfo"] : nil;
     NSArray *pkArrays = @[
-        resData[@"friendRanking"] ?: (raw[@"friendRanking"] ?: [NSNull null]),
         resData[@"pkRanking"] ?: (raw[@"pkRanking"] ?: [NSNull null]),
         resData[@"pkRankList"] ?: (raw[@"pkRankList"] ?: [NSNull null]),
         resData[@"pkDatas"] ?: (raw[@"pkDatas"] ?: [NSNull null]),
@@ -2917,8 +2924,9 @@ static NSString *afPkWeekKey689(NSDate *date) {
         }
     }
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSString *idKey = afStatsScopedKey(@"afPkRankFriendIds");
-    NSString *weekKey = afStatsScopedKey(@"afPkRankFriendWeek");
+    // v6.9.1: 换新键作废被普通好友回包污染的旧名单，无需一次性迁移标记，装上即清净重抓。
+    NSString *idKey = afStatsScopedKey(@"afPkRankFriendIds691");
+    NSString *weekKey = afStatsScopedKey(@"afPkRankFriendWeek691");
     NSString *curWeek = afPkWeekKey689(NSDate.date);
     NSMutableArray *merged = [NSMutableArray array];
     NSMutableSet *mSeen = [NSMutableSet set];
@@ -12349,10 +12357,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch690 = @"690";
+static NSString *const afV781Epoch691 = @"691";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch690, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch691, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12919,7 +12927,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch690,
+            afV781Epoch691,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -22309,7 +22317,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.0"
+#define AF_PLUGIN_VERSION @"6.9.1"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
