@@ -12272,9 +12272,11 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
-// UID + 北京日隔离的每日去重（切号天然不串号）
+// v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
+static NSString *const afV781Epoch684 = @"684";
+// UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_680_%@", tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch684, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12283,6 +12285,16 @@ static void afV781MarkDone680(NSString *tag) {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d setObject:getCurrentDateString() forKey:afV781DoneKey680(tag)];
     [d synchronize];
+}
+// v6.8.4: 空壳轮回包标记与限速重试（跨进程持久化，空转轮不白占当日名额）
+static NSString *afV781EmptyFlagKey684(void) {
+    return afStatsScopedKey(@"afManorV781_684_lastEmpty");
+}
+static NSString *afV781RetryAtKey684(void) {
+    return afStatsScopedKey(@"afManorV781_684_emptyRetryAt");
+}
+static NSString *afV781RetryCntKey684(void) {
+    return afStatsScopedKey(@"afManorV781_684_emptyRetryCnt");
 }
 // 单步去重（内存集合，防同一回包多次重入；新的一天或切号清空）
 static NSMutableSet<NSString *> *sV781Sent680 = nil;
@@ -12617,6 +12629,8 @@ static NSString *afV781Esc680(NSString *s) {
     NSArray *payloadKeys = [[payload allKeys] sortedArrayUsingSelector:@selector(compare:)];
     [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@，载荷键=%lu）",
         inflight, respId.length ? respId : @"空", opType.length ? opType : @"空", (unsigned long)payloadKeys.count]];
+    // v6.8.4: 记录本轮是否拿到真实业务字段；空壳轮允许后续限速重试，不白占当日名额
+    [[NSUserDefaults standardUserDefaults] setBool:(payloadKeys.count == 0) forKey:afV781EmptyFlagKey684()];
     // v6.8.3: 当日首条回包打印一次原始结构样本，下轮真机日志即可定位业务字段所在层
     static NSString *sV781StructDay683 = nil;
     if (![sV781StructDay683 isEqualToString:getCurrentDateString()]) {
@@ -12654,7 +12668,8 @@ static NSString *afV781Esc680(NSString *s) {
         sV781EntryLogDay681 = getCurrentDateString();
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
-        [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
+        [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
+            afV781Epoch684,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -12673,6 +12688,32 @@ static NSString *afV781Esc680(NSString *s) {
     }
     // 单飞链仍在运行（有在途包或队列未空）时不重复入队，等当前链自然结束
     if (sV781InFlightTag682.length || sV781Queue682.count) return;
+    // v6.8.4: 上轮若回包全为空壳（业务字段取不到、未真正执行），清当日 done 标记限速重试，
+    //   避免空转轮写死当日名额后整天（含重启进程）都不再重跑。间隔 60 分钟，每日最多 3 次。
+    NSUserDefaults *d684 = [NSUserDefaults standardUserDefaults];
+    if ([d684 boolForKey:afV781EmptyFlagKey684()]) {
+        NSTimeInterval now684 = [[NSDate date] timeIntervalSince1970];
+        NSTimeInterval last684 = [d684 doubleForKey:afV781RetryAtKey684()];
+        NSString *dayKey684 = afStatsScopedKey(@"afManorV781_684_emptyRetryDay");
+        NSInteger cnt684 = [[d684 stringForKey:dayKey684] isEqualToString:getCurrentDateString()] ?
+                           [d684 integerForKey:afV781RetryCntKey684()] : 0;
+        if (![d684 stringForKey:dayKey684] || ![[d684 stringForKey:dayKey684] isEqualToString:getCurrentDateString()]) {
+            [d684 setObject:getCurrentDateString() forKey:dayKey684];
+        }
+        if (now684 - last684 >= 3600.0 && cnt684 < 3) {
+            for (NSString *k in @[@"kitchen_gc", @"family", @"kitchen_ai", @"make_snack",
+                                  @"leyuan_games", @"leyuan_mall", @"leyuan_opt"]) {
+                [d684 removeObjectForKey:afV781DoneKey680(k)];
+            }
+            afV781ResetStages680();
+            afV781ResetQueue682();
+            [d684 setBool:NO forKey:afV781EmptyFlagKey684()];
+            [d684 setDouble:now684 forKey:afV781RetryAtKey684()];
+            [d684 setInteger:cnt684 + 1 forKey:afV781RetryCntKey684()];
+            [d684 synchronize];
+            [self recordStage:[NSString stringWithFormat:@"庄园V781：上轮回包全为空壳，发起第 %ld/3 次重试", (long)(cnt684 + 1)]];
+        }
+    }
     NSString *uid = [self afV781Uid680];
     NSString *rdEnter = [NSString stringWithFormat:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"userId\":\"%@\",\"version\":\"unknown\"}", afV781Esc680(uid)];
 
@@ -21763,7 +21804,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.3"
+#define AF_PLUGIN_VERSION @"6.8.4"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
