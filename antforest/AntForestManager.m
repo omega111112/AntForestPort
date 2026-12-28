@@ -69,6 +69,23 @@ static NSString *afTaskOrderShortName6538(NSString *key) {
     };
     return m[key] ?: key;
 }
+// v6.7.0 A1: 串行链 stepKey → 每日完成集合(afDailyDoneKey6518) 的 #full 中文键。
+//   补漏轮(runMode==1)据此只补「未置 #full」的残留模块，今日已完成的模块整组跳过，
+//   零发包参数/成功判据/门禁/去重/风控/入账口径改动；ocean(海洋清理) 无独立 #full 短语且
+//   仅在首轮(runMode==0)加入，返回 nil 表示不参与过滤。
+static NSString *afStepFullKw670(NSString *stepKey) {
+    NSDictionary *m = @{
+        @"rain":@"能量雨", @"mole":@"打地鼠", @"eco":@"光盘", @"manor":@"蚂蚁庄园",
+        @"golden":@"金豆", @"farm":@"芭芭农场", @"village":@"蚂蚁新村", @"reward":@"领奖励",
+        @"patrol":@"保护地", @"oceanTasks":@"海洋", @"aifish":@"摸鱼", @"dodo":@"物种"
+    };
+    return m[stepKey];
+}
+static BOOL afStepIsFullDone670(NSString *stepKey, NSDictionary *doneMap) {
+    NSString *kw = afStepFullKw670(stepKey);
+    if (!kw.length || !doneMap.count) return NO;
+    return [doneMap[[kw stringByAppendingString:@"#full"]] boolValue];
+}
 static NSArray<NSString *> *afTaskOrderDefaultKeys(void) {
     // 与当前分支串行链 steps 顺序严格一致（能量雨→打地鼠→光盘→庄园→金豆→农场→新村→领奖→保护地→海洋清理→海洋任务→摸鱼→物种）
     // 严格对照薛宇航12项 + 本分支多出的"蚂蚁新村"(village)，保持未排序时行为完全不变。
@@ -12246,6 +12263,190 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
         [self queryManorFarmTasks];
     });
+
+    // v6.7.0: 庄园页扩展（仅在进入庄园 H5 界面、manorBridge 已挂载可见时触发）
+    //   亲密家庭/厨房垃圾/零食机/小鸡乐园/乐园集市/乐园限定活动 这些 RPC 只有庄园页面桥才有路由，
+    //   森林首页桥发送无路由（v6.5.77 已真机证伪），故统一由「进入庄园页」驱动、每项每日一次。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(7200 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        [self runManorPageExtensions670];
+    });
+}
+
+#pragma mark - v6.7.0 庄园页扩展（进入庄园 H5 界面才触发）
+
+static NSString *afManorExtDoneKey670(NSString *tag) {
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorExt670_%@", tag]);
+}
+static BOOL afManorExtDoneToday670(NSString *tag) {
+    NSString *d = [[NSUserDefaults standardUserDefaults] stringForKey:afManorExtDoneKey670(tag)];
+    return [d isEqualToString:getCurrentDateString()];
+}
+static void afManorExtMarkDone670(NSString *tag) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d setObject:getCurrentDateString() forKey:afManorExtDoneKey670(tag)];
+    [d synchronize];
+}
+
+- (BOOL)afOnManorScreen670 {
+    return (self.manorBridge && self.manorBridge != self.jsBridge && [self isBridgeViewAttachedToWindow:self.manorBridge]);
+}
+
+- (void)afSendManorExt670:(NSString *)op requestData:(NSString *)rd tag:(NSString *)tag {
+    if (!self.enableGlobalAutomation) return;
+    if (![self afOnManorScreen670]) return;
+    PSDJsBridge *bridge = self.manorBridge;
+    NSString *url = [self effectiveManorUrlForBridge:bridge];
+    if (!bridge || !url.length) return;
+    NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+    NSString *arg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"%@\",\"showError\":false,\"showLoading\":false,\"requestData\":[%@],\"getResponse\":true},\"callbackId\":\"rpc_manor_ext670_%@_%@.%@\"}]",
+                     op, rd, tag, ts, [AntForestManager getNumberRandom:12]];
+    [self safeFlushBridge:bridge message:arg url:url];
+}
+
+- (void)runManorPageExtensions670 {
+    if (!self.enableGlobalAutomation || !self.enableDailyTasks) return;
+    if (!self.enableAutoManor || isManorRiskRestricted()) return;
+    if (!isWithinTaskActiveHours() || isEnergyPriorityQuietWindow()) return;
+    // 关键门禁：必须真的停留在庄园页（森林首页桥发这些 RPC 没有路由）
+    if (![self afOnManorScreen670]) return;
+
+    NSString *uid = self.myUserId ?: @"";
+    NSString *sc = @"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\"}";
+
+    // 1) 厨房垃圾 + 零食机：enterKitchen 探路，回包再决定是否收垃圾/做面包
+    if (!afManorExtDoneToday670(@"kitchen")) {
+        afManorExtMarkDone670(@"kitchen");
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self afSendManorExt670:@"com.alipay.antfarm.enterKitchen"
+                      requestData:sc
+                              tag:@"kitchen"];
+        });
+    }
+
+    // 2) 亲密家庭：进入家庭 → 领家庭奖励
+    if (!afManorExtDoneToday670(@"family")) {
+        afManorExtMarkDone670(@"family");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self afSendManorExt670:@"com.alipay.antfarm.enterFamily"
+                      requestData:[NSString stringWithFormat:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"userId\":\"%@\"}", uid]
+                              tag:@"family"];
+        });
+    }
+
+    // 3) 小鸡乐园（乐园改分）：初始化一局
+    if (!afManorExtDoneToday670(@"game")) {
+        afManorExtMarkDone670(@"game");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self afSendManorExt670:@"com.alipay.antfarm.initFarmGame"
+                      requestData:@"{\"gameType\":\"FLAYGAME\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}"
+                              tag:@"game_init"];
+        });
+    }
+
+    // 4) 乐园集市：查询集市首页（只读，不清空/不误买）
+    if (!afManorExtDoneToday670(@"mall")) {
+        afManorExtMarkDone670(@"mall");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3900 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self afSendManorExt670:@"com.alipay.charitygamecenter.getMallHome"
+                      requestData:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"pageSize\":20,\"startIndex\":0,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM_GAME_CENTER\",\"source\":\"leyuan_mall\"}"
+                              tag:@"mall_home"];
+        });
+    }
+
+    // 5) 乐园限定活动：查活动（只读）
+    if (!afManorExtDoneToday670(@"opt")) {
+        afManorExtMarkDone670(@"opt");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5000 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            [self afSendManorExt670:@"com.alipay.charitygamecenter.queryOptionalPlay"
+                      requestData:@"{\"bizType\":\"ANTFARM\",\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_COMMON\",\"source\":\"H5\",\"version\":\"12.12.30.6000\"}"
+                              tag:@"opt_query"];
+        });
+    }
+}
+
+- (void)handleManorExt670Response:(NSDictionary *)resData respId:(NSString *)rid {
+    NSDictionary *rd = [resData isKindOfClass:NSDictionary.class] ? resData : @{};
+    // 厨房垃圾 / 零食机：按 enterKitchen 回包字段决定后续
+    if ([rid containsString:@"_kitchen_"]) {
+        id gv = rd[@"garbageAmount"];
+        if (!gv) {
+            id ki = rd[@"kitchenInfo"];
+            if ([ki isKindOfClass:NSDictionary.class]) gv = ((NSDictionary *)ki)[@"garbageAmount"];
+        }
+        NSInteger garbage = [gv respondsToSelector:@selector(integerValue)] ? [gv integerValue] : 0;
+        if (garbage > 0) {
+            [self afSendManorExt670:@"com.alipay.antfarm.collectKitchenGarbage"
+                      requestData:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\"}"
+                              tag:@"garbage"];
+        }
+        id sm = rd[@"snackMachineInfo"];
+        if ([sm isKindOfClass:NSDictionary.class]) {
+            BOOL enabled = [sm[@"enabled"] respondsToSelector:@selector(boolValue)] ? [sm[@"enabled"] boolValue] : NO;
+            id cf = sm[@"costFood"];
+            NSInteger cost = [cf respondsToSelector:@selector(integerValue)] ? [cf integerValue] : 0;
+            id fs = rd[@"foodStock"];
+            NSInteger stock = [fs respondsToSelector:@selector(integerValue)] ? [fs integerValue] : 0;
+            // 保留 1710g 饲料（薛默认值，超过阈值才做面包）
+            if (enabled && cost > 0 && stock >= cost && (stock - cost) >= 1710) {
+                [self afSendManorExt670:@"com.alipay.antfarm.makeSnack"
+                          requestData:[NSString stringWithFormat:@"{\"costFood\":%ld,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\"}", (long)cost]
+                                  tag:@"snack"];
+            }
+        }
+        return;
+    }
+    // 亲密家庭：拉家庭奖励列表 → 领未领取的 rightId
+    if ([rid containsString:@"_family_"] && ![rid containsString:@"_family_list_"]) {
+        [self afSendManorExt670:@"com.alipay.antfarm.familyAwardList"
+                  requestData:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}"
+                          tag:@"family_list"];
+        return;
+    }
+    if ([rid containsString:@"_family_list_"]) {
+        id list = rd[@"familyAwardRecordList"];
+        if (![list isKindOfClass:NSArray.class]) {
+            id lst = rd[@"familyAwardRecordList"];
+            if ([lst isKindOfClass:NSDictionary.class]) list = ((NSDictionary *)lst)[@"list"];
+        }
+        if ([list isKindOfClass:NSArray.class]) {
+            for (NSDictionary *rec in (NSArray *)list) {
+                if (![rec isKindOfClass:NSDictionary.class]) continue;
+                BOOL received = [rec[@"received"] respondsToSelector:@selector(boolValue)] ? [rec[@"received"] boolValue] : NO;
+                BOOL expired = [rec[@"expired"] respondsToSelector:@selector(boolValue)] ? [rec[@"expired"] boolValue] : NO;
+                NSString *rightId = [NSString stringWithFormat:@"%@", rec[@"rightId"] ?: @""];
+                if (!received && !expired && rightId.length) {
+                    [self afSendManorExt670:@"com.alipay.antfarm.receiveFamilyAward"
+                              requestData:[NSString stringWithFormat:@"{\"rightId\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}", rightId]
+                                      tag:@"family_award"];
+                    break;
+                }
+            }
+        }
+        return;
+    }
+    // 小鸡乐园：开局回包 → 上报一局
+    if ([rid containsString:@"_game_init_"]) {
+        id uuid = rd[@"uuid"] ?: rd[@"gameUuid"];
+        if (!uuid) uuid = [NSString stringWithFormat:@"%08x%08x", arc4random(), arc4random()];
+        id fc = rd[@"foodCount"];
+        NSInteger food = [fc respondsToSelector:@selector(integerValue)] ? [fc integerValue] : 0;
+        [self afSendManorExt670:@"com.alipay.antfarm.recordFarmGame"
+                  requestData:[NSString stringWithFormat:@"{\"foodCount\":%ld,\"uuid\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}", (long)food, uuid]
+                          tag:@"game_record"];
+        return;
+    }
+    // 集市/限定活动：只读查询，仅记成功日志，不做扣款/购买
+    if ([rid containsString:@"_mall_home_"]) {
+        id list = rd[@"mallItemSimpleList"];
+        NSInteger n = [list isKindOfClass:NSArray.class] ? (NSInteger)((NSArray *)list).count : 0;
+        if (n > 0) {
+            [self recordStage:[NSString stringWithFormat:@"庄园扩展：乐园集市可兑 %ld 项（仅查询，未自动扣分兑换）", (long)n]];
+        }
+        return;
+    }
+    if ([rid containsString:@"_opt_query_"]) {
+        return;
+    }
 }
 
 - (void)triggerManorRiskCooldownWithReason:(NSString *)reason durationSeconds:(NSTimeInterval)duration {
@@ -12316,6 +12517,12 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
             return;
         }
         
+        // v6.7.0: 庄园页扩展回包路由（仅进入庄园 H5 界面后才触发的扩展链）
+        if ([manorRespId containsString:@"rpc_manor_ext670_"]) {
+            [self handleManorExt670Response:resData respId:manorRespId];
+            return;
+        }
+
         // 0.05 装扮抽抽乐单次抽奖回包 (com.alipay.antfarm.drawMachine)
         NSDictionary *drawPrize = [resData[@"drawMachinePrize"] isKindOfClass:NSDictionary.class] ? resData[@"drawMachinePrize"] : nil;
         if (drawPrize || [manorRespId containsString:@"rpc_manor_draw_play_"]) {
@@ -16660,6 +16867,49 @@ static BOOL oceanPlanLoggedThisRound = NO;
             NSString *orderSig6538 = [afTaskOrderCurrentKeys() componentsJoinedByString:@","];
             if (runMode == 0 || runMode == 1) {
                 afTaskOrderApplySteps(steps, stepKeys);
+                // v6.7.0 A1: 补漏只补残留模块 + 末次确认轻量化。
+                //   ① 按每日完成集合(afDailyDoneKey6518)的 #full 过滤掉今日已完成的模块组，
+                //      只跑「未置 #full」的残留（含上轮超时未跑完的模块——因其不会置 #full）；
+                //      按连续相同 stepKey 为一组整体移除，绝不拆散模块内部多步；
+                //      reward（领奖励/阶梯大奖）始终保留，作为补漏与末次确认的奖励复核。
+                //   ② 第 2 次补漏（末次确认，进入时 sSerialGapFillCountToday >= 1）进一步缩为
+                //      「领奖励复核 + 阶梯大奖复核」两步，不再全链重跑。
+                //   零发包参数/成功判据/门禁/去重/风控/入账口径改动；首轮(runMode==0)完全不受影响。
+                if (runMode == 1) {
+                    NSDictionary *doneMap670 = [self afDailyDoneMap6518ForDay:today];
+                    NSMutableArray<dispatch_block_t> *residualSteps = [NSMutableArray array];
+                    NSMutableArray<NSString *> *residualKeys = [NSMutableArray array];
+                    NSUInteger i670 = 0;
+                    while (i670 < steps.count) {
+                        NSString *k670 = stepKeys[i670];
+                        NSMutableArray<dispatch_block_t> *grp670 = [NSMutableArray array];
+                        while (i670 < steps.count && [stepKeys[i670] isEqualToString:k670]) {
+                            [grp670 addObject:steps[i670]];
+                            i670++;
+                        }
+                        if (![k670 isEqualToString:@"reward"] && afStepIsFullDone670(k670, doneMap670)) {
+                            continue;
+                        }
+                        [residualSteps addObjectsFromArray:grp670];
+                        for (NSUInteger j670 = 0; j670 < grp670.count; j670++) [residualKeys addObject:k670];
+                    }
+                    steps = residualSteps;
+                    stepKeys = residualKeys;
+                    // 末次确认（第 2 次补漏）：只做领奖励复核 + 阶梯大奖复核两步
+                    if (sSerialGapFillCountToday >= 1 && self.enableAutoRewardTasks) {
+                        steps = [NSMutableArray arrayWithObjects:
+                            ^{ [self queryVitalityTaskListWithForce:YES]; },
+                            ^{ [self claimVitalityStageAwardsIfNeeded]; }, nil];
+                        stepKeys = [NSMutableArray arrayWithObjects:@"reward", @"reward", nil];
+                    }
+                    // 无残留且无奖励复核可做时，清补漏挂起标记避免每 15~25 分钟空转重进补漏轮
+                    if (!steps.count && sSerialGapFillPending) {
+                        sSerialGapFillPending = NO;
+                        [[NSUserDefaults standardUserDefaults] setBool:NO forKey:afStatsScopedKey(@"serialRoutineGapFillPending")];
+                        [[NSUserDefaults standardUserDefaults] synchronize];
+                        [self recordStage:@"日常任务：静默补漏检查无残留模块，今日已全部完成"];
+                    }
+                }
                 if (runMode == 0) {
                     if (![orderSig6538 isEqualToString:sLastTaskOrderSig6538]) {
                         sLastTaskOrderSig6538 = [orderSig6538 copy];
@@ -16669,6 +16919,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     }
                 } else {
                     // v6.6.1: 补漏轮日志从实际 stepKeys 去重生成真实顺序，避免写死或显示链内不存在的模块
+                    // v6.7.0 A1: 现 stepKeys 已按 #full 过滤为真实残留，此日志即真实补漏顺序
                     NSMutableArray *names6601 = [NSMutableArray array];
                     for (NSString *k6601 in stepKeys) {
                         NSString *nm6601 = afTaskOrderShortName6538(k6601);
@@ -20726,7 +20977,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.6.1"
+#define AF_PLUGIN_VERSION @"6.7.0"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
