@@ -12273,10 +12273,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch685 = @"685";
+static NSString *const afV781Epoch686 = @"686";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch685, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch686, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12352,7 +12352,8 @@ static NSDictionary *afV781PickPayload683(NSDictionary *dict) {
         if (d) [cands addObject:d];
     }
     if ([dict isKindOfClass:NSDictionary.class]) [cands addObject:dict];
-    NSDictionary *best = dict;
+    // v6.8.6: 业务键全为 0 时优先保留 resData 内层（避免误选含 ariverRpcTraceId/header 的外层壳）
+    NSDictionary *best = cands.count ? cands[0] : dict;
     NSUInteger bestScore = 0;
     for (NSDictionary *c in cands) {
         NSUInteger score = 0;
@@ -12571,6 +12572,16 @@ static NSString *afV781Esc680(NSString *s) {
         return;
     }
     if (![self afV781Bridge680]) return;
+    // v6.8.6: 发包最小间隔 0.3s（风控加固：真机 6 秒连发 22~23 包偏密，拉长至约 12 秒，峰值速率减半）
+    @synchronized(sV781Queue682) {
+        if (sV781InFlightTag682.length || !sV781Queue682.count) return;
+    }
+    static NSTimeInterval sV781LastSendAt686 = 0;
+    NSTimeInterval now686 = [[NSDate date] timeIntervalSince1970];
+    if (sV781LastSendAt686 > 0 && now686 - sV781LastSendAt686 < 0.3) {
+        [self afV781Schedule680:(0.3 - (now686 - sV781LastSendAt686)) block:^{ [self afV781Pump682]; }];
+        return;
+    }
     NSDictionary *item = nil;
     @synchronized(sV781Queue682) {
         if (sV781InFlightTag682.length) return; // 单飞：有在途包则不发下一个
@@ -12581,8 +12592,9 @@ static NSString *afV781Esc680(NSString *s) {
     }
     if (!item) return;
     NSString *op = item[@"op"], *rd = item[@"rd"], *tag = item[@"tag"];
+    sV781LastSendAt686 = [[NSDate date] timeIntervalSince1970];
     sV781InFlightTag682 = tag;
-    sV781InFlightAt682 = [[NSDate date] timeIntervalSince1970];
+    sV781InFlightAt682 = sV781LastSendAt686;
     NSInteger seq = ++sV781InFlightSeq682;
     [self afV781SendRPC680:op requestData:rd tag:tag];
     __weak typeof(self) ws = self;
@@ -12678,7 +12690,7 @@ static NSString *afV781Esc680(NSString *s) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch685,
+            afV781Epoch686,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -12690,6 +12702,18 @@ static NSString *afV781Esc680(NSString *s) {
 
     NSString *day = getCurrentDateString();
     if (![sV781SentDay680 isEqualToString:day]) {
+        // v6.8.6: 版本代次变化/重启触发的自动全量重跑每日最多 3 次，防连续发版当天反复刷包
+        NSUserDefaults *dE = [NSUserDefaults standardUserDefaults];
+        NSString *eDayKey = afStatsScopedKey(@"afManorV781_686_epochRerunDay");
+        NSString *eCntKey = afStatsScopedKey(@"afManorV781_686_epochRerunCnt");
+        NSInteger ec = [[dE stringForKey:eDayKey] isEqualToString:day] ? [dE integerForKey:eCntKey] : 0;
+        if (ec >= 3) {
+            [self recordStage:@"庄园V781：当日版本代次自动重跑已达 3 次上限，本轮跳过"];
+            return;
+        }
+        [dE setObject:day forKey:eDayKey];
+        [dE setInteger:ec + 1 forKey:eCntKey];
+        [dE synchronize];
         sV781SentDay680 = day;
         afV781ResetStages680();
         // v6.8.2: 仅新的一天重置单飞队列，同日重入不打断正在跑的串行链
@@ -13000,7 +13024,13 @@ static NSString *afV781Esc680(NSString *s) {
 - (void)afV781HandleKitchenCook680:(NSDictionary *)rd {
     NSString *dish = afV781Str680(rd[@"dishName"] ?: rd[@"aiKitchenDishName"]);
     NSInteger score = afV781Int680(rd[@"score"] ?: rd[@"cookScore"]);
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房做菜%@（评分 %ld）", dish.length ? [NSString stringWithFormat:@"【%@】", dish] : @"完成", (long)score]];
+    // v6.8.6: 真机回包仅 {success=1} 不含评分/菜名，不再误报「评分 0」
+    NSString *detail686 = @"服务端未返回评分";
+    if (dish.length && score > 0) detail686 = [NSString stringWithFormat:@"%@ · 评分 %ld", dish, (long)score];
+    else if (dish.length) detail686 = dish;
+    else if (score > 0) detail686 = [NSString stringWithFormat:@"评分 %ld", (long)score];
+    [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房做菜%@（%@）",
+        afV781IsSuccess680(rd) ? @"成功" : @"未成功", detail686]];
     NSDictionary *state = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afV781KitchenCookState")];
     NSInteger next = afV781Int680(state[@"attempt"]);
     if ((afV781Bool680(rd[@"canCook"]) || afV781Bool680(rd[@"aiKitchenCanCook"])) && next <= 2) {
@@ -13068,10 +13098,16 @@ static NSString *afV781Esc680(NSString *s) {
 
 - (void)afV781HandleGameRecord680:(NSDictionary *)rd {
     NSInteger remain = afV781Int680(rd[@"remainingGameCount"]);
-    NSInteger played = afV781Int680([[NSUserDefaults standardUserDefaults] objectForKey:afStatsScopedKey(@"afV781GamesPlayed")]);
+    // v6.8.6: 改分局数按 UID+北京日重置，避免跨版本/跨天累加成「第 3 局」误导
+    NSUserDefaults *d686 = [NSUserDefaults standardUserDefaults];
+    NSString *dayKey686 = afStatsScopedKey(@"afV781GamesPlayedDay");
+    NSString *today686 = getCurrentDateString();
+    NSInteger played = [[d686 stringForKey:dayKey686] isEqualToString:today686] ?
+                       afV781Int680([d686 objectForKey:afStatsScopedKey(@"afV781GamesPlayed")]) : 0;
     played++;
-    [[NSUserDefaults standardUserDefaults] setObject:@(played) forKey:afStatsScopedKey(@"afV781GamesPlayed")];
-    [[NSUserDefaults standardUserDefaults] synchronize];
+    [d686 setObject:today686 forKey:dayKey686];
+    [d686 setObject:@(played) forKey:afStatsScopedKey(@"afV781GamesPlayed")];
+    [d686 synchronize];
     [self recordStage:[NSString stringWithFormat:@"庄园V781：乐园改分第 %ld 局上报%@（剩余 %ld 局）", (long)played, afV781IsSuccess680(rd) ? @"成功" : @"未成功", (long)remain]];
     if (remain > 0 && played < 3) {
         [self afV781Schedule680:1.5 block:^{
@@ -21829,7 +21865,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.5"
+#define AF_PLUGIN_VERSION @"6.8.6"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
