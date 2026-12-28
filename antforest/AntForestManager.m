@@ -13094,25 +13094,21 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
 - (void)afV781HandleKitchenGcResult680:(NSString *)tag resData:(NSDictionary *)rd {
     [self afV781SyncFoodStock687:rd];
     if (!afV781IsSuccess680(rd)) {
-        [self recordStage:[NSString stringWithFormat:@"庄园V781：%@未成功（%@）", tag, afV781Str680(rd[@"memo"])]];
         [self afV781LogResult687:tag ok:NO detail:[NSString stringWithFormat:@"回包未成功 %@", afV781Str680(rd[@"memo"])]];
         return;
     }
+    // v6.9.9: 结果统一由 afV781LogResult687 单出口打印并计入成功/跳过统计，删除逐项重复的明细日志
     if ([tag isEqualToString:@"kitchen_garbage"]) {
-        [self recordStage:@"庄园V781：已收厨房垃圾"];
         [self afV781LogResult687:@"收厨房垃圾" ok:YES detail:[NSString stringWithFormat:@"garbageAmount=%ld", (long)afV781Int680(rd[@"recievedKitchenGarbageAmount"] ?: rd[@"receivedKitchenGarbageAmount"])]];
         [self afV781Schedule680:0.8 block:^{ [self afV781AttemptMakeSnack680]; }];
     } else if ([tag isEqualToString:@"kitchen_farm_food"]) {
-        [self recordStage:@"庄园V781：已收果园食材"];
         [self afV781LogResult687:@"收果园食材" ok:YES detail:[NSString stringWithFormat:@"+%ld 食材", (long)afV781Int680(rd[@"foodMaterialAddCount"])]];
     } else if ([tag isEqualToString:@"kitchen_daily_food"]) {
-        [self recordStage:@"庄园V781：已收每日免费食材"];
         [self afV781LogResult687:@"收每日食材" ok:YES detail:@"每日免费食材已领"];
     } else if ([tag isEqualToString:@"make_snack_do"]) {
         NSInteger sc = afV781Int680(rd[@"snackCount"]);
         NSInteger st = afV781Int680(rd[@"foodStock"]);
         if (st > 0) self.lastManorFoodStock = st;
-        [self recordStage:[NSString stringWithFormat:@"庄园V781：零食机做面包成功（%ld 份，余粮 %ldg）", (long)sc, (long)st]];
         [self afV781LogResult687:@"零食机做面包" ok:YES detail:[NSString stringWithFormat:@"%ld 份，余粮 %ldg", (long)sc, (long)st]];
     }
 }
@@ -13219,17 +13215,15 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
 - (void)afV781HandleFamilyResult680:(NSString *)tag resData:(NSDictionary *)rd {
     NSString *gid = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"afV781FamilyGroupId")] ?: @"";
     BOOL ok687 = afV781IsSuccess680(rd);
+    // v6.9.9: 结果统一由 afV781LogResult687 单出口打印
     if ([tag isEqualToString:@"family_sign"] && ok687) {
-        [self recordStage:@"庄园V781：亲密家庭已签到领奖"];
         [self afV781LogResult687:@"亲密家庭签到" ok:YES detail:@"已领取亲密值奖励"];
         [self afV781SendFamilySync680:gid];
     } else if ([tag isEqualToString:@"family_right"] && ok687) {
-        [self recordStage:@"庄园V781：已领亲密家庭权益奖励"];
         [self afV781LogResult687:@"亲密家庭权益" ok:YES detail:@"权益奖励已领取"];
         [self afV781SendFamilySync680:gid];
     } else if ([tag isEqualToString:@"family_do"] || [tag isEqualToString:@"family_award"]) {
         if (ok687) {
-            [self recordStage:[NSString stringWithFormat:@"庄园V781：亲密家庭任务%@成功", ([tag isEqualToString:@"family_do"] ? @"完成" : @"领奖")]];
             [self afV781LogResult687:([tag isEqualToString:@"family_do"] ? @"家庭任务完成" : @"家庭任务领奖") ok:YES detail:@"服务端确认成功"];
         } else {
             [self afV781LogResult687:tag ok:NO detail:[NSString stringWithFormat:@"回包未成功 %@", afV781Str680(rd[@"memo"])]];
@@ -13294,7 +13288,6 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         else if (dish.length) detail686 = dish;
         else if (score > 0) detail686 = [NSString stringWithFormat:@"评分 %ld", (long)score];
     }
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房做菜%@（%@）", ok687 ? @"成功" : @"未成功", detail686]];
     [self afV781LogResult687:@"AI厨房做菜" ok:ok687 detail:detail686];
     NSDictionary *state = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afV781KitchenCookState")];
     NSInteger next = afV781Int680(state[@"attempt"]);
@@ -13350,10 +13343,8 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
     if ([tag isEqualToString:@"kitchen_award"] || [tag isEqualToString:@"kitchen_fin"]) {
         BOOL ok687 = afV781IsSuccess680(rd);
         if (ok687) {
-            [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房任务%@成功", ([tag isEqualToString:@"kitchen_fin"] ? @"完成" : @"领奖")]];
             [self afV781LogResult687:([tag isEqualToString:@"kitchen_fin"] ? @"AI厨房任务完成" : @"AI厨房任务领奖") ok:YES detail:@"服务端确认成功"];
         } else {
-            [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房任务%@未成功（%@）", tag, afV781Str680(rd[@"memo"])]];
             [self afV781LogResult687:tag ok:NO detail:[NSString stringWithFormat:@"回包未成功 %@", afV781Str680(rd[@"memo"])]];
         }
     } else if ([tag isEqualToString:@"kitchen_reenter"]) {
@@ -13389,7 +13380,6 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
     [d686 setObject:@(played) forKey:afStatsScopedKey(@"afV781GamesPlayed")];
     [d686 synchronize];
     BOOL ok687 = afV781IsSuccess680(rd);
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：乐园改分第 %ld 局上报%@（剩余 %ld 局）", (long)played, ok687 ? @"成功" : @"未成功", (long)remain]];
     // v6.8.7: 输出真实奖励明细（对齐薛 awardInfos / receiveFoodCount / gameAward）
     NSMutableArray<NSString *> *awards687 = [NSMutableArray array];
     id awList687 = rd[@"awardInfos"];
@@ -13578,7 +13568,6 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
     if ([tag isEqualToString:@"opt_award"]) {
         BOOL ok687 = afV781IsSuccess680(rd);
         if (ok687) {
-            [self recordStage:@"庄园V781：乐园限定活动领奖成功"];
             [self afV781LogResult687:@"乐园限定活动领奖" ok:YES detail:@"服务端确认领奖成功"];
         } else {
             [self afV781LogResult687:@"乐园限定活动领奖" ok:NO detail:[NSString stringWithFormat:@"回包未成功 %@", afV781Str680(rd[@"memo"])]];
@@ -14270,16 +14259,18 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
                 NSInteger hours = countdown / 3600;
                 NSInteger minutes = (countdown % 3600) / 60;
                 NSInteger seconds = countdown % 60;
-                NSLog(@"🐔 [蚂蚁庄园·小鸡状态] 正在进食中 | 盆内:%ld/%ldg | 倒计时:%02ld:%02ld:%02ld | 饲料存量:%ldg", (long)foodInTrough, (long)foodLimit, (long)hours, (long)minutes, (long)seconds, (long)foodStock);
+                // v6.9.9: isEating 含睡眠态（防空盆误投喂），日志需按真实睡眠/进食区分，避免小鸡已睡却报「正在进食中」
+                NSString *stateName = isSleeping ? @"睡眠中" : @"正在进食中";
+                NSLog(@"🐔 [蚂蚁庄园·小鸡状态] %@ | 盆内:%ld/%ldg | 倒计时:%02ld:%02ld:%02ld | 饲料存量:%ldg", stateName, (long)foodInTrough, (long)foodLimit, (long)hours, (long)minutes, (long)seconds, (long)foodStock);
                 
                 static NSTimeInterval lastEatLogTime = 0;
                 NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
                 if (now - lastEatLogTime > 30) {
                     lastEatLogTime = now;
                     if (countdown > 0) {
-                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡正在进食中（盆内余粮 %ldg / 倒计时 %02ld:%02ld:%02ld / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", (long)foodInTrough, (long)hours, (long)minutes, (long)seconds, (long)foodStock, (long)MAX(1, validChickenCount)]];
+                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：小鸡%@（盆内余粮 %ldg / 倒计时 %02ld:%02ld:%02ld / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", stateName, (long)foodInTrough, (long)hours, (long)minutes, (long)seconds, (long)foodStock, (long)MAX(1, validChickenCount)]];
                     } else {
-                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：饭盆仍有余粮（盆内 %ldg / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", (long)foodInTrough, (long)foodStock, (long)MAX(1, validChickenCount)]];
+                        [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：%@（盆内余粮 %ldg / 背包存量 %ldg / 在院 %ld/3 只），暂无需喂食", isSleeping ? @"小鸡睡眠中" : @"饭盆仍有余粮", (long)foodInTrough, (long)foodStock, (long)MAX(1, validChickenCount)]];
                     }
                 }
             } else {
@@ -22297,7 +22288,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.8"
+#define AF_PLUGIN_VERSION @"6.9.9"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

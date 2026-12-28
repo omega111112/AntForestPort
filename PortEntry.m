@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.8"
+#define AF_VERSION_TAG  @"v6.9.9"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2614,40 +2614,9 @@ static void afSleepDecision61(NSString *scene, NSString *result, NSString *reaso
 //   恢复 v6.5.82「发出即记账」稳定口径 + 诚实文案（不谎报已确认、不打误导失败），
 //   保留 v6.5.83 的 SLEEPY 真值暂停投喂日志区分（纯只读、不依赖回查、确实有用）。
 
-// v6.9.5: 小鸡睡觉判定日志——每个「原因」当日最多打印 1 条（不刷屏），
-//   同时列出两个易混淆的开关（极简睡觉开关 / V781睡眠开关）、时段、今日名额、
-//   自家鸡在家缓存、三件套门禁与桥状态；真机开关已开却不睡时一眼定位卡点。
-static void afSleepDecisionLog695(NSString *why) {
-    static NSMutableSet<NSString *> *sSleepDecided695 = nil;
-    static NSString *sSleepDecidedDay695 = nil;
-    static dispatch_once_t onceDecided695;
-    dispatch_once(&onceDecided695, ^{ sSleepDecided695 = [NSMutableSet set]; });
-    NSString *day695 = afSleepDate61();
-    if (![sSleepDecidedDay695 isEqualToString:day695]) {
-        sSleepDecidedDay695 = day695;
-        [sSleepDecided695 removeAllObjects];
-    }
-    NSString *reason695 = why.length ? why : @"未知";
-    if ([sSleepDecided695 containsObject:reason695]) return;
-    [sSleepDecided695 addObject:reason695];
-    AntForestManager *mgr695 = [AntForestManager sharedInstance];
-    NSDateComponents *cc695 = [[NSCalendar currentCalendar] components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
-    NSInteger hm695 = cc695.hour * 60 + cc695.minute;
-    NSString *dayKey695 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day695]);
-    BOOL booked695 = [NSUserDefaults.standardUserDefaults boolForKey:dayKey695];
-    NSNumber *home695 = [mgr695 afManorOwnChickenAtHome6515];
-    NSString *homeStr695 = home695 ? (home695.boolValue ? @"在家" : @"外出") : @"无缓存";
-    NSString *bridgeStr695 = mgr695.manorBridge ? @"庄园" : (mgr695.jsBridge ? @"首页js" : @"空");
-    NSString *feedStr697 = [mgr695 afManorOwnFeedStatus698];
-    NSInteger retry697 = [NSUserDefaults.standardUserDefaults integerForKey:afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518Retry_%@", day695])];
-    [mgr695 recordStage:[NSString stringWithFormat:@"小鸡睡觉判定 · %@（时刻%02ld:%02ld｜睡觉开关=%@｜时段20:00-07:59=%@｜今日名额=%@｜进食状态=%@｜在家缓存=%@｜补发=%ld/2｜三件套=%@/%@/%@｜桥=%@）",
-        reason695, (long)cc695.hour, (long)cc695.minute, afSleepOn61() ? @"开" : @"关",
-        (hm695 >= 20 * 60 || hm695 < 8 * 60) ? @"内" : @"外",
-        booked695 ? @"已占" : @"未占", feedStr697.length ? feedStr697 : @"无真值", homeStr695, (long)retry697,
-        mgr695.enableGlobalAutomation ? @"开" : @"关", mgr695.enableDailyTasks ? @"开" : @"关", mgr695.enableAutoManor ? @"开" : @"关",
-        bridgeStr695]];
-}
-
+// v6.9.9: v6.9.5~6.9.8 为定位「20:00 后未入睡」临时加的「小鸡睡觉判定 · <原因>」一次性日志已删净；
+//   真机 22:04 补发第 1 次后小鸡已确认入睡，跳过事实仍写入 afSleepDecision61 决策记账与
+//   afSleepSkip61_ daily key（导出 detail / 决策看板可见），普通日志不再刷排查项。
 static void afSleepSkip61(NSString *why) {
     if (!why.length) why = @"未知";
     NSUserDefaults *d522 = NSUserDefaults.standardUserDefaults;
@@ -2657,8 +2626,6 @@ static void afSleepSkip61(NSString *why) {
     // v6.5.35: 跳过原因不再走 recordStage——进森林首页2秒一次的门禁跳过(尤其"全局自动化总开关关闭")
     //   每次都刷普通日志, 用户误以为小鸡睡觉在反复运行。跳过事实仍写入 afSleepDecision61 决策记账
     //   (导出detail/决策看板可见)与 afSleepSkip61_  daily key, 仅不在普通日志刷屏; 发包判据/门禁/时段一律不变。
-    // v6.9.5: 改为每个原因当日仅打印 1 条「小鸡睡觉判定」，既能定位卡点又不刷屏。
-    afSleepDecisionLog695(why);
 }
 
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge {
@@ -2712,11 +2679,11 @@ static void afSleepSkip61(NSString *why) {
             [ud518 removeObjectForKey:dk518];
             [ud518 setInteger:(retryCnt518 + 1) forKey:retryKey518];
             [ud518 synchronize];
-            [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：距上次发包已 %.0f 分钟，服务端真值 %@（未睡/未进食/在家），释放当日名额补发第 %ld 次",
-                (now518 - lastSent518) / 60.0, feedSt518, (long)(retryCnt518 + 1)]];
-            afSleepDecisionLog695(@"名额已释放·未睡且空盆，准备补发");
+            [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：距上次发包已 %.0f 分钟（%@），释放当日名额补发第 %ld 次",
+                (now518 - lastSent518) / 60.0,
+                feedSt518.length ? [NSString stringWithFormat:@"真值 %@" , feedSt518] : @"无新鲜真值按空盆兜底",
+                (long)(retryCnt518 + 1)]];
         } else {
-            afSleepDecisionLog695(@"今日已发包（名额已占）");
             return;
         }
     }
@@ -2724,11 +2691,9 @@ static void afSleepSkip61(NSString *why) {
     // v6.9.8: 进食中不发且绝不占名额（698 综合真值含盆内余粮/倒计时），等空盆后由上方补发逻辑重试
     NSString *preFeedSt518 = [mgr518 afManorOwnFeedStatus698];
     if (preFeedSt518.length && ([preFeedSt518 isEqualToString:@"SLEEP"] || [preFeedSt518 containsString:@"SLEEPING"])) {
-        afSleepDecisionLog695(@"服务端显示小鸡已睡，无需发包");
         return;
     }
     if (preFeedSt518.length && [preFeedSt518 containsString:@"EATING"]) {
-        afSleepDecisionLog695(@"小鸡进食中，暂不发包（不占名额）");
         return;
     }
 
@@ -2744,7 +2709,6 @@ static void afSleepSkip61(NSString *why) {
             sSleepAwayLogAt6515 = nowAway6515;
             [self recordStage:@"小鸡睡觉：小鸡外出不在家，本轮跳过睡觉发包（回家后再试，不占当日名额）"];
         }
-        afSleepDecisionLog695(@"小鸡外出不在家"); // v6.9.5 按日一次性判定日志
         return;
     }
 
@@ -2769,7 +2733,6 @@ static void afSleepSkip61(NSString *why) {
     NSString *uid518 = self.myUserId.length ? self.myUserId : @"";
     NSString *ts518 = [NSString stringWithFormat:@"%lld", (long long)([[NSDate date] timeIntervalSince1970] * 1000)];
 
-    afSleepDecisionLog695(@"判据全通过·准备发包"); // v6.9.5 按日一次性判定日志
     // 前置 queryLoveCabin（安卓是先查 canSleep 后睡；这里只为缓存家庭信息，不拦截发包）
     NSString *qa518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.queryLoveCabin\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"userId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepq518_%@.%@\"}]", uid518, ts518, [AntForestManager getNumberRandom:12]];
     afSleepDecision61(@"小鸡睡觉", @"执行", family518 ? @"家庭小屋·queryLoveCabin→sleep" : @"个人小屋·queryLoveCabin→sleep");
@@ -5235,6 +5198,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【全链路复查收尾：删判定日志+结果日志单出口+睡眠文案纠正】v6.9.9：①真机22:04补发第1次后小鸡已确认入睡，v6.9.5~6.9.8为排查加的「小鸡睡觉判定 · <原因>」一次性日志整条链删净（函数与全部6处调用点），跳过事实仍写afSleepDecision61决策记账与afSleepSkip61_按日键（导出detail可见），普通日志不再刷排查项；补发日志改准确文案（无新鲜真值时不再显示「服务端真值 （未睡/未进食/在家）」）；②从头到尾复查日志链路：删除V781 13处与afV781LogResult687一对一重复的明细结果日志（厨房垃圾/果园食材/每日食材/零食机/亲密家庭/AI厨房/改分/限定活动），结果统一由单出口打印并计入成功/跳过统计，入口检查/汇总/过程异常日志不动；③修庄园状态文案：isEating含睡眠态（防空盆误投喂），原日志一律报「小鸡正在进食中」，现按真实isSleeping区分「小鸡睡眠中」/「小鸡正在进食中」，判据与发包零改动；④核对内存5分钟节流、高频日志300秒/30秒节流、发包去重闸门与每日轮次上限均健全，零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【小鸡睡觉真值补全+名额补发修复+V781日志降噪】v6.9.8：①真机21:55判定日志「进食状态=无真值｜在家缓存=无缓存｜补发=0/2」暴露v6.9.7补发判据三重锁死：subFarm回包不带animalFeedStatus/animalInteractStatus导致两项缓存恒为空、旧版20:00发包未写afChickenSleep518SentAt_导致lastSent=0。现AntForestManager新增afManorOwnFeedStatus698，纯读已有enterFarm回包的盆内余粮/倒计时/睡眠态（零新增发包，按UID+5分钟时效），进食中日志直接显示EATING(盆内180g/倒计时02:26:33)、空盆显示EMPTY(空盆)；②名额释放补发改为以该综合真值判据：明确已睡(SLEEP)不发包、明确进食中(EATING/盆内>0/倒计时>0)不占名额、明确外出才拦截(无在家缓存不再硬拦)，lastSent缺失时按当日20:00兜底，仍保持距上次发包>=15分钟且当日补发<2次（一晚最多首轮1+补发2=3次，不增风控）；③V781逐条「发包/回包」普通日志收敛（发包/回包/空壳计数已由本轮汇总承载，仅空壳异常保留明细），入口检查/结果/汇总日志不动，单轮日志显著减负；④零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【V781睡眠UI清理+小鸡睡觉名额释放补发】v6.9.7：①真机21:48判定日志已定位到「今日已发包（名额已占）」——根因是v6.5.84发出即记账：20:00发包时小鸡仍在进食（21:27盆内180g/倒计时2:54:40），服务端拒睡但当日名额锁死整晚不再试。现改为：进食中（服务端新鲜真值EATING）跳过且不占名额；发包成功同时记录发送时刻afChickenSleep518SentAt_；名额已占时若服务端真值明确「未睡且非SLEEPY误判+不在进食+在家」、距上次发包>=15分钟且当日补发<2次（一晚最多首轮1+补发2=3次，不增风控），自动释放名额补发并打印释放原因；②V781睡眠重复项代码已在v6.9.5/v6.9.6删净，但设置页仍保留无效的「小鸡睡眠/叫醒」开关与「小鸡睡眠开始时间」行、判定日志仍打印V781睡眠开关，本次一并移除，并改为显示进食状态/在家缓存/补发次数，避免误以为V781睡眠还在；③21:10那份含「版本=693」与回包样本的V781日志属升级前旧版历史记录，不代表当前版本；④零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【全量排重收口+防重复发包链闸门】v6.9.6：逐项核对全部64个发包operationType、112处发包点与每日去重键，收口2处真实残余重复并加机器防回归闸门。①庄园小鸡肥料罐：删除庄园enterFarm回包逐罐collectManurePot链（AntForestManager原逐罐potNum>=100发包），统一由芭芭农场批量链收取（manurePotNOs合并+15秒节流，真机已证生效），杜绝同批肥料罐双链双发与风控计数；②厨房每日免费食材：旧厨房链runManorKitchenBackground与V781厨房入口同发collectDailyFoodMaterial（同op同source同参数、各自独立日键），改共享当日去重afTryClaimKitchenDailyFood696先到先得，保留双入口兜底但每天只发一次；③防回归：新增tests/check_dup_rpc.sh并挂入推送前静态自检7.52，按op锁定发包点上限白名单，硬禁collectManurePot>1、V781重复sleep入队、collectDailyFoodMaterial双链无共享去重，后续新增同一op第二处发包必须显式登记业务区分才能过检，从机制上避免再添加重复功能；④V781小鸡睡眠handler与设置开关保持v6.9.5停用状态不动，待极简链判定日志确认后再定夺。零森林首页链路/门禁/风控/分榜判据/入账口径改动。",
