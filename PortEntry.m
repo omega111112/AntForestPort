@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.5"
+#define AF_VERSION_TAG  @"v6.9.6"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5184,6 +5184,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【全量排重收口+防重复发包链闸门】v6.9.6：逐项核对全部64个发包operationType、112处发包点与每日去重键，收口2处真实残余重复并加机器防回归闸门。①庄园小鸡肥料罐：删除庄园enterFarm回包逐罐collectManurePot链（AntForestManager原逐罐potNum>=100发包），统一由芭芭农场批量链收取（manurePotNOs合并+15秒节流，真机已证生效），杜绝同批肥料罐双链双发与风控计数；②厨房每日免费食材：旧厨房链runManorKitchenBackground与V781厨房入口同发collectDailyFoodMaterial（同op同source同参数、各自独立日键），改共享当日去重afTryClaimKitchenDailyFood696先到先得，保留双入口兜底但每天只发一次；③防回归：新增tests/check_dup_rpc.sh并挂入推送前静态自检7.52，按op锁定发包点上限白名单，硬禁collectManurePot>1、V781重复sleep入队、collectDailyFoodMaterial双链无共享去重，后续新增同一op第二处发包必须显式登记业务区分才能过检，从机制上避免再添加重复功能；④V781小鸡睡眠handler与设置开关保持v6.9.5停用状态不动，待极简链判定日志确认后再定夺。零森林首页链路/门禁/风控/分榜判据/入账口径改动。",
                 @"【小鸡睡觉单链去重+全判据一次性日志】v6.9.5：①真机开关已开但20:00后小鸡未入睡——根因排查需要看到每条门禁/判据的真实取值，给极简睡觉链新增「小鸡睡觉判定 · <原因>」一次性日志（每个原因当日仅1条，不刷屏），同时打印睡觉开关/V781睡眠开关、当前时刻、20:00~07:59时段、今日名额、自家鸡在家缓存、三件套总闸与桥状态；②两条睡觉链路确实重复（均发queryLoveCabin→com.alipay.antfarm.sleep），且V781单飞6.5秒认领窗口会把剥空的极简链回包误认领：保留v6.0.3极简链（20:00~次日07:59，独立开关afEnableChickenSleep61，真机已证sleep包生效，覆盖首页/庄园触发），停用V781的chicken_sleep入睡入队（原22:00窗口+canSleep/hasSleepToday回包判据易假阴性且与极简链重复发包），V781其余8项扩展与sleep handler保留不动；③零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【最优收尾：删残留检测+修小鸡睡觉领奖误报+内存真降载+旧键迁移】v6.9.4：①删除移植成功后已无用的检测代码：V781载荷结构/关键分支样本探测日志(v6.8.3/v6.8.5临时诊断，曾单轮刷3大段字典撑爆日志)、PK队伍名单采集afCapturePkTeamIds689FromResponse及周键(v6.9.3判据已只用friendsRank.allKeys∪afRealAlipayFriendUids，采集零参与)，严格PK opType硬闸保留供前端PK交互隔离；②修真机「让小鸡去睡觉」1次领奖却刷10条成功领取饲料奖励：领奖发包改专用callbackId rpc_manor_award_+8秒在途一次性消费，仅haveAddFoodStock>0或确认为领奖回包才记成功与回补投喂，不再把后续memo=SUCCESS普通回包误算领奖；③内存警告真降载：5分钟日志节流、临时缓存无条件清、日志内存态裁至最近120条、清URLCache，零发包判据/门禁/风控/入账改动；④补v6.5.8之前无UID后缀旧键幂等迁移afMigrateUnscopedKeysIfNeeded694（首次设号/切号执行，只迁不覆盖、迁完删旧键，白名单严格排除两榜与afRealAlipayFriendUids/PK名单，绝不串号）；⑤每日日常轮次上限核对：v6已有首轮1+补漏≤2+静默侦察≤2=5轮/天，与薛815默认5等价，不重复叠加；V781代次升694。",
                 @"【回归5.x原版成功判据：通讯录权威集合+显示缓存剔除】v6.9.3：真机v6.9.2好友榜仍45人，根因是v6移植时漏掉5.x原版v4.8.57/v4.8.62已验证成功的两块核心——①afRealAlipayFriendUids（只由contactsDicArray支付宝通讯录写入，气泡/复活/榜单回包绝不碰）；②判据从friendsName显示缓存（气泡回包19900/总榜20359都会写入随机森友昵称）与waterFriendIds/energyRainGrantFriends中剔除。现严格回归原版v4.8.62判据：好友集合=friendsRank.allKeys(真总榜，isTotalRankResponse守卫挡PK榜)∪afRealAlipayFriendUids_<UID>(通讯录权威集合，按账号隔离)，friendsName仅用于显示昵称；在集合→好友榜，不在集合但可收能量→森友榜，名册未就绪→好友榜兜底；历史错位条目按同一判据双向幂等归位，无需重收，日志输出「榜单归位 · 归位好友A位 / 森友B位（支付宝好友M位）」；V781每日去重代次升693，零森林首页链路/门禁/风控/入账口径改动。",

@@ -11763,18 +11763,6 @@ static BOOL afManorSleepPauseFeed61(void) {
     });
 }
 
-- (void)collectManorChickenManurePot:(NSString *)potNo {
-    if (!self.enableAutoManor || isManorRiskRestricted() || !potNo.length) return;
-    PSDJsBridge *bridge = [self effectiveManorBridge];
-    if (!bridge) return;
-    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
-    NSString *randNum = [AntForestManager getNumberRandom:15];
-    NSString *url = [self effectiveManorUrlForBridge:bridge];
-    NSString *manureArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectManurePot\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"manurePotNOs\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_manure_%@.%@\"}]", potNo, timeStamp, randNum];
-    [self safeFlushBridge:bridge message:manureArg url:url];
-}
-
 // 对齐 Sesame-GR AntFarmRpcCall：森林首页后台纯 RPC 庄园小课堂答题、小鸡厨房、自动召回、收爱心蛋与雇佣小鸡
 static NSString *sManorQuizDoneDate = nil;
 static NSString *sManorKitchenDoneDate = nil;
@@ -11815,6 +11803,16 @@ static NSUInteger sManorHireProbeToken = 0;
     [self safeFlushBridge:bridge message:argQuiz url:[self effectiveManorUrlForBridge:bridge]];
 }
 
+// v6.9.6: 厨房每日免费食材两入口（旧厨房链 / V781）共享当日去重，先到先得。
+//   同 op 同参数 collectDailyFoodMaterial 不再被两套独立日键各发一次，双入口兜底仍保留。
+static BOOL afTryClaimKitchenDailyFood696(void) {
+    NSString *today = getCurrentDateString();
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    if ([today isEqualToString:[d stringForKey:@"afKitchenDailyFoodDate696"]]) return NO;
+    [d setObject:today forKey:@"afKitchenDailyFoodDate696"];
+    return YES;
+}
+
 - (void)runManorKitchenBackground {
     if (!self.enableAutoManor || isManorRiskRestricted() || !isWithinTaskActiveHours()) return;
     NSString *today = getCurrentDateString();
@@ -11825,8 +11823,10 @@ static NSUInteger sManorHireProbeToken = 0;
     NSString *url = [self effectiveManorUrlForBridge:bridge];
     NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
     NSString *uid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
-    NSString *argDaily = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectDailyFoodMaterial\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"collectDailyFoodMaterialAmount\":1,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"version\":\"unknown\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_kitchen_%@.%@\"}]", ts, [AntForestManager getNumberRandom:12]];
-    [self safeFlushBridge:bridge message:argDaily url:url];
+    if (afTryClaimKitchenDailyFood696()) {
+        NSString *argDaily = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectDailyFoodMaterial\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"collectDailyFoodMaterialAmount\":1,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"version\":\"unknown\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_kitchen_%@.%@\"}]", ts, [AntForestManager getNumberRandom:12]];
+        [self safeFlushBridge:bridge message:argDaily url:url];
+    }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         NSString *ts2 = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
         NSString *argLimited = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.collectDailyLimitedFoodMaterial\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"collectDailyLimitedFoodMaterialAmount\":1,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"kitchen\",\"version\":\"unknown\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_kitchen_%@.%@\"}]", ts2, [AntForestManager getNumberRandom:12]];
@@ -13048,7 +13048,8 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
                                tag:@"kitchen_farm_food"];
         }
     }
-    if (afV781Bool680(rd[@"canCollectDailyFoodMaterial"])) {
+    // v6.9.6: 与旧厨房链共享当日去重键，双入口先到先得，杜绝同 op 同参数每日双发
+    if (afV781Bool680(rd[@"canCollectDailyFoodMaterial"]) && afTryClaimKitchenDailyFood696()) {
         NSInteger amt = afV781Int680(rd[@"dailyFoodMaterialAmount"]);
         if (amt <= 0) amt = 1;
         NSString *key = [NSString stringWithFormat:@"kitchen_daily_food_%ld", (long)amt];
@@ -13614,42 +13615,11 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
 
 #pragma mark - v6.8.7 状态机：小鸡睡眠 / 叫醒（严格保守判定，仅设定时段探测）
 
+// v6.9.6: 小鸡入睡/叫醒由极简链统一发包（afEnableChickenSleep61，20:00~次日07:59），
+//   V781 不再发 com.alipay.antfarm.sleep / wakeUp，彻底消除同业务双链与单飞认领窗口抢占。
+//   本 handler 仅保留供旧回包路由兜底，不再入队任何睡眠 RPC。
 - (void)afV781HandleSleepQuery687:(NSDictionary *)rd {
-    NSDictionary *notify = [rd[@"sleepNotifyInfo"] isKindOfClass:NSDictionary.class] ? rd[@"sleepNotifyInfo"] : rd;
-    NSDictionary *info = [notify[@"sleepInfo"] isKindOfClass:NSDictionary.class] ? notify[@"sleepInfo"] :
-                         ([rd[@"sleepInfo"] isKindOfClass:NSDictionary.class] ? rd[@"sleepInfo"] : @{});
-    NSString *status687 = afV781Str680(info[@"status"] ?: rd[@"animalFeedStatus"]);
-    NSString *gid = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"afV781FamilyGroupId")] ?: @"";
-    NSInteger dur = self.manorSleepMinutes > 0 ? self.manorSleepMinutes : 480;
-    NSInteger start = afV781HHmmToMinutes687(self.manorSleepTime.length ? self.manorSleepTime : @"22:00");
-    NSDateComponents *cmp = [[NSCalendar currentCalendar] components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
-    NSInteger nowMin = cmp.hour * 60 + cmp.minute;
-
-    // 叫醒：仅在明确处于 SLEEP 且已超过设定睡眠时长后执行
-    if ([status687 isEqualToString:@"SLEEP"] && start >= 0 && nowMin >= start + dur) {
-        if (afV781MarkStage680(@"sleep_wake")) {
-            NSString *op = gid.length ? @"com.alipay.antfarm.wakeUp" : @"com.alipay.antfarm.wakeUp";
-            NSString *rdWake = gid.length ?
-                [NSString stringWithFormat:@"{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\",\"spaceType\":\"ChickFamily\"}", afV781Esc680(gid)] :
-                @"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}";
-            [self afV781Enqueue682:op requestData:rdWake tag:(gid.length ? @"sleep_family_wake" : @"sleep_wake")];
-            return;
-        }
-    }
-    // 入睡：仅服务端明确 canSleep=1 且 !hasSleepToday 且小鸡不在进食中，且处于睡眠开始窗口
-    BOOL canSleep = afV781Bool680(rd[@"canSleep"] ?: notify[@"canSleep"]);
-    BOOL hasSleep = afV781Bool680(rd[@"hasSleepToday"] ?: notify[@"hasSleepToday"]);
-    if (canSleep && !hasSleep && !self.isManorChickenEating && start >= 0 && nowMin >= start && nowMin < start + 60) {
-        if (afV781MarkStage680(@"sleep_do")) {
-            NSString *rdSleep = gid.length ?
-                [NSString stringWithFormat:@"{\"groupId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\",\"spaceType\":\"ChickFamily\"}", afV781Esc680(gid)] :
-                @"{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"aixinxiaowutojiating\"}";
-            [self afV781Enqueue682:@"com.alipay.antfarm.sleep" requestData:rdSleep tag:(gid.length ? @"sleep_family_do" : @"sleep_do")];
-            return;
-        }
-    }
-    NSString *why687 = self.isManorChickenEating ? @"小鸡进食中" : (hasSleep ? @"今日已睡" : (canSleep ? @"未到睡眠时间窗" : @"服务端不支持入睡/叫醒"));
-    [self afV781LogResult687:@"小鸡睡眠/叫醒" ok:NO detail:why687];
+    [self afV781LogResult687:@"小鸡睡眠/叫醒" ok:NO detail:@"已由极简睡觉链统一处理，V781 不再重复发包"];
 }
 
 - (void)afV781HandleSleepResult687:(NSString *)tag resData:(NSDictionary *)rd {
@@ -14201,20 +14171,8 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
                 sManorChickenEatUntil = 0;
             }
             
-            NSDictionary *manureVO = [subFarm[@"manureVO"] isKindOfClass:NSDictionary.class] ? subFarm[@"manureVO"] : nil;
-            if (manureVO) {
-                NSArray *potList = manureVO[@"manurePotList"];
-                for (NSDictionary *pot in potList) {
-                    if ([pot isKindOfClass:NSDictionary.class]) {
-                        NSString *potNo = pot[@"manurePotNO"];
-                        NSInteger potNum = [pot[@"manurePotNum"] integerValue];
-                        if (potNo.length && potNum >= 100) {
-                            [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：打扫鸡屎/肥料（罐内 %ldg），正在自动收取...", (long)potNum]];
-                            [self collectManorChickenManurePot:potNo];
-                        }
-                    }
-                }
-            }
+            // v6.9.6: 庄园小鸡肥料罐统一由芭芭农场批量链收取（manurePotNOs 合并 + 15s 节流），
+            //   此处不再逐罐发 collectManurePot，杜绝同一批肥料罐双链重复发包与风控计数。
             
             // A.2 检测爱心鸡蛋成熟（benevolenceScore >= 1.0）自动收蛋
             double benevolence = 0.0;
@@ -22298,7 +22256,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.5"
+#define AF_PLUGIN_VERSION @"6.9.6"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
