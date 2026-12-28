@@ -12558,6 +12558,7 @@ static NSString *sV781InFlightTag682 = nil;
 static NSTimeInterval sV781InFlightAt682 = 0;
 static NSInteger sV781InFlightSeq682 = 0;   // 超时 token，防止旧超时误清新包
 static NSInteger sV781TotalSent682 = 0;     // 单轮发包计数，防异常死循环
+static NSInteger sV781TimeoutStreak691 = 0; // v6.9.11: 单轮连续超时计数；收到任一非空有效回包即清零
 static void afV781ResetQueue682(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ sV781Queue682 = [NSMutableArray array]; });
@@ -12566,6 +12567,7 @@ static void afV781ResetQueue682(void) {
     sV781InFlightAt682 = 0;
     sV781InFlightSeq682++;
     sV781TotalSent682 = 0;
+    sV781TimeoutStreak691 = 0;
 }
 // v6.8.7: 超时后 1 秒内忽略迟到旧回包，避免被下一包误认领
 static NSString *sV781IgnoreTag687 = nil;
@@ -12588,6 +12590,7 @@ static void afV781ResetStats687(void) {
         sV781PendingBlocks688 = 0;
     }
     sV781SummaryDone687 = NO;
+    sV781TimeoutStreak691 = 0;
 }
 // 明显的其它链路回包特征——单飞归属时遇到这些一律放行，绝不误吞森林/领奖励/主庄园链回包
 static BOOL afV781LooksLikeOtherChain682(NSDictionary *rd) {
@@ -12760,10 +12763,20 @@ static NSString *afV781Esc680(NSString *s) {
         sV781InFlightTag682 = nil;
         sV781IgnoreTag687 = tag;
         sV781IgnoreUntil687 = [[NSDate date] timeIntervalSince1970] + 1.0;
-        [ws recordStage:[NSString stringWithFormat:@"庄园V781：%@ 无有效回包（超时，继续下一项）", tag]];
+        // v6.9.11: 逐条超时明细删净（计数已由「本轮汇总」的超时项承载），避免桥不回包时连刷 8~15 行；
+        //   单轮连续 3 次超时(≈18s 无任何有效回包)即判桥暂不可用，清空剩余队列提前收口，
+        //   不再逐项白等 6s 空发，下一轮桥恢复即可正常重跑（零新增跨轮冷却/风控参数、零漏领）。
+        sV781TimeoutStreak691++;
         [ws afV781BumpStat687:@"timeout"];
-        [ws afV781Pump682];
-        [ws afV781MaybeSummary687];
+        if (sV781TimeoutStreak691 >= 3) {
+            sV781TimeoutStreak691 = 0;
+            [ws recordStage:@"庄园V781：连续 3 次无有效回包，判定桥暂不可用，本轮提前收口（后续轮次桥恢复即自动重试）"];
+            afV781ResetQueue682();
+            [ws afV781MaybeSummary687];
+        } else {
+            [ws afV781Pump682];
+            [ws afV781MaybeSummary687];
+        }
     });
 }
 
@@ -12799,6 +12812,7 @@ static NSString *afV781Esc680(NSString *s) {
     }
     // v6.8.4/6.8.7: 记录本轮是否拿到真实业务字段并累加连续空壳计数（跨进程持久化）
     [[NSUserDefaults standardUserDefaults] setBool:(payloadKeys.count == 0) forKey:afV781EmptyFlagKey684()];
+    if (payloadKeys.count > 0) sV781TimeoutStreak691 = 0; // v6.9.11: 任一非空有效回包即清零连续超时
     afV781CountResponse687(payloadKeys.count > 0);
     [self afV781BumpStat687:@"recv"];
     if (payloadKeys.count == 0) [self afV781BumpStat687:@"empty"];
@@ -22288,7 +22302,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.10"
+#define AF_PLUGIN_VERSION @"6.9.11"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
