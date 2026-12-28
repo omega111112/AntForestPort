@@ -363,7 +363,7 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.0.3 新增能力（实现在 PortEntry.m）
 @interface AntForestManager (AF61Additions)
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal;
-- (void)afMigratePkRankToFriendRank615; // v6.1.5: 一次性把误记森友榜的好友迁回好友榜（打开榜单/收能量时各调一次）
+- (void)afMigratePkRankToFriendRank615; // v6.8.9: 双向幂等归位（好友名册+PK队伍名单判据，打开榜单/收能量时各调一次）
 - (void)afChickenSleepTick61;
 - (void)afTryChickenSleep61WithRaw:(NSDictionary *)raw bridge:(id)bridge; // v6.0.9: 森林首页高频触发入口
 @end

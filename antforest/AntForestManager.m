@@ -2872,6 +2872,79 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
     return NO;
 }
 
+// ===== v6.8.9 PK 赛真实队伍名单采集（对齐 5.x 原版 v3.2.51/v4.8.62 AF_PK_FRIENDS_KEY）=====
+// 原版从 PK 赛回包的 10 个榜/头像字段提取 uid，剔除自己，同周累积合并（周一 06:00 换周）、
+// 封顶 100 人；v6.8.9 补齐这套真实数据源，并按账号 UID 隔离，供好友榜/森友榜分榜判据使用。
+// 仅在 isPkOrPvp 已达的回包分支调用，绝不污染 friendsRank / friendsName / 总榜缓存。
+static NSString *afPkWeekKey689(NSDate *date) {
+    NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    cal.firstWeekday = 2; // 周一为一周起始
+    cal.timeZone = NSTimeZone.localTimeZone;
+    NSDate *adjusted = [date dateByAddingTimeInterval:-6 * 3600]; // 周一 00:00-06:00 仍算上一周
+    NSDateComponents *comp = [cal components:(NSCalendarUnitYearForWeekOfYear | NSCalendarUnitWeekOfYear) fromDate:adjusted];
+    return [NSString stringWithFormat:@"%ld-%ld", (long)comp.yearForWeekOfYear, (long)comp.weekOfYear];
+}
+
+- (void)afCapturePkTeamIds689FromResponse:(NSDictionary *)resData raw:(NSDictionary *)raw opType:(NSString *)opType {
+    NSDictionary *ext = [resData[@"extendInfo"] isKindOfClass:NSDictionary.class] ? resData[@"extendInfo"] : nil;
+    NSDictionary *rawExt = [raw[@"extendInfo"] isKindOfClass:NSDictionary.class] ? raw[@"extendInfo"] : nil;
+    NSArray *pkArrays = @[
+        resData[@"friendRanking"] ?: (raw[@"friendRanking"] ?: [NSNull null]),
+        resData[@"pkRanking"] ?: (raw[@"pkRanking"] ?: [NSNull null]),
+        resData[@"pkRankList"] ?: (raw[@"pkRankList"] ?: [NSNull null]),
+        resData[@"pkDatas"] ?: (raw[@"pkDatas"] ?: [NSNull null]),
+        resData[@"energyChallengeRank"] ?: (raw[@"energyChallengeRank"] ?: [NSNull null]),
+        resData[@"challengeRank"] ?: (raw[@"challengeRank"] ?: [NSNull null]),
+        resData[@"rankHeadPortraitVOS"] ?: (raw[@"rankHeadPortraitVOS"] ?: [NSNull null]),
+        ext[@"rankHeadPortraitVOS"] ?: (rawExt[@"rankHeadPortraitVOS"] ?: [NSNull null]),
+        resData[@"currentSeasonInfo"] ?: (raw[@"currentSeasonInfo"] ?: [NSNull null]),
+        resData[@"seasonInfo"] ?: (raw[@"seasonInfo"] ?: [NSNull null])
+    ];
+    NSMutableArray *pkIds = [NSMutableArray array];
+    NSMutableSet *pkSeen = [NSMutableSet set];
+    NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
+    for (id arrObj in pkArrays) {
+        if (![arrObj isKindOfClass:NSArray.class]) continue;
+        for (id item in (NSArray *)arrObj) {
+            if (![item isKindOfClass:NSDictionary.class]) continue;
+            NSString *uid = [AntForestManager extractUserIdFromDictionary:item];
+            if (!uid.length || [uid isEqualToString:selfUid]) continue; // 自己不是队友
+            if ([pkSeen containsObject:uid]) continue;
+            [pkSeen addObject:uid];
+            [pkIds addObject:uid];
+        }
+    }
+    if (!pkIds.count) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *idKey = afStatsScopedKey(@"afPkRankFriendIds");
+    NSString *weekKey = afStatsScopedKey(@"afPkRankFriendWeek");
+    NSString *curWeek = afPkWeekKey689(NSDate.date);
+    NSMutableArray *merged = [NSMutableArray array];
+    NSMutableSet *mSeen = [NSMutableSet set];
+    if ([[d stringForKey:weekKey] isEqualToString:curWeek]) {
+        for (NSString *oldId in ([d arrayForKey:idKey] ?: @[])) {
+            if ([oldId isKindOfClass:NSString.class] && oldId.length && ![mSeen containsObject:oldId]) {
+                [mSeen addObject:oldId];
+                [merged addObject:oldId];
+            }
+        }
+    }
+    NSUInteger added = 0;
+    for (NSString *newId in pkIds) {
+        if (![mSeen containsObject:newId]) {
+            [mSeen addObject:newId];
+            [merged addObject:newId];
+            added++;
+        }
+    }
+    if (merged.count > 100) [merged removeObjectsInRange:NSMakeRange(100, merged.count - 100)]; // 原版封顶100人
+    [d setObject:merged forKey:idKey];
+    [d setObject:curWeek forKey:weekKey];
+    if (added > 0) {
+        [self recordStage:[NSString stringWithFormat:@"PK队伍名单捕获 · 本周 %lu 位（新增 %lu，opType=%@）", (unsigned long)merged.count, (unsigned long)added, opType.length ? opType : @"未知"]];
+    }
+}
+
 //随机一个有能量的好友
 -(void)takeLook{
     NSString *version = @"20231208";
@@ -12273,10 +12346,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch688 = @"688";
+static NSString *const afV781Epoch689 = @"689";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch688, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch689, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12843,7 +12916,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch688,
+            afV781Epoch689,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -19291,6 +19364,8 @@ static NSString *sAFLogLoadedScope6545 = nil;
                 }
             }
             if (isPkOrPvp) {
+                // v6.8.9: 在 PK 隔离 return 之前只读捕获真实队伍名单（不触发任何自动化/发包/视图侧链）
+                [self afCapturePkTeamIds689FromResponse:resData raw:dict opType:opType];
                 NSTimeInterval nowPk = [[NSDate date] timeIntervalSince1970];
                 BOOL isOurBackgroundPvpOrRobFlag = (nowPk - sPvpRewardCheckPendingAt < 12.0 && (resData[@"currentEnergyPvpBattleRecord"] != nil || resData[@"energyPvpInfo"] != nil || resData[@"receivedRewards"] != nil || resData[@"waitToReceiveRewardCount"] != nil)) ||
                                                    (nowPk - sReviveRobFlagScanActiveAt < 20.0 && [opTypeLower containsString:@"filluserrobflag"]);
@@ -22231,7 +22306,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.8"
+#define AF_PLUGIN_VERSION @"6.8.9"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
