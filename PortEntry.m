@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.101"
+#define AF_VERSION_TAG  @"v6.6.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5107,6 +5107,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【版本号升 6.6 系列首版 v6.6.0】承接 v6.5.101 全部功能与修复（渐进退避补跑冷却 3/10/20/30/60min封顶、确认重跑清旧队列、顺序文案读真实排序、解救小鱼回包节流、顶栏圆圈箭头短按扫描/长按重跑、金豆判据顺序、步数复活 resData 剥包、新村356条题库、检查更新双仓库）。本次仅版本号由 v6.5.101 升至 v6.6.0，零功能/发包/判据/门禁/去重/风控/入账/布局改动；afIsVersionNewer 兼容 v 前缀与多段数字比较，检查更新判据不受影响。",
                 @"【补跑冷却改渐进退避+次数/冷却时间封顶】v6.5.101：把 v6.5.100「3min→连续≥2次固定20min」的两档粗冷却优化为按连续无fin次数渐进退避并封顶——1次3min（偶发丢包快速补）/2次10min/3次20min/4次30min/≥5次60min封顶（afClaimIncompleteWait101），日志尾标如实显示「（未跑完·连续N次·X分钟后补跑）」；streak 持续累加仅用于展示与分档、冷却封顶60min不无限拉长，跨北京日/换号自动失效，任一次真跑完（fin:1成功写当日锁/claim=0空奖2h）或限流中断（stop:1→20min）即 afClaimResetIncomplete100 清零回到3min快速档，冷却到期仍会再试一次、真有奖不漏领。较一刀切20min恢复更快且长时无解大幅降频，压刷屏少撞风控，零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【连续2次未跑完自动拉长补跑冷却】v6.5.100：针对12-28账号2运动商家/运动路线/步数复活整日反复「领奖0·无明细（未跑完·3分钟后补跑）」空转刷屏（跨容器回包未达、713MB内存+8次内存警告）——v6.5.96 无 fin 统一记3分钟短冷却，配合5分钟注入定时器会每轮重发空跑。现按 mid+UID 记连续无 fin 次数(afClaimIncompleteCount100)：第1次仍3分钟快速补跑，连续≥2次自动拉长到20分钟冷却(afClaimNoteIncomplete696)，压掉无效发包与刷屏、少撞风控；任一次真跑完(fin:1 成功写当日锁 / claim=0 空奖2h冷却)或限流中断(stop:1→20min)即清零连续计数，冷却到期仍会再跑一次，真有奖时不漏领。日志尾标如实显示「（未跑完·连续N次·20分钟后补跑）」。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【重跑清旧队列+顺序文案读真实排序+解救小鱼回包节流】v6.5.99：①【确认重跑清在跑队列】afForceRerunDailyRoutine697 除重置三级调度状态外，同步清空在跑的 vitalityTaskQueue 并复位 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning 与 gCurrentExecutingTaskKey，杜绝旧队列霸占串行链 210 秒等待门把排第一的能量雨顶到最后；仅复位运行态，不改任何发包/成功判据/门禁/去重/风控/入账口径。②【活跃期顺序文案读真实排序】16527 原写死的「能量雨→打地鼠→光盘→…」固定文案改为实时读取 afTaskOrderCurrentKeys() 生成真实顺序，不再误导；仅日志文案，零调度改动。③【解救小鱼成功回包节流】8969 解救成功分支加 5 秒节流（新增 sLastAIFishRescueRespHandledAt），切界面积压回包集中到达时 5 秒内只打一次日志、只重拉一次 homepage，压掉 1 秒 9 连刷屏与重复请求；冷却清零照旧、不重复领奖。补漏轮排序与子页面即时触发均保持不动。",
