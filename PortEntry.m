@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.6"
+#define AF_VERSION_TAG  @"v6.9.7"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2637,12 +2637,13 @@ static void afSleepDecisionLog695(NSString *why) {
     BOOL booked695 = [NSUserDefaults.standardUserDefaults boolForKey:dayKey695];
     NSNumber *home695 = [mgr695 afManorOwnChickenAtHome6515];
     NSString *homeStr695 = home695 ? (home695.boolValue ? @"在家" : @"外出") : @"无缓存";
-    NSString *v781Sw695 = mgr695.enableManorChickenSleep ? @"开" : @"关";
     NSString *bridgeStr695 = mgr695.manorBridge ? @"庄园" : (mgr695.jsBridge ? @"首页js" : @"空");
-    [mgr695 recordStage:[NSString stringWithFormat:@"小鸡睡觉判定 · %@（时刻%02ld:%02ld｜睡觉开关=%@｜V781睡眠开关=%@｜时段20:00-07:59=%@｜今日名额=%@｜在家缓存=%@｜三件套=%@/%@/%@｜桥=%@）",
-        reason695, (long)cc695.hour, (long)cc695.minute, afSleepOn61() ? @"开" : @"关", v781Sw695,
+    NSString *feedStr697 = [mgr695 afManorOwnFeedStatus6513];
+    NSInteger retry697 = [NSUserDefaults.standardUserDefaults integerForKey:afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518Retry_%@", day695])];
+    [mgr695 recordStage:[NSString stringWithFormat:@"小鸡睡觉判定 · %@（时刻%02ld:%02ld｜睡觉开关=%@｜时段20:00-07:59=%@｜今日名额=%@｜进食状态=%@｜在家缓存=%@｜补发=%ld/2｜三件套=%@/%@/%@｜桥=%@）",
+        reason695, (long)cc695.hour, (long)cc695.minute, afSleepOn61() ? @"开" : @"关",
         (hm695 >= 20 * 60 || hm695 < 8 * 60) ? @"内" : @"外",
-        booked695 ? @"已占" : @"未占", homeStr695,
+        booked695 ? @"已占" : @"未占", feedStr697.length ? feedStr697 : @"无真值", homeStr695, (long)retry697,
         mgr695.enableGlobalAutomation ? @"开" : @"关", mgr695.enableDailyTasks ? @"开" : @"关", mgr695.enableAutoManor ? @"开" : @"关",
         bridgeStr695]];
 }
@@ -2677,8 +2678,46 @@ static void afSleepSkip61(NSString *why) {
     if (hm518 < 20 * 60 && hm518 >= 8 * 60) { afSleepSkip61(@"白天不睡（20:00~次日07:59）"); return; }
     NSString *day518 = afSleepDate61();
     NSString *dk518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518]);
-    if ([NSUserDefaults.standardUserDefaults boolForKey:dk518]) { // 今日已发包记账，静默跳过
-        afSleepDecisionLog695(@"今日已发包（名额已占）"); // v6.9.5 按日一次性判定日志
+    NSString *sentKey518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518SentAt_%@", day518]);
+    NSString *retryKey518 = afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518Retry_%@", day518]);
+    NSUserDefaults *ud518 = NSUserDefaults.standardUserDefaults;
+    AntForestManager *mgr518 = [AntForestManager sharedInstance];
+    if ([ud518 boolForKey:dk518]) {
+        // v6.9.7: 名额释放补发——v6.5.84「发出即记账」在 20:00 小鸡进食中时会被服务端拒睡，
+        //   但名额锁死整晚不再试。现仅当服务端新鲜真值明确「未睡 + 不在进食 + 在家」、
+        //   距上次发包 >=15 分钟且当日补发 <2 次（一晚最多首轮1+补发2=3次，防风控）时释放名额补发。
+        NSTimeInterval lastSent518 = [ud518 doubleForKey:sentKey518];
+        NSInteger retryCnt518 = [ud518 integerForKey:retryKey518];
+        NSTimeInterval now518 = [[NSDate date] timeIntervalSince1970];
+        NSString *feedSt518 = [mgr518 afManorOwnFeedStatus6513];
+        // 注意：SLEEPY（困了/可睡，含 SLEEP 子串）并非已睡，不得误判为已入睡
+        BOOL reallySleeping518 = [feedSt518 isEqualToString:@"SLEEP"] || [feedSt518 containsString:@"SLEEPING"];
+        BOOL reallyEating518 = [feedSt518 containsString:@"EATING"] || mgr518.isManorChickenEating;
+        NSNumber *home518 = [mgr518 afManorOwnChickenAtHome6515];
+        BOOL canRetry518 = feedSt518.length && !reallySleeping518 && !reallyEating518 &&
+                           home518 && home518.boolValue &&
+                           lastSent518 > 0 && (now518 - lastSent518 >= 900.0) && retryCnt518 < 2;
+        if (canRetry518) {
+            [ud518 removeObjectForKey:dk518];
+            [ud518 setInteger:(retryCnt518 + 1) forKey:retryKey518];
+            [ud518 synchronize];
+            [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：距上次发包已 %.0f 分钟，服务端真值 %@（未睡/未进食/在家），释放当日名额补发第 %ld 次",
+                (now518 - lastSent518) / 60.0, feedSt518, (long)(retryCnt518 + 1)]];
+            afSleepDecisionLog695(@"名额已释放·未睡且空盆，准备补发");
+        } else {
+            afSleepDecisionLog695(@"今日已发包（名额已占）");
+            return;
+        }
+    }
+
+    // v6.9.7:进食中不发且绝不占名额，等空盆后由上方补发逻辑重试（无新鲜真值按现状兜底发包）
+    NSString *preFeedSt518 = [mgr518 afManorOwnFeedStatus6513];
+    if (preFeedSt518.length && ([preFeedSt518 isEqualToString:@"SLEEP"] || [preFeedSt518 containsString:@"SLEEPING"])) {
+        afSleepDecisionLog695(@"服务端显示小鸡已睡，无需发包");
+        return;
+    }
+    if (preFeedSt518.length && [preFeedSt518 containsString:@"EATING"]) {
+        afSleepDecisionLog695(@"小鸡进食中，暂不发包（不占名额）");
         return;
     }
 
@@ -2736,8 +2775,9 @@ static void afSleepSkip61(NSString *why) {
             : @"[{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"LOVECABIN\",\"version\":\"unknown\"}]";
         NSString *a518 = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.sleep\",\"showError\":false,\"showLoading\":false,\"requestData\":%@,\"getResponse\":true},\"callbackId\":\"rpc_manor_sleepdo518_%@.%@\"}]", args518, ts518, [AntForestManager getNumberRandom:12]];
         [self2 safeFlushBridge:b518 message:a518 url:url518];
-        [NSUserDefaults.standardUserDefaults setBool:YES forKey:dk518];
-        [NSUserDefaults.standardUserDefaults synchronize];
+        [ud518 setBool:YES forKey:dk518];
+        [ud518 setDouble:[[NSDate date] timeIntervalSince1970] forKey:sentKey518]; // v6.9.7: 供未睡补发判距
+        [ud518 synchronize];
         afSleepDecision61(@"小鸡睡觉", @"已发包", family518 ? @"亲密家庭·发出即记账" : @"个人小屋·发出即记账");
         [self2 recordStage:[NSString stringWithFormat:@"小鸡睡觉：%@ 已发送 sleep 请求（发出即记账，是否真睡以游戏内实际状态为准）", family518 ? @"·亲密家庭" : @"·个人小屋"]];
     });
@@ -5184,6 +5224,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【V781睡眠UI清理+小鸡睡觉名额释放补发】v6.9.7：①真机21:48判定日志已定位到「今日已发包（名额已占）」——根因是v6.5.84发出即记账：20:00发包时小鸡仍在进食（21:27盆内180g/倒计时2:54:40），服务端拒睡但当日名额锁死整晚不再试。现改为：进食中（服务端新鲜真值EATING）跳过且不占名额；发包成功同时记录发送时刻afChickenSleep518SentAt_；名额已占时若服务端真值明确「未睡且非SLEEPY误判+不在进食+在家」、距上次发包>=15分钟且当日补发<2次（一晚最多首轮1+补发2=3次，不增风控），自动释放名额补发并打印释放原因；②V781睡眠重复项代码已在v6.9.5/v6.9.6删净，但设置页仍保留无效的「小鸡睡眠/叫醒」开关与「小鸡睡眠开始时间」行、判定日志仍打印V781睡眠开关，本次一并移除，并改为显示进食状态/在家缓存/补发次数，避免误以为V781睡眠还在；③21:10那份含「版本=693」与回包样本的V781日志属升级前旧版历史记录，不代表当前版本；④零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【全量排重收口+防重复发包链闸门】v6.9.6：逐项核对全部64个发包operationType、112处发包点与每日去重键，收口2处真实残余重复并加机器防回归闸门。①庄园小鸡肥料罐：删除庄园enterFarm回包逐罐collectManurePot链（AntForestManager原逐罐potNum>=100发包），统一由芭芭农场批量链收取（manurePotNOs合并+15秒节流，真机已证生效），杜绝同批肥料罐双链双发与风控计数；②厨房每日免费食材：旧厨房链runManorKitchenBackground与V781厨房入口同发collectDailyFoodMaterial（同op同source同参数、各自独立日键），改共享当日去重afTryClaimKitchenDailyFood696先到先得，保留双入口兜底但每天只发一次；③防回归：新增tests/check_dup_rpc.sh并挂入推送前静态自检7.52，按op锁定发包点上限白名单，硬禁collectManurePot>1、V781重复sleep入队、collectDailyFoodMaterial双链无共享去重，后续新增同一op第二处发包必须显式登记业务区分才能过检，从机制上避免再添加重复功能；④V781小鸡睡眠handler与设置开关保持v6.9.5停用状态不动，待极简链判定日志确认后再定夺。零森林首页链路/门禁/风控/分榜判据/入账口径改动。",
                 @"【小鸡睡觉单链去重+全判据一次性日志】v6.9.5：①真机开关已开但20:00后小鸡未入睡——根因排查需要看到每条门禁/判据的真实取值，给极简睡觉链新增「小鸡睡觉判定 · <原因>」一次性日志（每个原因当日仅1条，不刷屏），同时打印睡觉开关/V781睡眠开关、当前时刻、20:00~07:59时段、今日名额、自家鸡在家缓存、三件套总闸与桥状态；②两条睡觉链路确实重复（均发queryLoveCabin→com.alipay.antfarm.sleep），且V781单飞6.5秒认领窗口会把剥空的极简链回包误认领：保留v6.0.3极简链（20:00~次日07:59，独立开关afEnableChickenSleep61，真机已证sleep包生效，覆盖首页/庄园触发），停用V781的chicken_sleep入睡入队（原22:00窗口+canSleep/hasSleepToday回包判据易假阴性且与极简链重复发包），V781其余8项扩展与sleep handler保留不动；③零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【最优收尾：删残留检测+修小鸡睡觉领奖误报+内存真降载+旧键迁移】v6.9.4：①删除移植成功后已无用的检测代码：V781载荷结构/关键分支样本探测日志(v6.8.3/v6.8.5临时诊断，曾单轮刷3大段字典撑爆日志)、PK队伍名单采集afCapturePkTeamIds689FromResponse及周键(v6.9.3判据已只用friendsRank.allKeys∪afRealAlipayFriendUids，采集零参与)，严格PK opType硬闸保留供前端PK交互隔离；②修真机「让小鸡去睡觉」1次领奖却刷10条成功领取饲料奖励：领奖发包改专用callbackId rpc_manor_award_+8秒在途一次性消费，仅haveAddFoodStock>0或确认为领奖回包才记成功与回补投喂，不再把后续memo=SUCCESS普通回包误算领奖；③内存警告真降载：5分钟日志节流、临时缓存无条件清、日志内存态裁至最近120条、清URLCache，零发包判据/门禁/风控/入账改动；④补v6.5.8之前无UID后缀旧键幂等迁移afMigrateUnscopedKeysIfNeeded694（首次设号/切号执行，只迁不覆盖、迁完删旧键，白名单严格排除两榜与afRealAlipayFriendUids/PK名单，绝不串号）；⑤每日日常轮次上限核对：v6已有首轮1+补漏≤2+静默侦察≤2=5轮/天，与薛815默认5等价，不重复叠加；V781代次升694。",
@@ -9722,14 +9763,15 @@ static void addLogButton(UIViewController *controller, BOOL reveal) {
 @end
 
 // v6.8.7: 庄园 V781 扩展子开关（设置页「蚂蚁庄园设置」第三分区）
+// v6.9.7: 小鸡睡眠已统一由极简链负责，移除此处无效的 V781 睡眠开关与睡眠开始时间行，
+//   避免设置页与判定日志仍显示「V781睡眠开关=开」造成重复未删的误解。
 static NSArray<NSString *> *afV781SwitchKeys687(void) {
     return @[@"enableManorFamily", @"enableManorKitchenAI", @"enableManorMakeSnack",
-             @"enableManorLeyuanGames", @"enableManorLeyuanMall", @"enableManorLeyuanOptional",
-             @"enableManorChickenSleep"];
+             @"enableManorLeyuanGames", @"enableManorLeyuanMall", @"enableManorLeyuanOptional"];
 }
 static NSArray<NSString *> *afV781SwitchTitles687(void) {
     return @[@"亲密家庭签到与任务", @"AI 厨房做饭与任务", @"零食机做面包",
-             @"小鸡乐园改分", @"乐园集市与庄园宝箱", @"乐园限定活动", @"小鸡睡眠/叫醒"];
+             @"小鸡乐园改分", @"乐园集市与庄园宝箱", @"乐园限定活动"];
 }
 
 @implementation AntForestManorSettingsPanel
@@ -9759,7 +9801,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return section == 0 ? 4 : (section == 1 ? 2 : 10);
+    return section == 0 ? 4 : (section == 1 ? 2 : 8);
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     return section == 0 ? @"雇佣参数" : (section == 1 ? @"雇佣好友名单（按选择顺序）" : @"庄园扩展子开关（V781，默认全开）");
@@ -9777,7 +9819,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
                 (unsigned long)mgr.manorHireFriendIds.count];
     }
     if (section == 2) {
-        return @"各子功能独立开关，关闭后对应入口不发任何 RPC；零食机保留饲料线与最早小时、小鸡睡眠时段均可单独调整。";
+        return @"各子功能独立开关，关闭后对应入口不发任何 RPC；零食机保留饲料线与最早小时可调。小鸡睡觉请见首页「小鸡睡觉」开关（20:00~次日07:59，V781 不再重复发包）。";
     }
     return nil;
 }
@@ -9842,16 +9884,13 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
             afStyleSwitch(sw);
             [sw addTarget:self action:@selector(toggleV781Switch687:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
-        } else if (indexPath.row == 7) {
+        } else if (indexPath.row == 6) {
             cell.textLabel.text = @"做面包保留饲料";
             cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld g（默认 1710）", (long)MAX((NSInteger)0, mgr.manorMakeSnackReserveFood)];
-        } else if (indexPath.row == 8) {
+        } else if (indexPath.row == 7) {
             cell.textLabel.text = @"做面包最早小时";
             NSInteger h687 = MAX((NSInteger)0, MIN((NSInteger)23, mgr.manorMakeSnackEarliestHour));
             cell.detailTextLabel.text = h687 == 0 ? @"0 点（不限）" : [NSString stringWithFormat:@"%ld 点", (long)h687];
-        } else {
-            cell.textLabel.text = @"小鸡睡眠开始时间";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%@ · 睡 %ld 分钟", mgr.manorSleepTime.length ? mgr.manorSleepTime : @"22:00", (long)MAX((NSInteger)60, mgr.manorSleepMinutes)];
         }
     }
     return cell;
@@ -9915,7 +9954,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
             [self presentViewController:alert animated:YES completion:nil];
         }
     } else {
-        if (indexPath.row == 7) {
+        if (indexPath.row == 6) {
             NSInteger cur = MAX((NSInteger)0, mgr.manorMakeSnackReserveFood);
             afPresentTextInput(self, @"做面包保留饲料", @"零食机做面包时保留的饲料下限（g），默认 1710，按「蚂蚁庄园设置」可调整。", [NSString stringWithFormat:@"%ld", (long)cur], @"例如 1710", ^(NSString *text) {
                 NSInteger val = text.integerValue;
@@ -9927,7 +9966,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
                 [self.tableView reloadData];
                 afShowToast([NSString stringWithFormat:@"保留饲料已设为 %ldg", (long)val]);
             });
-        } else if (indexPath.row == 8) {
+        } else if (indexPath.row == 7) {
             NSInteger cur = MAX((NSInteger)0, MIN((NSInteger)23, mgr.manorMakeSnackEarliestHour));
             afPresentTextInput(self, @"做面包最早小时", @"0 表示全天允许；设置为 8 则 8 点前不做零食机面包，避免过早消耗饲料。", [NSString stringWithFormat:@"%ld", (long)cur], @"0–23", ^(NSString *text) {
                 NSInteger val = text.integerValue;
@@ -9938,21 +9977,6 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
                 [mgr recordStage:[NSString stringWithFormat:@"蚂蚁庄园 · 做面包最早小时已设为 %ld 点", (long)val]];
                 [self.tableView reloadData];
                 afShowToast(val == 0 ? @"做面包时间已设为全天" : [NSString stringWithFormat:@"最早 %ld 点后做面包", (long)val]);
-            });
-        } else if (indexPath.row == 9) {
-            afPresentTextInput(self, @"小鸡睡眠开始时间", @"格式 HH:mm（默认 22:00），仅在该时间后 60 分钟窗口内探测入睡，按设定时长判断叫醒。", mgr.manorSleepTime.length ? mgr.manorSleepTime : @"22:00", @"例如 22:00", ^(NSString *text) {
-                NSString *trim = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-                NSArray *p = [trim componentsSeparatedByString:@":"];
-                if (p.count != 2 || [p[0] integerValue] < 0 || [p[0] integerValue] > 23 || [p[1] integerValue] < 0 || [p[1] integerValue] > 59) {
-                    afShowToast(@"时间格式应为 HH:mm，如 22:00");
-                    return;
-                }
-                mgr.manorSleepTime = trim;
-                [NSUserDefaults.standardUserDefaults setObject:trim forKey:@"manorSleepTime"];
-                [NSUserDefaults.standardUserDefaults synchronize];
-                [mgr recordStage:[NSString stringWithFormat:@"蚂蚁庄园 · 小鸡睡眠开始时间已设为 %@", trim]];
-                [self.tableView reloadData];
-                afShowToast([NSString stringWithFormat:@"睡眠开始时间已设为 %@", trim]);
             });
         }
     }
@@ -9972,7 +9996,6 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
     else if ([k687 isEqualToString:@"enableManorLeyuanGames"]) mgr.enableManorLeyuanGames = sender.on;
     else if ([k687 isEqualToString:@"enableManorLeyuanMall"]) mgr.enableManorLeyuanMall = sender.on;
     else if ([k687 isEqualToString:@"enableManorLeyuanOptional"]) mgr.enableManorLeyuanOptional = sender.on;
-    else if ([k687 isEqualToString:@"enableManorChickenSleep"]) mgr.enableManorChickenSleep = sender.on;
     [mgr recordStage:[NSString stringWithFormat:@"蚂蚁庄园 · %@已%@", titles687[sender.tag], sender.on ? @"开启" : @"关闭"]];
     afShowToast([NSString stringWithFormat:@"%@已%@", titles687[sender.tag], sender.on ? @"开启" : @"关闭"]);
 }
