@@ -12377,6 +12377,35 @@ static NSString *afV781InferTag681(NSString *respId, NSString *opType, NSDiction
     }
     return @"";
 }
+// v6.8.2: 单飞串行队列状态——一次只发一包，收到回包或 6s 超时后才推进下一包。
+//   回包归属靠「在途唯一 tag」，彻底绕开支付宝回包剥掉 respId/opType 导致并行无法配对的问题。
+static NSMutableArray<NSDictionary *> *sV781Queue682 = nil;
+static NSString *sV781InFlightTag682 = nil;
+static NSTimeInterval sV781InFlightAt682 = 0;
+static NSInteger sV781InFlightSeq682 = 0;   // 超时 token，防止旧超时误清新包
+static NSInteger sV781TotalSent682 = 0;     // 单轮发包计数，防异常死循环
+static void afV781ResetQueue682(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sV781Queue682 = [NSMutableArray array]; });
+    @synchronized(sV781Queue682) { [sV781Queue682 removeAllObjects]; }
+    sV781InFlightTag682 = nil;
+    sV781InFlightAt682 = 0;
+    sV781InFlightSeq682++;
+    sV781TotalSent682 = 0;
+}
+// 明显的其它链路回包特征——单飞归属时遇到这些一律放行，绝不误吞森林/领奖励/主庄园链回包
+static BOOL afV781LooksLikeOtherChain682(NSDictionary *rd) {
+    if (![rd isKindOfClass:NSDictionary.class]) return NO;
+    for (NSString *k in @[@"bubbles", @"wateringBubbles", @"friendRanking", @"totalDatas",
+                          @"taskInfoList", @"forestTasksNew", @"subFarmVO", @"farmVO",
+                          @"moleInfo", @"difficultyInfo", @"userEnergy", @"manureFactory",
+                          @"balloonCooper", @"signTaskInfo", @"helpFarmChannelConfig",
+                          @"antOceanTaskVOList", @"myFish", @"fishList", @"drawMachinePrize",
+                          @"animalBook", @"energyGram", @"combineHandlerVOMap"]) {
+        if (rd[k] != nil) return YES;
+    }
+    return NO;
+}
 // 交易/支付/充值类任务一律不做（对齐薛 afManorV781KeyIsTransaction）
 static BOOL afV781KeyIsTransaction680(NSString *s) {
     if (!s.length) return NO;
@@ -12465,6 +12494,75 @@ static NSString *afV781Esc680(NSString *s) {
     }
 }
 
+// v6.8.2: 入队（自动驱动单飞泵）。所有 V781 发包统一走这里，保证任意时刻最多一个在途包。
+- (void)afV781Enqueue682:(NSString *)op requestData:(NSString *)rd tag:(NSString *)tag {
+    if (!op.length || !tag.length) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sV781Queue682 = [NSMutableArray array]; });
+    @synchronized(sV781Queue682) {
+        if (sV781TotalSent682 + sV781Queue682.count >= 60) return; // 单轮上限保护
+        [sV781Queue682 addObject:@{@"op": op, @"rd": rd ?: @"", @"tag": tag}];
+    }
+    [self afV781Pump682];
+}
+
+// v6.8.2: 单飞泵——仅在无在途包时发队首一包，并挂 6s 超时兜底防卡死。
+- (void)afV781Pump682 {
+    if (!self.enableGlobalAutomation || !self.enableAutoManor || isManorRiskRestricted()) {
+        afV781ResetQueue682();
+        return;
+    }
+    if (![self afV781Bridge680]) return;
+    NSDictionary *item = nil;
+    @synchronized(sV781Queue682) {
+        if (sV781InFlightTag682.length) return; // 单飞：有在途包则不发下一个
+        if (!sV781Queue682.count) return;
+        item = sV781Queue682.firstObject;
+        [sV781Queue682 removeObjectAtIndex:0];
+        sV781TotalSent682++;
+    }
+    if (!item) return;
+    NSString *op = item[@"op"], *rd = item[@"rd"], *tag = item[@"tag"];
+    sV781InFlightTag682 = tag;
+    sV781InFlightAt682 = [[NSDate date] timeIntervalSince1970];
+    NSInteger seq = ++sV781InFlightSeq682;
+    [self afV781SendRPC680:op requestData:rd tag:tag];
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (seq != sV781InFlightSeq682 || ![sV781InFlightTag682 isEqualToString:tag]) return;
+        sV781InFlightTag682 = nil;
+        [ws recordStage:[NSString stringWithFormat:@"庄园V781：%@ 无有效回包（超时，继续下一项）", tag]];
+        [ws afV781Pump682];
+    });
+}
+
+// v6.8.2: 单飞回包归属——在途唯一 tag 即权威归属，不再依赖被剥空的 respId/opType。
+//   返回 YES 表示已认领并推进；返回 NO 表示放行给其它链路。
+- (BOOL)afV781OnResponse682:(NSDictionary *)resData respId:(NSString *)respId opType:(NSString *)opType {
+    NSDictionary *rd = [resData isKindOfClass:NSDictionary.class] ? resData : @{};
+    NSString *inflight = sV781InFlightTag682;
+    if (!inflight.length) return NO;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - sV781InFlightAt682 > 20.0) { sV781InFlightTag682 = nil; return NO; }
+    NSString *exact = afV781TagFromRespId680(respId);
+    if (exact.length) {
+        if (![exact isEqualToString:inflight]) return NO; // 精确 callbackId 与在途不符，放行
+    } else if (respId.length || opType.length) {
+        return NO; // 有明确非 v781 标识，放行给对应链路
+    } else if (afV781LooksLikeOtherChain682(rd)) {
+        return NO; // 带其它链路特征，放行
+    }
+    // 认领：先清在途（使旧超时 token 失效），再处理回包并推进下一包
+    sV781InFlightTag682 = nil;
+    sV781InFlightSeq682++;
+    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@）",
+        inflight, respId.length ? respId : @"空", opType.length ? opType : @"空"]];
+    NSString *synth = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", inflight];
+    [self afHandleManorV781Response680:rd respId:synth];
+    [self afV781Pump682];
+    return YES;
+}
+
 - (void)afV781Schedule680:(double)sec block:(dispatch_block_t)blk {
     if (!blk) return;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), blk);
@@ -12497,68 +12595,58 @@ static NSString *afV781Esc680(NSString *s) {
     if (![sV781SentDay680 isEqualToString:day]) {
         sV781SentDay680 = day;
         afV781ResetStages680();
+        // v6.8.2: 仅新的一天重置单飞队列，同日重入不打断正在跑的串行链
+        afV781ResetQueue682();
     }
+    // 单飞链仍在运行（有在途包或队列未空）时不重复入队，等当前链自然结束
+    if (sV781InFlightTag682.length || sV781Queue682.count) return;
     NSString *uid = [self afV781Uid680];
     NSString *rdEnter = [NSString stringWithFormat:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"userId\":\"%@\",\"version\":\"unknown\"}", afV781Esc680(uid)];
 
     // 1. 厨房垃圾 + 果园食材 + 每日食材（enterKitchen 探路，回包逐级推进）
     if (!afV781DoneToday680(@"kitchen_gc")) {
         afV781MarkDone680(@"kitchen_gc");
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.enterKitchen" requestData:rdEnter tag:@"kitchen_gc_enter"];
-        });
+        [self afV781Enqueue682:@"com.alipay.antfarm.enterKitchen" requestData:rdEnter tag:@"kitchen_gc_enter"];
     }
     // 2. 亲密家庭（签到/家庭任务/家庭奖励，回包逐级推进）
     if (!afV781DoneToday680(@"family")) {
         afV781MarkDone680(@"family");
-        [self afV781Schedule680:1.4 block:^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.enterFamily"
-                       requestData:@"{\"fromAnn\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}"
-                               tag:@"family_enter"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.antfarm.enterFamily"
+                   requestData:@"{\"fromAnn\":false,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}"
+                           tag:@"family_enter"];
     }
     // 3. AI 厨房做饭 + 做饭任务领奖（enterAiKitchen 回包推进）
     if (!afV781DoneToday680(@"kitchen_ai")) {
         afV781MarkDone680(@"kitchen_ai");
-        [self afV781Schedule680:2.6 block:^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.enterAiKitchen"
-                       requestData:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"aikitchen_daily\"}"
-                               tag:@"kitchen_enter"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.antfarm.enterAiKitchen"
+                   requestData:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"aikitchen_daily\"}"
+                           tag:@"kitchen_enter"];
     }
     // 4. 零食机做面包（enterKitchen 回包按保留饲料阈值决定是否 makeSnack）
     if (!afV781DoneToday680(@"make_snack")) {
         afV781MarkDone680(@"make_snack");
-        [self afV781Schedule680:3.8 block:^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.enterKitchen" requestData:rdEnter tag:@"make_snack_enter"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.antfarm.enterKitchen" requestData:rdEnter tag:@"make_snack_enter"];
     }
     // 5. 小鸡乐园改分（initFarmGame → recordFarmGame → 下一局）
     if (!afV781DoneToday680(@"leyuan_games")) {
         afV781MarkDone680(@"leyuan_games");
-        [self afV781Schedule680:5.0 block:^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.initFarmGame"
-                       requestData:@"{\"gameType\":\"flyGame\",\"requestType\":\"RPC\",\"sceneCode\":\"FLAYGAME\",\"source\":\"FARM_game_yundongfly\",\"toolTypes\":\"ACCELERATETOOL,SHARETOOL,NONE\",\"version\":\"1.8.2302070202.46\"}"
-                               tag:@"game_init"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.antfarm.initFarmGame"
+                   requestData:@"{\"gameType\":\"flyGame\",\"requestType\":\"RPC\",\"sceneCode\":\"FLAYGAME\",\"source\":\"FARM_game_yundongfly\",\"toolTypes\":\"ACCELERATETOOL,SHARETOOL,NONE\",\"version\":\"1.8.2302070202.46\"}"
+                           tag:@"game_init"];
     }
     // 6. 乐园集市（getMallHome → getMallItemDetail → buyMallItem，库存上限保护）
     if (!afV781DoneToday680(@"leyuan_mall")) {
         afV781MarkDone680(@"leyuan_mall");
-        [self afV781Schedule680:6.2 block:^{
-            [self afV781SendRPC680:@"com.alipay.charitygamecenter.getMallHome"
-                       requestData:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"pageSize\":20,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"startIndex\":0}"
-                               tag:@"mall_home"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.charitygamecenter.getMallHome"
+                   requestData:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"pageSize\":20,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"startIndex\":0}"
+                           tag:@"mall_home"];
     }
     // 7. 乐园限定活动（queryOptionalPlay → doFarmTask → finishTask → receiveTaskAwardantfarm）
     if (!afV781DoneToday680(@"leyuan_opt")) {
         afV781MarkDone680(@"leyuan_opt");
-        [self afV781Schedule680:7.4 block:^{
-            [self afV781SendRPC680:@"com.alipay.charitygamecenter.queryOptionalPlay"
-                       requestData:@"{\"bizType\":\"ANTFARM\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"initialized\":true,\"platform\":\"Ios\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_COMMON\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}"
-                               tag:@"opt_query"];
-        }];
+        [self afV781Enqueue682:@"com.alipay.charitygamecenter.queryOptionalPlay"
+                   requestData:@"{\"bizType\":\"ANTFARM\",\"commonDegradeFilterRequest\":{\"appMode\":\"normal\",\"deviceLevel\":\"high\",\"initialized\":true,\"platform\":\"Ios\",\"unityDeviceLevel\":\"high\"},\"playTypeList\":[\"TASK_TRIGGER\",\"TOP_UP_COUPON\"],\"recentAppRecordList\":[],\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_COMMON\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}"
+                           tag:@"opt_query"];
     }
 }
 
@@ -12574,7 +12662,7 @@ static NSString *afV781Esc680(NSString *s) {
     }
     if (afV781Int680(rd[@"garbageAmount"]) > 0) {
         if (afV781MarkStage680(@"kitchen_garbage")) {
-            [self afV781SendRPC680:@"com.alipay.antfarm.collectKitchenGarbage"
+            [self afV781Enqueue682:@"com.alipay.antfarm.collectKitchenGarbage"
                        requestData:@"{\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"VILLA\",\"version\":\"unknown\"}"
                                tag:@"kitchen_garbage"];
         }
@@ -12583,7 +12671,7 @@ static NSString *afV781Esc680(NSString *s) {
     NSString *fstat = afV781Str680(rd[@"foodStatus"]);
     if ([ofs isEqualToString:@"FINISHED"] && [fstat isEqualToString:@"collect"]) {
         if (afV781MarkStage680(@"kitchen_farm_food")) {
-            [self afV781SendRPC680:@"com.alipay.antorchard.farmFoodMaterialCollect"
+            [self afV781Enqueue682:@"com.alipay.antorchard.farmFoodMaterialCollect"
                        requestData:@"{\"foodStatus\":\"collect\",\"requestType\":\"RPC\",\"sceneCode\":\"ORCHARD\",\"source\":\"VILLA\",\"version\":\"unknown\"}"
                                tag:@"kitchen_farm_food"];
         }
@@ -12593,7 +12681,7 @@ static NSString *afV781Esc680(NSString *s) {
         if (amt <= 0) amt = 1;
         NSString *key = [NSString stringWithFormat:@"kitchen_daily_food_%ld", (long)amt];
         if (afV781MarkStage680(key)) {
-            [self afV781SendRPC680:@"com.alipay.antfarm.collectDailyFoodMaterial"
+            [self afV781Enqueue682:@"com.alipay.antfarm.collectDailyFoodMaterial"
                        requestData:[NSString stringWithFormat:@"{\"collectDailyFoodMaterialAmount\":%ld,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarmzuofanrw\",\"version\":\"unknown\"}", (long)amt]
                                tag:@"kitchen_daily_food"];
         }
@@ -12613,7 +12701,7 @@ static NSString *afV781Esc680(NSString *s) {
     if (count < 1) count = 1;
     if (count > 3) count = 3; // 单次最多 3 份，防饲料耗尽/风控
     if (!afV781MarkStage680(@"make_snack_do")) return;
-    [self afV781SendRPC680:@"com.alipay.antfarm.makeSnack"
+    [self afV781Enqueue682:@"com.alipay.antfarm.makeSnack"
                requestData:[NSString stringWithFormat:@"{\"costFood\":%ld,\"count\":%ld,\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"version\":\"1.8.2302070202.46\"}", (long)cost, (long)count]
                        tag:@"make_snack_do"];
 }
@@ -12642,13 +12730,13 @@ static NSString *afV781Esc680(NSString *s) {
 
 - (void)afV781SendFamilyTasks680 {
     if (!afV781MarkStage680(@"family_tasks")) return;
-    [self afV781SendRPC680:@"com.alipay.antfarm.listFarmTask"
+    [self afV781Enqueue682:@"com.alipay.antfarm.listFarmTask"
                requestData:@"{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"signSceneCode\":\"\",\"source\":\"H5\",\"taskSceneCode\":\"ANTFARM_FAMILY_TASK\",\"topTask\":\"\"}"
                        tag:@"family_tasks"];
 }
 - (void)afV781SendFamilyAwardList680 {
     if (!afV781MarkStage680(@"family_list")) return;
-    [self afV781SendRPC680:@"com.alipay.antfarm.familyAwardList"
+    [self afV781Enqueue682:@"com.alipay.antfarm.familyAwardList"
                requestData:@"{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}"
                        tag:@"family_list"];
 }
@@ -12656,7 +12744,7 @@ static NSString *afV781Esc680(NSString *s) {
     NSString *uid = [self afV781Uid680];
     if (!uid.length || !afV781MarkStage680(@"family_sync")) return;
     NSString *rd = [NSString stringWithFormat:@"{\"groupId\":\"%@\",\"operType\":\"INTIMACY_VALUE\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"syncUserIds\":[\"%@\"]}", afV781Esc680(groupId), afV781Esc680(uid)];
-    [self afV781SendRPC680:@"com.alipay.antfarm.syncFamilyStatus" requestData:rd tag:@"family_sync"];
+    [self afV781Enqueue682:@"com.alipay.antfarm.syncFamilyStatus" requestData:rd tag:@"family_sync"];
 }
 
 - (void)afV781HandleFamilyEnter680:(NSDictionary *)rd {
@@ -12664,7 +12752,7 @@ static NSString *afV781Esc680(NSString *s) {
     if (gid.length) [[NSUserDefaults standardUserDefaults] setObject:gid forKey:afStatsScopedKey(@"afV781FamilyGroupId")];
     if (afV781Bool680(rd[@"familySignTips"])) {
         if (afV781MarkStage680(@"family_sign")) {
-            [self afV781SendRPC680:@"com.alipay.antfarm.receiveFarmTaskAward"
+            [self afV781Enqueue682:@"com.alipay.antfarm.receiveFarmTaskAward"
                        requestData:@"{\"awardType\":\"FAMILY_INTIMACY\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskId\":\"FAMILY_SIGN_TASK\",\"taskSceneCode\":\"ANTFARM_FAMILY_TASK\"}"
                                tag:@"family_sign"];
         }
@@ -12703,11 +12791,11 @@ static NSString *afV781Esc680(NSString *s) {
         NSString *stageKey = [NSString stringWithFormat:@"family_task_%@_%@", tid, status];
         if (!afV781MarkStage680(stageKey)) { [self afV781Schedule680:0.5 block:step]; return; }
         if ([status isEqualToString:@"FINISHED"]) {
-            [self afV781SendRPC680:@"com.alipay.antfarm.receiveFarmTaskAward"
+            [self afV781Enqueue682:@"com.alipay.antfarm.receiveFarmTaskAward"
                        requestData:[NSString stringWithFormat:@"{\"awardType\":\"FAMILY_INTIMACY\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskId\":\"%@\",\"taskSceneCode\":\"ANTFARM_FAMILY_TASK\"}", afV781Esc680(tid)]
                                tag:@"family_award"];
         } else if ([status isEqualToString:@"TODO"] && bizKey.length) {
-            [self afV781SendRPC680:@"com.alipay.antfarm.doFarmTask"
+            [self afV781Enqueue682:@"com.alipay.antfarm.doFarmTask"
                        requestData:[NSString stringWithFormat:@"{\"bizKey\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskSceneCode\":\"ANTFARM_FAMILY_TASK\",\"version\":\"1.8.2302070202.46\"}", afV781Esc680(bizKey)]
                                tag:@"family_do"];
         }
@@ -12730,7 +12818,7 @@ static NSString *afV781Esc680(NSString *s) {
         NSString *rid = afV781Str680(rec[@"rightId"]);
         if (!rid.length) continue;
         if (!afV781MarkStage680([NSString stringWithFormat:@"family_right_%@", rid])) continue;
-        [self afV781SendRPC680:@"com.alipay.antfarm.receiveFamilyAward"
+        [self afV781Enqueue682:@"com.alipay.antfarm.receiveFamilyAward"
                    requestData:[NSString stringWithFormat:@"{\"requestType\":\"NORMAL\",\"rightId\":\"%@\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}", afV781Esc680(rid)]
                            tag:@"family_right"];
         break;
@@ -12760,14 +12848,14 @@ static NSString *afV781Esc680(NSString *s) {
     NSString *season = afV781Str680(state[@"seasonId"]);
     if (!afV781MarkStage680([NSString stringWithFormat:@"kitchen_cook_%ld_%@", (long)attempt, combo])) return;
     NSString *rd = [NSString stringWithFormat:@"{\"ingredientIds\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"seasonId\":\"%@\",\"source\":\"aikitchen_daily\"}", afV781Esc680(combo), afV781Esc680(season)];
-    [self afV781SendRPC680:@"com.alipay.antfarm.cookAiKitchen" requestData:rd tag:@"kitchen_cook"];
+    [self afV781Enqueue682:@"com.alipay.antfarm.cookAiKitchen" requestData:rd tag:@"kitchen_cook"];
     [[NSUserDefaults standardUserDefaults] setObject:@{@"ingredientList": state[@"ingredientList"] ?: @[], @"seasonId": season, @"attempt": @(attempt + 1)} forKey:afStatsScopedKey(@"afV781KitchenCookState")];
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
 - (void)afV781SendKitchenTasks680 {
     if (!afV781MarkStage680(@"kitchen_tasks")) return;
-    [self afV781SendRPC680:@"com.alipay.antfarm.listFarmTask"
+    [self afV781Enqueue682:@"com.alipay.antfarm.listFarmTask"
                requestData:@"{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_AI_KITCHEN_TASK\",\"signSceneCode\":\"\",\"source\":\"H5\",\"taskSceneCode\":\"ANTFARM_AI_KITCHEN_TASK\",\"topTask\":\"\"}"
                        tag:@"kitchen_tasks"];
 }
@@ -12809,12 +12897,12 @@ static NSString *afV781Esc680(NSString *s) {
             [self afV781Schedule680:0.5 block:step]; return;
         }
         if ([status isEqualToString:@"FINISHED"] && awardCnt > 0) {
-            [self afV781SendRPC680:@"com.alipay.antieptask.receiveTaskAwardantfarm"
+            [self afV781Enqueue682:@"com.alipay.antieptask.receiveTaskAwardantfarm"
                        requestData:[NSString stringWithFormat:@"{\"awardCountForReceive\":%ld,\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM_AI_KITCHEN_TASK\",\"source\":\"antfarm\",\"taskType\":\"%@\"}", (long)awardCnt, afV781Esc680(tid)]
                                tag:@"kitchen_award"];
         } else if ([status isEqualToString:@"TODO"] && ([title containsString:@"kitchen_pseudo"] || bizKey.length)) {
             NSString *bKey = bizKey.length ? bizKey : tid;
-            [self afV781SendRPC680:@"com.alipay.antieptask.finishTaskantfarm"
+            [self afV781Enqueue682:@"com.alipay.antieptask.finishTaskantfarm"
                        requestData:[NSString stringWithFormat:@"{\"bizKey\":\"%@\",\"outBizNo\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM_AI_KITCHEN_TASK\",\"source\":\"aikitchen_daily\",\"taskSceneCode\":\"ANTFARM_AI_KITCHEN_TASK\",\"taskType\":\"%@\",\"userId\":\"%@\"}", afV781Esc680(bKey), afV781Esc680(tid), afV781Esc680(tid), afV781Esc680(uid)]
                                tag:@"kitchen_fin"];
         }
@@ -12844,7 +12932,7 @@ static NSString *afV781Esc680(NSString *s) {
     if (score <= 0) score = 100;
     NSString *r = [NSString stringWithFormat:@"{\"foodCount\":%ld,\"gameType\":\"flyGame\",\"md5\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"score\":%ld,\"source\":\"H5\",\"toolTypes\":\"STEALTOOL,ACCELERATETOOL,SHARETOOL\",\"uuid\":\"%@\",\"version\":\"1.8.2302070202.46\"}",
                    (long)food, afV781Esc680(md5), (long)score, afV781Esc680(uuid)];
-    [self afV781SendRPC680:@"com.alipay.antfarm.recordFarmGame" requestData:r tag:@"game_record"];
+    [self afV781Enqueue682:@"com.alipay.antfarm.recordFarmGame" requestData:r tag:@"game_record"];
 }
 
 - (void)afV781HandleGameRecord680:(NSDictionary *)rd {
@@ -12856,7 +12944,7 @@ static NSString *afV781Esc680(NSString *s) {
     [self recordStage:[NSString stringWithFormat:@"庄园V781：乐园改分第 %ld 局上报%@（剩余 %ld 局）", (long)played, afV781IsSuccess680(rd) ? @"成功" : @"未成功", (long)remain]];
     if (remain > 0 && played < 3) {
         [self afV781Schedule680:1.5 block:^{
-            [self afV781SendRPC680:@"com.alipay.antfarm.initFarmGame"
+            [self afV781Enqueue682:@"com.alipay.antfarm.initFarmGame"
                        requestData:@"{\"gameType\":\"flyGame\",\"requestType\":\"RPC\",\"sceneCode\":\"FLAYGAME\",\"source\":\"FARM_game_yundongfly\",\"toolTypes\":\"ACCELERATETOOL,SHARETOOL,NONE\",\"version\":\"1.8.2302070202.46\"}"
                                tag:@"game_init"];
         }];
@@ -12877,7 +12965,7 @@ static NSString *afV781Esc680(NSString *s) {
         [self afV781Schedule680:0.4 block:^{ [self afV781TryNextMallSpu680]; }];
         return;
     }
-    [self afV781SendRPC680:@"com.alipay.charitygamecenter.getMallItemDetail"
+    [self afV781Enqueue682:@"com.alipay.charitygamecenter.getMallItemDetail"
                requestData:[NSString stringWithFormat:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"itemId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\"}", afV781Esc680(spu)]
                        tag:@"mall_detail"];
 }
@@ -12934,7 +13022,7 @@ static NSString *afV781Esc680(NSString *s) {
         NSString *stageKey = [NSString stringWithFormat:@"mall_buy_%@_%@", curSpu, sku];
         if (!afV781MarkStage680(stageKey)) continue;
         NSString *r = [NSString stringWithFormat:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"ignoreHoldLimit\":true,\"itemId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"subItemId\":\"%@\"}", afV781Esc680(curSpu), afV781Esc680(sku)];
-        [self afV781SendRPC680:@"com.alipay.charitygamecenter.buyMallItem" requestData:r tag:@"mall_buy"];
+        [self afV781Enqueue682:@"com.alipay.charitygamecenter.buyMallItem" requestData:r tag:@"mall_buy"];
         [self recordStage:[NSString stringWithFormat:@"庄园V781：乐园集市兑换饲料 %ldg（%@）", (long)grams, skuName]];
         bought = YES;
         break;
@@ -12975,7 +13063,7 @@ static NSString *afV781Esc680(NSString *s) {
         if (!key.length) { [self afV781Schedule680:0.3 block:step]; return; }
         if ([status isEqualToString:@"FINISHED"] && award > got) {
             if (afV781MarkStage680([NSString stringWithFormat:@"opt_award_%@", key])) {
-                [self afV781SendRPC680:@"com.alipay.antieptask.receiveTaskAwardantfarm"
+                [self afV781Enqueue682:@"com.alipay.antieptask.receiveTaskAwardantfarm"
                            requestData:[NSString stringWithFormat:@"{\"awardCountForReceive\":%ld,\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarm\",\"taskType\":\"%@\"}", (long)(award - got), afV781Esc680(key)]
                                    tag:@"opt_award"];
             }
@@ -12983,15 +13071,15 @@ static NSString *afV781Esc680(NSString *s) {
             if (afV781MarkStage680([NSString stringWithFormat:@"opt_try_%@", key])) {
                 // 伪完成 → finishTask → 领奖链
                 NSString *pseudoRd = [NSString stringWithFormat:@"{\"bizKey\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskSceneCode\":\"ANTFARM\",\"taskType\":\"opt_pseudo_%@\",\"version\":\"1.8.2302070202.46\"}", afV781Esc680(key), afV781Esc680(key)];
-                [self afV781SendRPC680:@"com.alipay.antfarm.doFarmTask" requestData:pseudoRd tag:@"opt_pseudo"];
+                [self afV781Enqueue682:@"com.alipay.antfarm.doFarmTask" requestData:pseudoRd tag:@"opt_pseudo"];
                 NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
                 NSString *outBiz = [NSString stringWithFormat:@"%@_%@_%@", uid.length ? uid : @"antfarm", ts, [AntForestManager getNumberRandom:8]];
                 NSString *finRd = [NSString stringWithFormat:@"{\"outBizNo\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"%@\",\"source\":\"ADBASICLIB\",\"taskType\":\"%@\"}", afV781Esc680(outBiz), afV781Esc680(scene.length ? scene : @"ANTFARM"), afV781Esc680(key)];
                 [self afV781Schedule680:0.9 block:^{
-                    [self afV781SendRPC680:@"com.alipay.antiep.finishTask" requestData:finRd tag:@"opt_finish"];
+                    [self afV781Enqueue682:@"com.alipay.antiep.finishTask" requestData:finRd tag:@"opt_finish"];
                 }];
                 [self afV781Schedule680:1.8 block:^{
-                    [self afV781SendRPC680:@"com.alipay.antieptask.receiveTaskAwardantfarm"
+                    [self afV781Enqueue682:@"com.alipay.antieptask.receiveTaskAwardantfarm"
                                requestData:[NSString stringWithFormat:@"{\"awardCountForReceive\":1,\"ignoreLimit\":true,\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"source\":\"antfarm\",\"taskType\":\"%@\"}", afV781Esc680(key)]
                                        tag:@"opt_award"];
                 }];
@@ -13133,25 +13221,10 @@ static NSString *afV781Esc680(NSString *s) {
             return;
         }
         
-        // v6.8.1: 庄园 V781 完整扩展状态机回包路由（三层特征推断：callbackId → opType → 回包字段）
-        NSString *v781OpType681 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
-        NSString *v781Tag681 = afV781InferTag681(manorRespId, v781OpType681, resData);
-        if (v781Tag681.length) {
-            // v6.8.1: 回包诊断日志（按 tag 60 秒节流）
-            static NSMutableDictionary<NSString *, NSNumber *> *sV781RespLogAt681 = nil;
-            static dispatch_once_t onceV781Resp681;
-            dispatch_once(&onceV781Resp681, ^{ sV781RespLogAt681 = [NSMutableDictionary dictionary]; });
-            NSTimeInterval nowV781Resp681 = [[NSDate date] timeIntervalSince1970];
-            @synchronized(sV781RespLogAt681) {
-                NSNumber *lastR = sV781RespLogAt681[v781Tag681];
-                if (!lastR || nowV781Resp681 - [lastR doubleValue] > 60.0) {
-                    sV781RespLogAt681[v781Tag681] = @(nowV781Resp681);
-                    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@）",
-                        v781Tag681, manorRespId.length ? manorRespId : @"空", v781OpType681.length ? v781OpType681 : @"空"]];
-                }
-            }
-            NSString *v781SyntheticRid681 = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", v781Tag681];
-            [self afHandleManorV781Response680:resData respId:v781SyntheticRid681];
+        // v6.8.2: 庄园 V781 单飞串行回包路由（在途唯一 tag 归属，绕开被剥空的 respId/opType）
+        NSString *v781OpType682 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
+        if (sV781InFlightTag682.length &&
+            [self afV781OnResponse682:resData respId:manorRespId opType:v781OpType682]) {
             return;
         }
 
@@ -18582,11 +18655,12 @@ static NSString *sAFLogLoadedScope6545 = nil;
             NSString *respId = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
             BOOL isOurSilentRpc = [respId containsString:@"af_silent_"];
             BOOL isOurSilentRank = [respId containsString:@"af_silent_rank_"];
-            // v6.8.1: V781 回包识别——阻止 callbackId/opType 被剥的 V781 回包被森林/领奖励链截胡，
-            //   放行到 handleManorResponse: 走三层特征路由（仍经过原有风控熔断检测）
+            // v6.8.2: V781 单飞在途回包识别——阻止 callbackId/opType 被剥的回包被森林/领奖励链截胡，
+            //   放行到 handleManorResponse: 走「在途唯一 tag」归属（仍经过原有风控熔断检测）
             BOOL isV781Resp681 = NO;
-            if (self.enableGlobalAutomation && self.enableAutoManor &&
-                ([respId containsString:@"rpc_manor_v781_"] || afV781InferTag681(respId, opType, resData).length > 0)) {
+            if (self.enableGlobalAutomation && self.enableAutoManor && sV781InFlightTag682.length &&
+                ([respId containsString:@"rpc_manor_v781_"] ||
+                 (!respId.length && !opType.length && !afV781LooksLikeOtherChain682(resData)))) {
                 isV781Resp681 = YES;
             }
             
@@ -21616,7 +21690,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.1"
+#define AF_PLUGIN_VERSION @"6.8.2"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
