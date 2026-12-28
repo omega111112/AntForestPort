@@ -1015,6 +1015,8 @@ static BOOL sManorLastChickenSleeping = NO;
 static NSTimeInterval sManorLastFeedAttemptAt = 0;
 static NSTimeInterval sManorFeedPendingAt = 0;
 static NSTimeInterval sManorFeedBackoffUntil = 0;
+// v6.9.4: 庄园任务领奖专用回包识别（对齐 sManorFeedPendingAt 风格，修 1 次领奖刷 10 条成功）
+static NSTimeInterval sManorAwardPendingAt694 = 0;
 
 static NSTimeInterval getManorRiskCooldownUntil(void) {
     if (sManorRiskCooldownUntil <= 0) {
@@ -2896,90 +2898,6 @@ static inline BOOL isStrictPkOperationName(NSString *opType) {
         return YES;
     }
     return NO;
-}
-
-// ===== v6.8.9 PK 赛真实队伍名单采集（对齐 5.x 原版 v3.2.51/v4.8.62 AF_PK_FRIENDS_KEY）=====
-// 原版从 PK 赛回包的 10 个榜/头像字段提取 uid，剔除自己，同周累积合并（周一 06:00 换周）、
-// 封顶 100 人；v6.8.9 补齐这套真实数据源，并按账号 UID 隔离，供好友榜/森友榜分榜判据使用。
-// 仅在 isPkOrPvp 已达的回包分支调用，绝不污染 friendsRank / friendsName / 总榜缓存。
-static NSString *afPkWeekKey689(NSDate *date) {
-    NSCalendar *cal = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
-    cal.firstWeekday = 2; // 周一为一周起始
-    cal.timeZone = NSTimeZone.localTimeZone;
-    NSDate *adjusted = [date dateByAddingTimeInterval:-6 * 3600]; // 周一 00:00-06:00 仍算上一周
-    NSDateComponents *comp = [cal components:(NSCalendarUnitYearForWeekOfYear | NSCalendarUnitWeekOfYear) fromDate:adjusted];
-    return [NSString stringWithFormat:@"%ld-%ld", (long)comp.yearForWeekOfYear, (long)comp.weekOfYear];
-}
-
-- (void)afCapturePkTeamIds689FromResponse:(NSDictionary *)resData raw:(NSDictionary *)raw opType:(NSString *)opType {
-    // v6.9.1 真机取证修复：v6.8.9/v6.9.0 把捕获挂在宽泛的 isPkOrPvp 分支上，且采集了
-    //   好友排行榜字段（支付宝好友排行，并非 PK 队伍），导致 collectEnergy / queryEnergyRanking /
-    //   queryFriendHomePage / listTaskopengreen 等普通好友链路全被当成「PK 队伍名单」灌入，
-    //   真机日志出现「本周100位」且把「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友判进森友榜。
-    //   硬闸：只认严格 PK 赛 opType（排除 filluserrobflag 好友保护扫描），且绝不采 friendRanking。
-    if (!isStrictPkOperationName(opType)) return;
-    NSString *opLower691 = [opType lowercaseString];
-    if ([opLower691 containsString:@"filluserrobflag"]) return;
-    NSDictionary *ext = [resData[@"extendInfo"] isKindOfClass:NSDictionary.class] ? resData[@"extendInfo"] : nil;
-    NSDictionary *rawExt = [raw[@"extendInfo"] isKindOfClass:NSDictionary.class] ? raw[@"extendInfo"] : nil;
-    NSArray *pkArrays = @[
-        resData[@"pkRanking"] ?: (raw[@"pkRanking"] ?: [NSNull null]),
-        resData[@"pkRankList"] ?: (raw[@"pkRankList"] ?: [NSNull null]),
-        resData[@"pkDatas"] ?: (raw[@"pkDatas"] ?: [NSNull null]),
-        resData[@"energyChallengeRank"] ?: (raw[@"energyChallengeRank"] ?: [NSNull null]),
-        resData[@"challengeRank"] ?: (raw[@"challengeRank"] ?: [NSNull null]),
-        resData[@"rankHeadPortraitVOS"] ?: (raw[@"rankHeadPortraitVOS"] ?: [NSNull null]),
-        ext[@"rankHeadPortraitVOS"] ?: (rawExt[@"rankHeadPortraitVOS"] ?: [NSNull null]),
-        resData[@"currentSeasonInfo"] ?: (raw[@"currentSeasonInfo"] ?: [NSNull null]),
-        resData[@"seasonInfo"] ?: (raw[@"seasonInfo"] ?: [NSNull null])
-    ];
-    NSMutableArray *pkIds = [NSMutableArray array];
-    NSMutableSet *pkSeen = [NSMutableSet set];
-    NSMutableSet *friendSet690 = [self afPkAlipayFriendSet690]; // v6.9.0: 源头剔除支付宝好友
-    NSString *selfUid = self.myUserId.length ? self.myUserId : ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
-    for (id arrObj in pkArrays) {
-        if (![arrObj isKindOfClass:NSArray.class]) continue;
-        for (id item in (NSArray *)arrObj) {
-            if (![item isKindOfClass:NSDictionary.class]) continue;
-            NSString *uid = [AntForestManager extractUserIdFromDictionary:item];
-            if (!uid.length || [uid isEqualToString:selfUid]) continue; // 自己不是队友
-            if ([friendSet690 containsObject:uid]) continue; // v6.9.0: 支付宝好友绝不进 PK 队伍名单
-            if ([pkSeen containsObject:uid]) continue;
-            [pkSeen addObject:uid];
-            [pkIds addObject:uid];
-        }
-    }
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    // v6.9.1: 换新键作废被普通好友回包污染的旧名单，无需一次性迁移标记，装上即清净重抓。
-    NSString *idKey = afStatsScopedKey(@"afPkRankFriendIds691");
-    NSString *weekKey = afStatsScopedKey(@"afPkRankFriendWeek691");
-    NSString *curWeek = afPkWeekKey689(NSDate.date);
-    NSMutableArray *merged = [NSMutableArray array];
-    NSMutableSet *mSeen = [NSMutableSet set];
-    if ([[d stringForKey:weekKey] isEqualToString:curWeek]) {
-        for (NSString *oldId in ([d arrayForKey:idKey] ?: @[])) {
-            if ([oldId isKindOfClass:NSString.class] && oldId.length && ![mSeen containsObject:oldId] && ![friendSet690 containsObject:oldId]) {
-                [mSeen addObject:oldId];
-                [merged addObject:oldId];
-            }
-        }
-    }
-    NSUInteger added = 0;
-    for (NSString *newId in pkIds) {
-        if (![mSeen containsObject:newId]) {
-            [mSeen addObject:newId];
-            [merged addObject:newId];
-            added++;
-        }
-    }
-    if (merged.count > 100) [merged removeObjectsInRange:NSMakeRange(100, merged.count - 100)]; // 原版封顶100人
-    [d setObject:merged forKey:idKey];
-    [d setObject:curWeek forKey:weekKey];
-    // v6.9.0: 捕获名单后即时触发归位，无需再手动点开榜单；归位函数自身仅在两榜实际变化时打日志。
-    [self afMigratePkRankToFriendRank615];
-    if (added > 0) {
-        [self recordStage:[NSString stringWithFormat:@"PK队伍名单捕获 · 本周 %lu 位（新增 %lu，opType=%@）", (unsigned long)merged.count, (unsigned long)added, opType.length ? opType : @"未知"]];
-    }
 }
 
 //随机一个有能量的好友
@@ -11159,7 +11077,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
     NSString *randNum = [AntForestManager getNumberRandom:15];
     NSString *url = (bridge == self.manorBridge && self.manorH5Url.length) ? self.manorH5Url : ([self effectiveUrlForBridge:bridge] ?: @"https://render.alipay.com/p/yuyan/180020010001247580/home.html");
-    NSString *claimArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.receiveFarmTaskAward\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskId\":\"%@\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", taskId, timeStamp, randNum];
+    NSString *claimArg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antfarm.receiveFarmTaskAward\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"taskId\":\"%@\",\"version\":\"1.8.2302070202.46\"}],\"getResponse\":true},\"callbackId\":\"rpc_manor_award_%@.%@\"}]", taskId, timeStamp, randNum];
+    sManorAwardPendingAt694 = now; // v6.9.4: 精确时间窗，仅认领本次领奖回包
     [self safeFlushBridge:bridge message:claimArg url:url];
     [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：已提交领取“%@”（饲料奖励）...", title ?: taskId]];
 }
@@ -11415,8 +11334,34 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     return nil;
 }
 
+// v6.9.4: 幂等迁移 v6.5.8 之前遗留的无 UID 后缀旧键到当前账号作用域（对齐薛 815 afMigrateUnscopedKeysIfNeeded）。
+//   只在 setMyUserId 拿到有效 UID 后调用；不覆盖当前账号已有 scoped 值，迁完即删旧键，零旧键时零开销；
+//   严格排除两榜/权威好友集合/PK 名单键，绝不把别的号的错位统计带进刚定型的好友榜/森友榜。
+- (void)afMigrateUnscopedKeysIfNeeded694 {
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSArray *whitelist = @[@"cachedFriendsRank", @"friendsName", @"manorHireFriendIds",
+                           @"todayCollectedEnergy", @"totalCollectedEnergy", @"oceanCleanedFriendsToday",
+                           @"autoReviveCount", @"waterDailyCounts", @"lastManorSignDate", @"manorRiskCooldownUntil"];
+    NSInteger migrated = 0;
+    for (NSString *base in whitelist) {
+        id oldVal = [d objectForKey:base];
+        if (!oldVal) continue;
+        NSString *scoped = afStatsScopedKey(base);
+        if ([d objectForKey:scoped] == nil) {
+            [d setObject:oldVal forKey:scoped];
+            migrated++;
+        }
+        [d removeObjectForKey:base]; // 无条件删旧键：幂等且杜绝跨号串数据
+    }
+    if (migrated > 0) {
+        [self recordStage:[NSString stringWithFormat:@"旧键迁移 · 已并入当前账号 %ld 项", (long)migrated]];
+    }
+}
+
 - (void)setMyUserId:(NSString *)myUserId {
     if (![myUserId isKindOfClass:NSString.class] || !myUserId.length) return;
+    // v6.9.4: 首次设号与切号都幂等迁移遗留无作用域键（只迁不覆盖、迁完删旧键）
+    [self afMigrateUnscopedKeysIfNeeded694];
     NSString *oldUid = [self myUserId];
     BOOL changed = oldUid.length && ![oldUid isEqualToString:myUserId];
     if (changed) {
@@ -12385,10 +12330,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch693 = @"693";
+static NSString *const afV781Epoch694 = @"694";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch693, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch694, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12848,38 +12793,6 @@ static NSString *afV781Esc680(NSString *s) {
     afV781CountResponse687(payloadKeys.count > 0);
     [self afV781BumpStat687:@"recv"];
     if (payloadKeys.count == 0) [self afV781BumpStat687:@"empty"];
-    // v6.8.3: 当日首条回包打印一次原始结构样本，下轮真机日志即可定位业务字段所在层
-    static NSString *sV781StructDay683 = nil;
-    if (![sV781StructDay683 isEqualToString:getCurrentDateString()]) {
-        sV781StructDay683 = getCurrentDateString();
-        NSArray *topKeys = [[raw allKeys] sortedArrayUsingSelector:@selector(compare:)];
-        id rv = raw[@"resData"];
-        NSString *resType = rv ? NSStringFromClass([rv class]) : @"无";
-        NSString *desc = [payload description] ?: @"";
-        NSString *sample = desc.length > 220 ? [desc substringToIndex:220] : desc;
-        [self recordStage:[NSString stringWithFormat:@"庄园V781：回包结构样本（顶层键=%@；resData类型=%@；载荷键=%@；样本=%@）",
-            [topKeys componentsJoinedByString:@","], resType,
-            [payloadKeys componentsJoinedByString:@","], sample]];
-    }
-    // v6.8.5: 关键分支当日各打印一次载荷样本，定位集市不兑/厨房评分0/限定领奖的确切字段
-    if ([inflight isEqualToString:@"mall_detail"] || [inflight isEqualToString:@"kitchen_cook"] ||
-        [inflight isEqualToString:@"opt_award"] || [inflight isEqualToString:@"kitchen_enter"]) {
-        static NSMutableSet<NSString *> *sV781StructTags685 = nil;
-        static NSString *sV781StructTagDay685 = nil;
-        static dispatch_once_t onceTag;
-        dispatch_once(&onceTag, ^{ sV781StructTags685 = [NSMutableSet set]; });
-        if (![sV781StructTagDay685 isEqualToString:getCurrentDateString()]) {
-            sV781StructTagDay685 = getCurrentDateString();
-            [sV781StructTags685 removeAllObjects];
-        }
-        if (![sV781StructTags685 containsObject:inflight]) {
-            [sV781StructTags685 addObject:inflight];
-            NSString *d685 = [payload description] ?: @"";
-            NSString *s685 = d685.length > 200 ? [d685 substringToIndex:200] : d685;
-            [self recordStage:[NSString stringWithFormat:@"庄园V781：回包样本 %@（载荷键=%@；样本=%@）",
-                inflight, [payloadKeys componentsJoinedByString:@","], s685]];
-        }
-    }
     NSString *synth = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", inflight];
     [self afHandleManorV781Response680:payload respId:synth];
     [self afV781Pump682];
@@ -12955,7 +12868,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch693,
+            afV781Epoch694,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -14554,20 +14467,34 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         }
         
         // E. 领饲料奖励回包处理 (receiveFarmTaskAward)
+        // v6.9.4: 真机取证「让小鸡去睡觉」1 次领奖却刷 10 条「成功领取饲料奖励」，
+        //   根因是 opType 回退到 lastRpcOperationType 且仅凭 memo=SUCCESS 判定，
+        //   把后续普通庄园回包全误算成领奖成功。改为：服务端 haveAddFoodStock>0 为权威入账；
+        //   无该字段时只认本次领奖专用 callbackId 或 8 秒在途时间窗，且一次性消费在途标记。
         NSString *opType = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: (self.lastRpcOperationType ?: @""))];
-        if (resData[@"haveAddFoodStock"] || [opType containsString:@"receiveFarmTaskAward"]) {
-            NSInteger addFood = [resData[@"haveAddFoodStock"] integerValue];
+        NSInteger addFood = [resData[@"haveAddFoodStock"] integerValue];
+        NSTimeInterval nowAwardResp = [[NSDate date] timeIntervalSince1970];
+        BOOL isAwardCallback694 = [manorRespId hasPrefix:@"rpc_manor_award_"];
+        BOOL isPendingAwardResp694 = (sManorAwardPendingAt694 > 0 && (nowAwardResp - sManorAwardPendingAt694 < 8.0) &&
+                                      !subFarm && !farmVO && !ownAnimal && !taskList.count && !signDict && !manorRanking);
+        BOOL isAwardSucceeded694 = (addFood > 0) || isAwardCallback694 ||
+            (isPendingAwardResp694 && ([opType containsString:@"receiveFarmTaskAward"] ||
+                                       [resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] ||
+                                       [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"]));
+        if (isAwardSucceeded694) {
             NSInteger curFood = [resData[@"foodStock"] integerValue];
             if (addFood > 0) {
                 if (curFood > 0) self.lastManorFoodStock = curFood;
                 [self recordStage:[NSString stringWithFormat:@"蚂蚁庄园：成功领取饲料 +%ldg（背包存量 %ldg）", (long)addFood, (long)(curFood > 0 ? curFood : self.lastManorFoodStock)]];
                 // v6.5.19: 领粮入账后回补一次投喂检查（复用 Step3 判据，不放宽风控）。
                 [self afRefillFeedAfterStockUp6519];
-            } else if ([resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"]) {
+            } else if ([resData[@"memo"] isEqualToString:@"SUCCESS"] || [dict[@"memo"] isEqualToString:@"SUCCESS"] ||
+                       [resData[@"resultCode"] isEqualToString:@"100"] || [dict[@"resultCode"] isEqualToString:@"100"]) {
                 if (curFood > 0) self.lastManorFoodStock = curFood;
                 [self recordStage:@"蚂蚁庄园：成功领取饲料奖励"];
                 [self afRefillFeedAfterStockUp6519];
             }
+            sManorAwardPendingAt694 = 0; // 一次性消费，杜绝同批后续回包重复记成功
         }
         
         // G. 投喂小鸡回包处理 (feedAnimal)（v6.5.52 移植 v3.3.3：专用 callbackId + 时间窗精确识别，拒收退避 15 分钟防死刷）
@@ -18692,15 +18619,36 @@ static NSString *sAFLogLoadedScope6545 = nil;
 }
 
 // 每 10 分钟或收到内存警告时整理一次：落盘日志、清理过大的临时缓存
+// v6.9.4: 内存警告做真正降载（日志 5 分钟节流 + 内存态裁剪、临时缓存无条件清、URLCache 清），
+//   彻底解决真机半小时 ≥8 次警告刷屏与缓存不降的问题；纯内存/日志层，
+//   不改动任何发包判据/门禁/风控/入账口径。
 - (void)performMaintenance:(BOOL)force {
     @try {
-        if (sAFLogDirty) [self flushLogToFileNow];
-        @synchronized (self) {
-            if (recordedCollectedBubbles.count > 300) [recordedCollectedBubbles removeAllObjects];
-            if (pendingCollectBubbles.count > 200) [pendingCollectBubbles removeAllObjects];
-            if (lastAnimalCollectAttemptTimes.count > 200) [lastAnimalCollectAttemptTimes removeAllObjects];
+        static NSTimeInterval sLastMemWarnLogAt694 = 0;
+        if (force) {
+            NSTimeInterval now694 = [[NSDate date] timeIntervalSince1970];
+            BOOL shouldLog694 = (now694 - sLastMemWarnLogAt694 >= 300.0); // 首次必打，之后 5 分钟最多 1 条
+            if (shouldLog694) sLastMemWarnLogAt694 = now694;
+            @synchronized (self) {
+                [recordedCollectedBubbles removeAllObjects];
+                [pendingCollectBubbles removeAllObjects];
+                [lastAnimalCollectAttemptTimes removeAllObjects];
+                NSMutableArray *arrLog694 = [self logRecord];
+                if (arrLog694.count > 120) {
+                    [arrLog694 removeObjectsInRange:NSMakeRange(0, arrLog694.count - 120)];
+                }
+            }
+            [[NSURLCache sharedURLCache] removeAllCachedResponses];
+            if (shouldLog694) [self recordStage:@"系统 · 收到内存警告，已整理缓存，收取功能继续运行"];
         }
-        if (force) [self recordStage:@"系统 · 收到内存警告，已整理缓存，收取功能继续运行"];
+        if (sAFLogDirty) [self flushLogToFileNow];
+        if (!force) {
+            @synchronized (self) {
+                if (recordedCollectedBubbles.count > 300) [recordedCollectedBubbles removeAllObjects];
+                if (pendingCollectBubbles.count > 200) [pendingCollectBubbles removeAllObjects];
+                if (lastAnimalCollectAttemptTimes.count > 200) [lastAnimalCollectAttemptTimes removeAllObjects];
+            }
+        }
     } @catch (NSException *e) {}
 }
 
@@ -19403,8 +19351,8 @@ static NSString *sAFLogLoadedScope6545 = nil;
                 }
             }
             if (isPkOrPvp) {
-                // v6.8.9: 在 PK 隔离 return 之前只读捕获真实队伍名单（不触发任何自动化/发包/视图侧链）
-                [self afCapturePkTeamIds689FromResponse:resData raw:dict opType:opType];
+                // v6.9.4: 已删除 v6.8.9/v6.9.1 的 PK 队伍名单采集（分榜判据 v6.9.3 起只用通讯录权威集合，
+                //   该采集已完全不参与判据，属于移植成功后残留的检测代码），PK 前端交互隔离逻辑保持原样。
                 NSTimeInterval nowPk = [[NSDate date] timeIntervalSince1970];
                 BOOL isOurBackgroundPvpOrRobFlag = (nowPk - sPvpRewardCheckPendingAt < 12.0 && (resData[@"currentEnergyPvpBattleRecord"] != nil || resData[@"energyPvpInfo"] != nil || resData[@"receivedRewards"] != nil || resData[@"waitToReceiveRewardCount"] != nil)) ||
                                                    (nowPk - sReviveRobFlagScanActiveAt < 20.0 && [opTypeLower containsString:@"filluserrobflag"]);
@@ -22346,7 +22294,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.3"
+#define AF_PLUGIN_VERSION @"6.9.4"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

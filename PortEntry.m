@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.3"
+#define AF_VERSION_TAG  @"v6.9.4"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5146,6 +5146,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【最优收尾：删残留检测+修小鸡睡觉领奖误报+内存真降载+旧键迁移】v6.9.4：①删除移植成功后已无用的检测代码：V781载荷结构/关键分支样本探测日志(v6.8.3/v6.8.5临时诊断，曾单轮刷3大段字典撑爆日志)、PK队伍名单采集afCapturePkTeamIds689FromResponse及周键(v6.9.3判据已只用friendsRank.allKeys∪afRealAlipayFriendUids，采集零参与)，严格PK opType硬闸保留供前端PK交互隔离；②修真机「让小鸡去睡觉」1次领奖却刷10条成功领取饲料奖励：领奖发包改专用callbackId rpc_manor_award_+8秒在途一次性消费，仅haveAddFoodStock>0或确认为领奖回包才记成功与回补投喂，不再把后续memo=SUCCESS普通回包误算领奖；③内存警告真降载：5分钟日志节流、临时缓存无条件清、日志内存态裁至最近120条、清URLCache，零发包判据/门禁/风控/入账改动；④补v6.5.8之前无UID后缀旧键幂等迁移afMigrateUnscopedKeysIfNeeded694（首次设号/切号执行，只迁不覆盖、迁完删旧键，白名单严格排除两榜与afRealAlipayFriendUids/PK名单，绝不串号）；⑤每日日常轮次上限核对：v6已有首轮1+补漏≤2+静默侦察≤2=5轮/天，与薛815默认5等价，不重复叠加；V781代次升694。",
                 @"【回归5.x原版成功判据：通讯录权威集合+显示缓存剔除】v6.9.3：真机v6.9.2好友榜仍45人，根因是v6移植时漏掉5.x原版v4.8.57/v4.8.62已验证成功的两块核心——①afRealAlipayFriendUids（只由contactsDicArray支付宝通讯录写入，气泡/复活/榜单回包绝不碰）；②判据从friendsName显示缓存（气泡回包19900/总榜20359都会写入随机森友昵称）与waterFriendIds/energyRainGrantFriends中剔除。现严格回归原版v4.8.62判据：好友集合=friendsRank.allKeys(真总榜，isTotalRankResponse守卫挡PK榜)∪afRealAlipayFriendUids_<UID>(通讯录权威集合，按账号隔离)，friendsName仅用于显示昵称；在集合→好友榜，不在集合但可收能量→森友榜，名册未就绪→好友榜兜底；历史错位条目按同一判据双向幂等归位，无需重收，日志输出「榜单归位 · 归位好友A位 / 森友B位（支付宝好友M位）」；V781每日去重代次升693，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜判据定型：通讯录好友名册直判+双向归位】v6.9.2：真机取证本账号支付宝通讯录只有5位好友（栋/可乐/理/理/周。ZL），此前森友榜的「世界和平/柠檬/韩佳悦/*浩林/*秀敏」本就是PK赛随机森友，v6.9.1作废污染名单后误把5位真森友一并对齐进好友榜、森友榜清空。①分榜判据改用支付宝通讯录权威好友名册friendsName∪friendsRank∪waterFriendIds∪energyRainGrantFriends（均来自非PK好友链路，明确剔除可能混有随机森友的friendsBubbles，且不单独用friendsRank窄集合判归属，杜绝v6.1.5「理」误判复发）：在名册→好友榜，不在名册但可收能量→森友榜，名册未就绪→好友榜保守兜底；②归位恢复双向幂等（无一次性标记、不清空任一榜），好友榜里的随机森友归位森友榜、森友榜里的支付宝好友归位好友榜，能量求和并合并真名；③不再依赖易污染的PK队伍名单，日志输出「榜单归位 · 归位好友A位 / 森友B位（通讯录好友M位）」可验证；④V781每日去重代次升692，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜污染根治：收紧PK名单采集硬闸+作废旧污染名单】v6.9.1：v6.9.0真机日志定位到根因——PK队伍名单捕获挂在过宽的isPkOrPvp分支且采集了friendRanking（支付宝好友排行榜），导致collectEnergy/queryEnergyRanking/queryFriendHomePage/listTaskopengreen等普通好友回包全被灌进队伍名单（真机「本周100位」），「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友因不在缓存名册却命中污染名单而被判进森友榜，故归位只搬回1位。①采集加严格硬闸：仅isStrictPkOperationName为真且非filluserrobflag的真PK赛opType才采，且彻底删除friendRanking采集源（仅留pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo）；②队伍名单与周键升为afPkRankFriendIds691/afPkRankFriendWeek691，被污染的旧名单整体作废、无一次性标记、装上即清净重抓；③好友证据并集与好友榜只进不出归位保持，旧污染名单失效后森友榜残留好友在下次打开榜单/收能量时自动归位好友榜；④V781每日去重代次升691，零森林首页链路/门禁/风控/入账口径改动。",
