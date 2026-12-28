@@ -16653,15 +16653,28 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 [stepKeys addObject:@"dodo"];
             }
             // v6.5.38: 首轮全量按用户排的顺序重排模块组（补漏/侦察轮保持原补漏顺序，不被打乱）
+            // v6.6.1 #337: 补漏轮(runMode=1)也应用自定义顺序，使进首页补漏/静默补漏按用户排的先后执行；
+            //   侦察轮(runMode=2)仍保持原顺序。afTaskOrderApplySteps 按组整体移动、未覆盖组按原相对顺序追加、
+            //   数量不符兜底放弃，链内不存在的模块（能量雨/打地鼠/光盘/庄园）自动跳过，绝不丢步。
             static NSString *sLastTaskOrderSig6538 = nil;
             NSString *orderSig6538 = [afTaskOrderCurrentKeys() componentsJoinedByString:@","];
-            if (runMode == 0) {
+            if (runMode == 0 || runMode == 1) {
                 afTaskOrderApplySteps(steps, stepKeys);
-                if (![orderSig6538 isEqualToString:sLastTaskOrderSig6538]) {
-                    sLastTaskOrderSig6538 = [orderSig6538 copy];
-                    NSMutableArray *names6538 = [NSMutableArray array];
-                    for (NSString *k6538 in afTaskOrderCurrentKeys()) [names6538 addObject:afTaskOrderShortName6538(k6538)];
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@"、"]]];
+                if (runMode == 0) {
+                    if (![orderSig6538 isEqualToString:sLastTaskOrderSig6538]) {
+                        sLastTaskOrderSig6538 = [orderSig6538 copy];
+                        NSMutableArray *names6538 = [NSMutableArray array];
+                        for (NSString *k6538 in afTaskOrderCurrentKeys()) [names6538 addObject:afTaskOrderShortName6538(k6538)];
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@"、"]]];
+                    }
+                } else {
+                    // v6.6.1: 补漏轮日志从实际 stepKeys 去重生成真实顺序，避免写死或显示链内不存在的模块
+                    NSMutableArray *names6601 = [NSMutableArray array];
+                    for (NSString *k6601 in stepKeys) {
+                        NSString *nm6601 = afTaskOrderShortName6538(k6601);
+                        if (nm6601.length && ![names6601 containsObject:nm6601]) [names6601 addObject:nm6601];
+                    }
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 补漏按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6601 componentsJoinedByString:@"、"]]];
                 }
             }
             
@@ -20713,7 +20726,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.6.0"
+#define AF_PLUGIN_VERSION @"6.6.1"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
