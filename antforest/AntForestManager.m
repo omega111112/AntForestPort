@@ -11562,6 +11562,12 @@ static NSString *sManorOwnInteractStatus6515 = nil;
 static NSString *sManorOwnInteractStatusUid6515 = nil;
 static NSTimeInterval sManorOwnInteractStatusAt6515 = 0;
 
+// v6.9.8: 庄园回包已有的盆内余粮/倒计时只读快照（纯缓存、零新增发包），
+//   补上 animalFeedStatus 在真机回包里缺失导致的「进食状态=无真值」漏洞。
+static NSInteger sManorLastBowlFood698 = 0;
+static NSInteger sManorLastCountdown698 = 0;
+static NSString *sManorSubFarmUid698 = nil;
+
 static BOOL afManorSleepPauseFeed61(void) {
     if (![[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableChickenSleep61"]) return NO;
     NSString *uidNow6513 = [AntForestManager sharedInstance].myUserId ?: @"";
@@ -12685,8 +12691,8 @@ static NSString *afV781Esc680(NSString *s) {
     afV781TrackSent681(op, tag); // v6.8.1: 记录发包用于回包特征兜底路由
     afV781CountSent687();        // v6.8.7: 每日发包计数（90 包/日熔断）
     [self safeFlushBridge:bridge message:arg url:url];
-    // v6.8.5: 单飞串行已保证一发一收有序，取消按 tag 60s 节流（旧节流会把 5 次 mall_detail 发包记成 1 条，诊断失真）
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：发包 %@（%@，桥=%@）", tag ?: @"?", op ?: @"?", bridge == self.jsBridge ? @"首页js" : @"庄园"]];
+    // v6.9.8: 逐条发包日志降噪——单飞串行已保证一发一收有序，发包数由 afV781CountSent687 计入「本轮汇总」，
+    //   不再每包刷一条普通日志；失败/空壳/结果仍保留独立日志，排障能力不降。
 }
 
 // v6.8.2: 入队（自动驱动单飞泵）。所有 V781 发包统一走这里，保证任意时刻最多一个在途包。
@@ -12786,8 +12792,11 @@ static NSString *afV781Esc680(NSString *s) {
     NSDictionary *raw = [rawDict isKindOfClass:NSDictionary.class] ? rawDict : @{};
     NSDictionary *payload = afV781PickPayload683(raw);
     NSArray *payloadKeys = [[payload allKeys] sortedArrayUsingSelector:@selector(compare:)];
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@，载荷键=%lu）",
-        inflight, respId.length ? respId : @"空", opType.length ? opType : @"空", (unsigned long)payloadKeys.count]];
+    // v6.9.8: 逐条正常回包日志降噪（回包数/空壳数已计入「本轮汇总」）；仅空壳异常保留一条明细便于排障
+    if (payloadKeys.count == 0) {
+        [self recordStage:[NSString stringWithFormat:@"庄园V781：回包空壳 %@（respId=%@，op=%@）",
+            inflight, respId.length ? respId : @"空", opType.length ? opType : @"空"]];
+    }
     // v6.8.4/6.8.7: 记录本轮是否拿到真实业务字段并累加连续空壳计数（跨进程持久化）
     [[NSUserDefaults standardUserDefaults] setBool:(payloadKeys.count == 0) forKey:afV781EmptyFlagKey684()];
     afV781CountResponse687(payloadKeys.count > 0);
@@ -14048,6 +14057,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         if (subFarm || ownAnimal) {
             sManorTransientStrikeCount = 0;
             sLastManorSubFarmReceivedAt = [[NSDate date] timeIntervalSince1970];
+            sManorSubFarmUid698 = [(self.myUserId ?: @"") copy]; // v6.9.8: 盆内余粮快照按 UID 隔离
             if (subFarm[@"farmId"]) {
                 self.lastManorFarmId = [NSString stringWithFormat:@"%@", subFarm[@"farmId"]];
             } else if (ownAnimal[@"farmId"]) {
@@ -14128,6 +14138,9 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
             }
             NSInteger foodLimit = [subFarm[@"foodInTroughLimit"] respondsToSelector:@selector(integerValue)] ? [subFarm[@"foodInTroughLimit"] integerValue] : 180;
             NSInteger countdown = [subFarm[@"countdown"] respondsToSelector:@selector(integerValue)] ? [subFarm[@"countdown"] integerValue] : 0;
+            // v6.9.8: 同步缓存盆内余粮/倒计时真值（供小鸡睡觉判定与名额释放补发，零新增发包）
+            sManorLastBowlFood698 = foodInTrough;
+            sManorLastCountdown698 = countdown;
             
             // v6.5.52: 先定位自家小鸡状态（移植 v3.3.3），再据此判定睡觉/余粮/进食，
             //   避免夜间小鸡睡觉时 countdown=0 且盆内仍有余粮被误判为空盆无限投喂。
@@ -20405,6 +20418,34 @@ static NSString *sAFLogLoadedScope6545 = nil;
     return @"";
 }
 
+// v6.9.8: 自家小鸡综合进食/睡眠真值——补齐真机 subFarm 常缺失 animalFeedStatus 的漏洞。
+//   纯读已有 enterFarm 回包缓存（animalFeedStatus + 盆内余粮 + 倒计时 + 睡眠态），零新增发包；
+//   UID + 5 分钟时效隔离。返回 SLEEP / EATING(盆内Ng/倒计时MM:SS) / EMPTY(空盆) / @""（无新鲜真值）。
+- (NSString *)afManorOwnFeedStatus698 {
+    NSString *uidNow = self.myUserId ?: @"";
+    NSTimeInterval nowT = [[NSDate date] timeIntervalSince1970];
+    BOOL feedFresh = sManorOwnFeedStatus6513.length && uidNow.length &&
+        [sManorOwnFeedStatusUid6513 isEqualToString:uidNow] &&
+        nowT - sManorOwnFeedStatusAt6513 < 300.0;
+    if (feedFresh) {
+        NSString *st = sManorOwnFeedStatus6513.uppercaseString;
+        if ([st containsString:@"SLEEP"]) return @"SLEEP";
+        if ([st containsString:@"EATING"]) return @"EATING";
+    }
+    BOOL subFresh = sLastManorSubFarmReceivedAt > 0 && uidNow.length &&
+        [sManorSubFarmUid698 isEqualToString:uidNow] &&
+        nowT - sLastManorSubFarmReceivedAt < 300.0;
+    if (!subFresh) return @"";
+    if (sManorLastChickenSleeping) return @"SLEEP";
+    if (sManorLastBowlFood698 > 0 || sManorLastCountdown698 > 0 ||
+        (self.isManorChickenEating && nowT < sManorChickenEatUntil)) {
+        long cd = (long)MAX(0, sManorLastCountdown698);
+        return [NSString stringWithFormat:@"EATING(盆内%ldg/倒计时%02ld:%02ld)",
+            (long)sManorLastBowlFood698, cd / 60, cd % 60];
+    }
+    return @"EMPTY(空盆)";
+}
+
 // v6.5.83: 暂停投喂是否由「真实 SLEEPY 真值」触发（区别于无真值时的时间兜底），纯只读供日志文案区分。
 - (BOOL)afManorSleepPauseByRealSLEEPY6513 {
     NSString *uidNow = self.myUserId ?: @"";
@@ -22256,7 +22297,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.7"
+#define AF_PLUGIN_VERSION @"6.9.8"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

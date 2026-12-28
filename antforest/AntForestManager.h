@@ -380,6 +380,9 @@ NS_ASSUME_NONNULL_BEGIN
 // v6.5.83: 自家小鸡真实进食状态(SLEEPY/HUNGRY/EATING)只读快照，UID+5分钟时效；
 //   无新鲜真值返回空串。供小鸡睡觉回包校验判定「真睡着」，纯读缓存、不发包、不改判据。
 - (NSString * _Nullable)afManorOwnFeedStatus6513;
+// v6.9.8: 综合进食/睡眠真值（animalFeedStatus + 盆内余粮/倒计时 + 睡眠态），纯读已有 enterFarm 回包缓存；
+//   返回 SLEEP / EATING(盆内Ng/倒计时MM:SS) / EMPTY(空盆) / @""（无新鲜真值），零新增发包。
+- (NSString * _Nonnull)afManorOwnFeedStatus698;
 // v6.5.83: 暂停投喂判据是否为「真值 SLEEPY」（非时间兜底），供日志文案区分，纯只读。
 - (BOOL)afManorSleepPauseByRealSLEEPY6513;
 // v6.5.18: 日常任务看板"已跑"标记（按 UID+日期隔离，旁路记账，不发包）。
