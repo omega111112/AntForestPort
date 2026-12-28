@@ -2853,6 +2853,8 @@ if cap:
     cb=cap.group(1)
     if 'if ([friendSet690 containsObject:uid]) continue;' not in cb:
         print('  ❌ PK队伍名单捕获未源头剔除支付宝好友'); bad+=1
+    if '![friendSet690 containsObject:oldId]' not in cb:
+        print('  ❌ 同周合并旧队伍名单时未剔除支付宝好友（旧名单残留会继续误判）'); bad+=1
     if '[self afMigratePkRankToFriendRank615];' not in cb:
         print('  ❌ 捕获PK名单后未即时触发归位'); bad+=1
     if 'if (!pkIds.count) return;' in cb:

@@ -2924,7 +2924,7 @@ static NSString *afPkWeekKey689(NSDate *date) {
     NSMutableSet *mSeen = [NSMutableSet set];
     if ([[d stringForKey:weekKey] isEqualToString:curWeek]) {
         for (NSString *oldId in ([d arrayForKey:idKey] ?: @[])) {
-            if ([oldId isKindOfClass:NSString.class] && oldId.length && ![mSeen containsObject:oldId]) {
+            if ([oldId isKindOfClass:NSString.class] && oldId.length && ![mSeen containsObject:oldId] && ![friendSet690 containsObject:oldId]) {
                 [mSeen addObject:oldId];
                 [merged addObject:oldId];
             }
