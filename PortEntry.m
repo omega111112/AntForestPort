@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.1"
+#define AF_VERSION_TAG  @"v6.9.2"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2760,81 +2760,79 @@ static void afSleepSkip61(NSString *why) {
 //          未抓到 PK 队伍名单 → 一律好友榜（等价 v6.1.5，保守兜底、零误判）。
 //   ④归位改为双向幂等（无一次性标记）：每次写榜/开榜按当前判据把两榜条目重新归位并合并能量，
 //     既把历史误记的好友（理/可乐）归位好友榜，也把真实随机森友归位森友榜；跨天两榜清零。
-// v6.9.0: 支付宝好友权威证据并集。v6.8.9 只认 friendsName ∪ friendsRank，
-//   但「之前收过能量的好友」往往只留在气泡/浇水/能量雨缓存里，PK 榜回包又常含好友（历史诊断
-//   实测「森友队伍=81 队伍∩支付宝好友=19」），导致这些好友命中 PK 队伍名单却没命中好友名册，
-//   归位时被反复判回森友榜、看起来「捕获了名单但历史错位没归位」。
-//   以下五个数据源均来自非 PK 的支付宝好友链路，绝不被 PK 回包污染。
+// v6.9.2: 以「支付宝通讯录好友名册」为唯一权威判据，不再依赖易污染的 PK 队伍名单。
+//   真机取证：本账号支付宝通讯录只有 5 位好友（栋/可乐/理/理/周。ZL），
+//   而之前森友榜里的「世界和平/柠檬/韩佳悦/*浩林/*秀敏」本就是 PK 赛随机森友；
+//   反之能收能量的非通讯录 uid 就是随机森友，理应记森友榜。
+//   好友名册 = friendsName（contactsDicArray 通讯录 + 真总榜 + 浇水列表）∪ friendsRank
+//              ∪ waterFriendIds ∪ energyRainGrantFriends；
+//   绝不含 friendsBubbles（气泡里混有随机森友）与任何 PK 回包字段，且不单独用 friendsRank
+//   窄集合判归属（v6.1.5 把"理"误判进森友榜的根因）。
 - (NSMutableSet *)afPkAlipayFriendSet690 {
     NSMutableSet *s = [NSMutableSet set];
     [s addObjectsFromArray:(self.friendsName.allKeys ?: @[])];
     [s addObjectsFromArray:(self.friendsRank.allKeys ?: @[])];
-    [s addObjectsFromArray:(self.friendsBubbles.allKeys ?: @[])];
     if ([self.waterFriendIds isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.waterFriendIds];
     if ([self.energyRainGrantFriends isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.energyRainGrantFriends];
     return s;
 }
 
+// v6.9.2: 返回 YES = 归森友榜；名册未就绪时保守归好友榜（零误判）。
 - (BOOL)afPkTeamSplitEligible689ForUser:(NSString *)userId {
     if (!userId.length) return NO;
-    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds691")];
-    if (!teamIds.count) return NO; // 无真实队伍名单证据 → 不分榜（v6.1.5 兜底，零误判）
     NSMutableSet *friendSet = [self afPkAlipayFriendSet690];
+    if (!friendSet.count) return NO; // 通讯录名册尚未加载 → 一律好友榜兜底
     if ([friendSet containsObject:userId]) return NO; // 支付宝好友永远归好友榜
-    return [teamIds containsObject:userId];
+    return YES; // 非支付宝好友但可收能量 = PK 赛随机森友 → 森友榜
 }
 
 - (void)afMigratePkRankToFriendRank615 {
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    // v6.9.0：好友榜「只进不出」+ 森友榜按判据重判，彻底根治「之前收的错位好友归位不了」。
-    //   ①好友榜已有条目一律保留好友榜（只剔除本人/无效项），绝不因判据波动被搬去森友榜；
-    //   ②森友榜条目用扩展后的支付宝好友证据重判：命中任一好友证据 → 归位好友榜并累加能量；
-    //      「不在好友证据且确在 PK 队伍名单」的真实随机森友才留森友榜；
-    //   ③无一次性标记早退、不清空森友榜、按账号 UID 隔离，捕获 PK 名单后亦会即时触发；
-    //   ④实际发生归位时打一条可验证日志，日志可确认归位人数。
+    // v6.9.2：双向幂等归位（按通讯录好友名册把两榜合并重算，好友↔森友各自归位）。
+    //   ①无一次性标记早退、不清空任一榜、有效项能量求和并合并真名、无效项丢弃；
+    //   ②好友榜里发现的随机森友归位森友榜，森友榜里发现的支付宝好友归位好友榜；
+    //   ③名册为空（尚未加载）时本轮不重判，仅净化无效项，避免把好友全扫进森友榜；
+    //   ④按账号 UID 隔离，实际发生归位时打一条可验证日志。
     NSString *pkKey = afPortStatsScopedKey(@"afPkFriendCollectRankToday");
     NSString *frKey = afPortStatsScopedKey(@"afFriendCollectRankToday");
     NSDictionary *frRank = [d dictionaryForKey:frKey] ?: @{};
     NSDictionary *pkRank = [d dictionaryForKey:pkKey] ?: @{};
     if (!frRank.count && !pkRank.count) return;
     NSString *selfUid = self.myUserId.length ? self.myUserId : ([d stringForKey:@"lastKnownUserId"] ?: @"");
-    NSMutableDictionary *outFriend = [NSMutableDictionary dictionary];
-    for (NSString *uid in frRank.allKeys) {
-        if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
-        if (selfUid.length && [uid isEqualToString:selfUid]) continue;
-        NSDictionary *e = [frRank[uid] isKindOfClass:NSDictionary.class] ? frRank[uid] : nil;
-        NSInteger grams = [e[@"e"] integerValue];
-        if (grams <= 0) continue;
-        NSMutableDictionary *entry = [e mutableCopy] ?: [NSMutableDictionary dictionary];
-        entry[@"e"] = @(grams);
-        outFriend[uid] = entry;
+    NSMutableSet *friendSet = [self afPkAlipayFriendSet690];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSDictionary *src in @[frRank, pkRank]) {
+        for (NSString *uid in src.allKeys) {
+            if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
+            if (selfUid.length && [uid isEqualToString:selfUid]) continue;
+            NSDictionary *e = [src[uid] isKindOfClass:NSDictionary.class] ? src[uid] : nil;
+            NSInteger grams = [e[@"e"] integerValue];
+            if (grams <= 0) continue;
+            [items addObject:@{@"uid": uid, @"e": @(grams), @"n": (e[@"n"] ?: @"")}];
+        }
     }
+    NSMutableDictionary *outFriend = [NSMutableDictionary dictionary];
     NSMutableDictionary *outPk = [NSMutableDictionary dictionary];
-    NSInteger movedToFriend = 0;
-    for (NSString *uid in pkRank.allKeys) {
-        if (![uid isKindOfClass:NSString.class] || !uid.length) continue;
-        if (selfUid.length && [uid isEqualToString:selfUid]) continue;
-        NSDictionary *e = [pkRank[uid] isKindOfClass:NSDictionary.class] ? pkRank[uid] : nil;
-        NSInteger grams = [e[@"e"] integerValue];
-        if (grams <= 0) continue;
-        BOOL toPk = [self afPkTeamSplitEligible689ForUser:uid];
+    NSInteger movedToFriend = 0, movedToPk = 0;
+    for (NSDictionary *item in items) {
+        NSString *uid = item[@"uid"];
+        BOOL toPk = friendSet.count ? [self afPkTeamSplitEligible689ForUser:uid] : NO;
         NSMutableDictionary *dest = toPk ? outPk : outFriend;
         NSMutableDictionary *entry = [dest[uid] isKindOfClass:NSDictionary.class] ? [dest[uid] mutableCopy] : [NSMutableDictionary dictionary];
-        entry[@"e"] = @([entry[@"e"] integerValue] + grams);
-        NSString *nm = [e[@"n"] isKindOfClass:NSString.class] ? e[@"n"] : nil;
+        entry[@"e"] = @([entry[@"e"] integerValue] + [item[@"e"] integerValue]);
+        NSString *nm = [item[@"n"] isKindOfClass:NSString.class] ? item[@"n"] : nil;
         if (!nm.length) nm = [self friendDisplayNameForUser:uid];
         if (nm.length && ![nm isEqualToString:@"好友"]) entry[@"n"] = nm;
         dest[uid] = entry;
-        if (!toPk) movedToFriend++;
+        if (toPk && [frRank[uid] isKindOfClass:NSDictionary.class]) movedToPk++;
+        if (!toPk && [pkRank[uid] isKindOfClass:NSDictionary.class]) movedToFriend++;
     }
-    BOOL changed = (outFriend.count != frRank.count || outPk.count != pkRank.count);
+    BOOL changed = (outFriend.count != frRank.count || outPk.count != pkRank.count || movedToPk > 0 || movedToFriend > 0);
     [d setObject:outFriend forKey:frKey];
     [d setObject:outPk forKey:pkKey];
-    if (movedToFriend > 0 || changed) {
-        NSArray *teamIds = [d arrayForKey:afPortStatsScopedKey(@"afPkRankFriendIds691")] ?: @[];
-        [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 → 好友榜（好友榜 %lu / 森友榜 %lu，PK队伍名单 %lu 位）",
-                           (long)movedToFriend, (unsigned long)outFriend.count, (unsigned long)outPk.count, (unsigned long)teamIds.count]];
+    if (changed) {
+        [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 / 森友 %ld 位（好友榜 %lu / 森友榜 %lu，通讯录好友 %lu 位）",
+                           (long)movedToFriend, (long)movedToPk, (unsigned long)outFriend.count, (unsigned long)outPk.count, (unsigned long)friendSet.count]];
     }
 }
 
@@ -5155,6 +5153,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【分榜判据定型：通讯录好友名册直判+双向归位】v6.9.2：真机取证本账号支付宝通讯录只有5位好友（栋/可乐/理/理/周。ZL），此前森友榜的「世界和平/柠檬/韩佳悦/*浩林/*秀敏」本就是PK赛随机森友，v6.9.1作废污染名单后误把5位真森友一并对齐进好友榜、森友榜清空。①分榜判据改用支付宝通讯录权威好友名册friendsName∪friendsRank∪waterFriendIds∪energyRainGrantFriends（均来自非PK好友链路，明确剔除可能混有随机森友的friendsBubbles，且不单独用friendsRank窄集合判归属，杜绝v6.1.5「理」误判复发）：在名册→好友榜，不在名册但可收能量→森友榜，名册未就绪→好友榜保守兜底；②归位恢复双向幂等（无一次性标记、不清空任一榜），好友榜里的随机森友归位森友榜、森友榜里的支付宝好友归位好友榜，能量求和并合并真名；③不再依赖易污染的PK队伍名单，日志输出「榜单归位 · 归位好友A位 / 森友B位（通讯录好友M位）」可验证；④V781每日去重代次升692，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜污染根治：收紧PK名单采集硬闸+作废旧污染名单】v6.9.1：v6.9.0真机日志定位到根因——PK队伍名单捕获挂在过宽的isPkOrPvp分支且采集了friendRanking（支付宝好友排行榜），导致collectEnergy/queryEnergyRanking/queryFriendHomePage/listTaskopengreen等普通好友回包全被灌进队伍名单（真机「本周100位」），「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友因不在缓存名册却命中污染名单而被判进森友榜，故归位只搬回1位。①采集加严格硬闸：仅isStrictPkOperationName为真且非filluserrobflag的真PK赛opType才采，且彻底删除friendRanking采集源（仅留pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo）；②队伍名单与周键升为afPkRankFriendIds691/afPkRankFriendWeek691，被污染的旧名单整体作废、无一次性标记、装上即清净重抓；③好友证据并集与好友榜只进不出归位保持，旧污染名单失效后森友榜残留好友在下次打开榜单/收能量时自动归位好友榜；④V781每日去重代次升691，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜归位根治：历史错位好友即时归位+好友榜只进不出】v6.9.0：修复v6.8.9真机「已捕获PK队伍名单但之前收的错位好友仍未归位」问题。①根因：v6.8.9只认friendsName∪friendsRank作支付宝好友证据，而之前收过能量的好友常只留在气泡/浇水/能量雨缓存，PK榜回包又含支付宝好友（历史诊断实测「队伍∩支付宝好友=19」），导致这些好友命中PK队伍名单却没命中好友名册，归位时被反复判回森友榜；②扩展好友权威证据为friendsName∪friendsRank∪friendsBubbles∪waterFriendIds∪energyRainGrantFriends（全为非PK支付宝好友链路），捕获PK队伍名单时源头剔除好友，队伍名单绝不混入支付宝好友；③归位改「好友榜只进不出+森友榜按判据重判」，已在好友榜的条目绝不因判据波动搬回森友榜，历史错位好友命中任一好友证据即归位好友榜并合并能量，真实随机森友仍留森友榜；④捕获PK名单后即时触发归位，无需再手动打开榜单，实际归位时打印「榜单归位 · 归位好友N位 → 好友榜」可验证日志；⑤跨天两榜清零与账号UID隔离保持，V781每日去重代次升690，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【好友榜/森友榜分榜恢复+历史误判根治】v6.8.9：按用户选择走方案③恢复分榜，逐项对齐 5.x 原版 v4.8.62 判据并补齐真实 PK 队伍名单数据源，杜绝 v6.1.5/v6.3.3 反复踩过的坑：①AntForestManager 从真 PK 赛回包 10 个榜/头像字段(friendRanking/pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo)只读捕获真实队伍名单 afPkRankFriendIds，剔除自己、同周(周一06:00换周)累积合并、封顶100、按账号UID隔离，绝不影响前端 PK 视图与 friendsRank/friendsName 总榜缓存；②归类判据=支付宝好友权威名册(friendsName.allKeys ∪ friendsRank.allKeys，含通讯录 contactsDicArray，绝不单独用 friendsRank 窄集合)优先归好友榜，非好友且在 PK 队伍名单内才归森友榜；未抓到 PK 队伍名单时一律好友榜(等价 v6.1.5 保守兜底，零误判)；③归位由「单向清空森友榜」改为双向幂等(无一次性标记早退，每次写榜/开榜按当前判据把两榜合并重算、丢弃无效项、合并能量与真名)，存量「理/可乐」等误记好友归位好友榜，真实随机森友归位森友榜；跨天两榜清零与账号隔离保持。④庄园V781每日去重代次升689，零森林首页链路/门禁/风控/入账口径改动。",
