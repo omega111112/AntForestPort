@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.2"
+#define AF_VERSION_TAG  @"v6.9.3"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2748,32 +2748,25 @@ static void afSleepSkip61(NSString *why) {
 }
 
 // ===== v6.0.3 好友能量榜写入：收能量成功时按好友 uid 记账（供排行榜面板展示）=====
-// v6.8.9 分榜判据（对齐 5.x 原版 v4.8.62 + 方案③ PK 队伍名单，禁止偷懒只搬 UI 壳）：
-//   ①支付宝好友权威名册 = friendsName.allKeys ∪ friendsRank.allKeys
-//     （friendsName 由 contactsDicArray 通讯录 + 真支付宝总榜 + 浇水列表填充，
-//       且均走 isTotalRankResponse/非 PK 回包守卫，不被 PK 回包污染；
-//       friendsRank 仅作并集补充，绝不单独充当判据——v6.1.5 教训："理"曾因此被误判进森友榜）。
-//   ②PK 队伍名单 afPkRankFriendIds691：AntForestManager 从真实 PK 赛回包 10 个字段采集，
-//     同周合并、封顶 100、剔除自己、按账号 UID 隔离（v6.8.9 新增）。
-//   ③归类：在支付宝好友名册 → 好友榜（无条件，好友绝不误进森友榜）；
-//          不在名册且在 PK 队伍名单 → 森友榜；
-//          未抓到 PK 队伍名单 → 一律好友榜（等价 v6.1.5，保守兜底、零误判）。
-//   ④归位改为双向幂等（无一次性标记）：每次写榜/开榜按当前判据把两榜条目重新归位并合并能量，
-//     既把历史误记的好友（理/可乐）归位好友榜，也把真实随机森友归位森友榜；跨天两榜清零。
-// v6.9.2: 以「支付宝通讯录好友名册」为唯一权威判据，不再依赖易污染的 PK 队伍名单。
-//   真机取证：本账号支付宝通讯录只有 5 位好友（栋/可乐/理/理/周。ZL），
-//   而之前森友榜里的「世界和平/柠檬/韩佳悦/*浩林/*秀敏」本就是 PK 赛随机森友；
-//   反之能收能量的非通讯录 uid 就是随机森友，理应记森友榜。
-//   好友名册 = friendsName（contactsDicArray 通讯录 + 真总榜 + 浇水列表）∪ friendsRank
-//              ∪ waterFriendIds ∪ energyRainGrantFriends；
-//   绝不含 friendsBubbles（气泡里混有随机森友）与任何 PK 回包字段，且不单独用 friendsRank
-//   窄集合判归属（v6.1.5 把"理"误判进森友榜的根因）。
+// v6.9.3: 直接移植 5.x 原版 v4.8.57 + v4.8.62 已验证成功的判据（此前 v6 移植漏掉两块核心，反复错位）：
+//   原版 recordCollectedEnergy 注释原文：
+//     「权威好友名册 = friendsRank.allKeys(浇水可选, 只由真支付宝总榜写入,
+//       afWrPk4819 守卫挡 PK 榜回包) ∪ afRealAlipayFriendUids(通讯录 contactsDicArray)。
+//       两者都不含随机匹配的森友 → 是好友归好友榜, 否则归森友榜。」
+//   v6 漏移植点：①afRealAlipayFriendUids（v4.8.57 明确「只由 contactsDicArray 写入，
+//     气泡/复活/榜单回包绝不碰」）；②把 friendsName 显示缓存（气泡/总榜回包都会写随机森友昵称）
+//     和 waterFriendIds/energyRainGrantFriends 塞进判据，导致判据膨胀、随机森友被当成好友留在好友榜。
+//   本次严格回归原版口径：
+//     好友集合 = friendsRank.allKeys（v6 已有 isTotalRankResponse 守卫等价于 afWrPk4819）
+//              ∪ afRealAlipayFriendUids_<UID>（仅 contactsDicArray 写入，按账号隔离）；
+//     friendsName 仅用于显示昵称，绝不参与归属判定；绝不单独用 friendsRank 窄集合
+//     （v6.1.5 把「理」误判进森友榜的根因，必须配合通讯录集合才完整）。
+//   归类：在好友集合 → 好友榜；不在集合但可收能量 → 森友榜；名册未就绪 → 好友榜保守兜底。
+//   归位双向幂等：历史收过的条目按同一判据重算两榜，无需重新收取即可修正。
 - (NSMutableSet *)afPkAlipayFriendSet690 {
-    NSMutableSet *s = [NSMutableSet set];
-    [s addObjectsFromArray:(self.friendsName.allKeys ?: @[])];
-    [s addObjectsFromArray:(self.friendsRank.allKeys ?: @[])];
-    if ([self.waterFriendIds isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.waterFriendIds];
-    if ([self.energyRainGrantFriends isKindOfClass:NSArray.class]) [s addObjectsFromArray:(NSArray *)self.energyRainGrantFriends];
+    NSMutableSet *s = [NSMutableSet setWithArray:(self.friendsRank.allKeys ?: @[])];
+    NSArray *realUids = [[NSUserDefaults standardUserDefaults] arrayForKey:afPortStatsScopedKey(@"afRealAlipayFriendUids")] ?: @[];
+    [s addObjectsFromArray:realUids];
     return s;
 }
 
@@ -2831,7 +2824,7 @@ static void afSleepSkip61(NSString *why) {
     [d setObject:outFriend forKey:frKey];
     [d setObject:outPk forKey:pkKey];
     if (changed) {
-        [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 / 森友 %ld 位（好友榜 %lu / 森友榜 %lu，通讯录好友 %lu 位）",
+        [self recordStage:[NSString stringWithFormat:@"榜单归位 · 归位好友 %ld 位 / 森友 %ld 位（好友榜 %lu / 森友榜 %lu，支付宝好友 %lu 位）",
                            (long)movedToFriend, (long)movedToPk, (unsigned long)outFriend.count, (unsigned long)outPk.count, (unsigned long)friendSet.count]];
     }
 }
@@ -5153,6 +5146,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【回归5.x原版成功判据：通讯录权威集合+显示缓存剔除】v6.9.3：真机v6.9.2好友榜仍45人，根因是v6移植时漏掉5.x原版v4.8.57/v4.8.62已验证成功的两块核心——①afRealAlipayFriendUids（只由contactsDicArray支付宝通讯录写入，气泡/复活/榜单回包绝不碰）；②判据从friendsName显示缓存（气泡回包19900/总榜20359都会写入随机森友昵称）与waterFriendIds/energyRainGrantFriends中剔除。现严格回归原版v4.8.62判据：好友集合=friendsRank.allKeys(真总榜，isTotalRankResponse守卫挡PK榜)∪afRealAlipayFriendUids_<UID>(通讯录权威集合，按账号隔离)，friendsName仅用于显示昵称；在集合→好友榜，不在集合但可收能量→森友榜，名册未就绪→好友榜兜底；历史错位条目按同一判据双向幂等归位，无需重收，日志输出「榜单归位 · 归位好友A位 / 森友B位（支付宝好友M位）」；V781每日去重代次升693，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜判据定型：通讯录好友名册直判+双向归位】v6.9.2：真机取证本账号支付宝通讯录只有5位好友（栋/可乐/理/理/周。ZL），此前森友榜的「世界和平/柠檬/韩佳悦/*浩林/*秀敏」本就是PK赛随机森友，v6.9.1作废污染名单后误把5位真森友一并对齐进好友榜、森友榜清空。①分榜判据改用支付宝通讯录权威好友名册friendsName∪friendsRank∪waterFriendIds∪energyRainGrantFriends（均来自非PK好友链路，明确剔除可能混有随机森友的friendsBubbles，且不单独用friendsRank窄集合判归属，杜绝v6.1.5「理」误判复发）：在名册→好友榜，不在名册但可收能量→森友榜，名册未就绪→好友榜保守兜底；②归位恢复双向幂等（无一次性标记、不清空任一榜），好友榜里的随机森友归位森友榜、森友榜里的支付宝好友归位好友榜，能量求和并合并真名；③不再依赖易污染的PK队伍名单，日志输出「榜单归位 · 归位好友A位 / 森友B位（通讯录好友M位）」可验证；④V781每日去重代次升692，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜污染根治：收紧PK名单采集硬闸+作废旧污染名单】v6.9.1：v6.9.0真机日志定位到根因——PK队伍名单捕获挂在过宽的isPkOrPvp分支且采集了friendRanking（支付宝好友排行榜），导致collectEnergy/queryEnergyRanking/queryFriendHomePage/listTaskopengreen等普通好友回包全被灌进队伍名单（真机「本周100位」），「世界和平/柠檬/韩佳悦/*浩林/*秀敏」等支付宝好友因不在缓存名册却命中污染名单而被判进森友榜，故归位只搬回1位。①采集加严格硬闸：仅isStrictPkOperationName为真且非filluserrobflag的真PK赛opType才采，且彻底删除friendRanking采集源（仅留pkRanking/pkRankList/pkDatas/energyChallengeRank/challengeRank/rankHeadPortraitVOS/extendInfo.rankHeadPortraitVOS/currentSeasonInfo/seasonInfo）；②队伍名单与周键升为afPkRankFriendIds691/afPkRankFriendWeek691，被污染的旧名单整体作废、无一次性标记、装上即清净重抓；③好友证据并集与好友榜只进不出归位保持，旧污染名单失效后森友榜残留好友在下次打开榜单/收能量时自动归位好友榜；④V781每日去重代次升691，零森林首页链路/门禁/风控/入账口径改动。",
                 @"【分榜归位根治：历史错位好友即时归位+好友榜只进不出】v6.9.0：修复v6.8.9真机「已捕获PK队伍名单但之前收的错位好友仍未归位」问题。①根因：v6.8.9只认friendsName∪friendsRank作支付宝好友证据，而之前收过能量的好友常只留在气泡/浇水/能量雨缓存，PK榜回包又含支付宝好友（历史诊断实测「队伍∩支付宝好友=19」），导致这些好友命中PK队伍名单却没命中好友名册，归位时被反复判回森友榜；②扩展好友权威证据为friendsName∪friendsRank∪friendsBubbles∪waterFriendIds∪energyRainGrantFriends（全为非PK支付宝好友链路），捕获PK队伍名单时源头剔除好友，队伍名单绝不混入支付宝好友；③归位改「好友榜只进不出+森友榜按判据重判」，已在好友榜的条目绝不因判据波动搬回森友榜，历史错位好友命中任一好友证据即归位好友榜并合并能量，真实随机森友仍留森友榜；④捕获PK名单后即时触发归位，无需再手动打开榜单，实际归位时打印「榜单归位 · 归位好友N位 → 好友榜」可验证日志；⑤跨天两榜清零与账号UID隔离保持，V781每日去重代次升690，零森林首页链路/门禁/风控/入账口径改动。",

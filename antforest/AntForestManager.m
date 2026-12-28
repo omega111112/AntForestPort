@@ -1275,6 +1275,31 @@ dispatch_queue_t globalSerialQueueTest;
     }
 }
 
+// v6.9.3: 移植 5.x 原版 v4.8.57 afRealAlipayFriendUids 权威支付宝好友 uid 集合。
+//   原版注释：只由 contactsDicArray（支付宝通讯录）写入，气泡/复活/榜单回包绝不碰；
+//   friendsName 只是显示缓存（气泡/总榜回包会写随机森友昵称），绝不能拿来做归属判据。
+//   v4.8.62 成功判据 = friendsRank.allKeys(真总榜，afWrPk4819/isTotalRankResponse 守卫挡PK榜)
+//                     ∪ afRealAlipayFriendUids(通讯录)。v6 此前漏移植这两块，才反复错位。
+//   v6 额外按账号 UID 隔离，切号绝不串名册。
+- (void)afRecordRealAlipayFriendUids693FromContacts:(NSArray *)contacts {
+    if (![contacts isKindOfClass:NSArray.class] || !contacts.count) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = afStatsScopedKey(@"afRealAlipayFriendUids");
+    NSMutableArray *realUids = [[d arrayForKey:key] mutableCopy] ?: [NSMutableArray array];
+    BOOL added = NO;
+    for (id contact in contacts) {
+        if (![contact isKindOfClass:NSDictionary.class]) continue;
+        NSString *uid = [AntForestManager extractUserIdFromDictionary:contact];
+        if (!uid.length || [realUids containsObject:uid]) continue;
+        [realUids addObject:uid];
+        added = YES;
+    }
+    if (added) {
+        [d setObject:realUids forKey:key];
+        [d synchronize];
+    }
+}
+
 - (NSString *)waterDisplayNameForUser:(NSString *)uid {
     return [self friendDisplayNameForUser:uid];
 }
@@ -2224,6 +2249,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
 - (void)updateWaterFriendListFromResponse:(NSDictionary *)dict {
     NSArray *contacts = [dict[@"contactsDicArray"] isKindOfClass:NSArray.class] ? dict[@"contactsDicArray"] : nil;
     if (contacts.count) {
+        [self afRecordRealAlipayFriendUids693FromContacts:contacts]; // v6.9.3: 通讯录权威好友集合（仅此来源可写）
         for (NSDictionary *contact in contacts) {
             NSString *uid = [AntForestManager extractUserIdFromDictionary:contact];
             if (uid.length) [self mergeContactInfo:contact forUserId:uid];
@@ -12359,10 +12385,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch692 = @"692";
+static NSString *const afV781Epoch693 = @"693";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch692, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch693, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12929,7 +12955,7 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch692,
+            afV781Epoch693,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -20241,6 +20267,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
             // 匹配用户名与头像（合并保留全昵称与头像URL，避免覆盖丢字段，并实时通知好友选择页刷新）
             if([dict objectForKey:@"contactsDicArray"]) {
                 NSArray *cArr = [dict objectForKey:@"contactsDicArray"];
+                [self afRecordRealAlipayFriendUids693FromContacts:cArr]; // v6.9.3: 通讯录权威好友集合（仅此来源可写）
                 for(NSDictionary *cdict in cArr) {
                     NSString *userId = [AntForestManager extractUserIdFromDictionary:cdict];
                     if (userId.length) [self mergeContactInfo:cdict forUserId:userId];
@@ -22319,7 +22346,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.2"
+#define AF_PLUGIN_VERSION @"6.9.3"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
