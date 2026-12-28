@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.99"
+#define AF_VERSION_TAG  @"v6.5.100"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1432,16 +1432,37 @@ static NSString *afClaimRetryKey637(NSString *mid) {
     if (!uid.length) uid = @"__unknown__";
     return [NSString stringWithFormat:@"afClaimRetryAfter637_%@_%@", mid, uid];
 }
+// v6.5.100：连续「无 fin 未跑完」次数（按 mid+UID，含北京时间日期，跨天/换号自动失效）。
+//   第1次仍 3 分钟快速补跑，连续>=2次自动拉长到 20 分钟，压掉跨容器回包长期不达时的空转刷屏。
+static NSString *afClaimIncompleteCountKey100(NSString *mid) {
+    return [NSString stringWithFormat:@"%@_incomplete_streak", afClaimRetryKey637(mid)];
+}
+static NSString *afClaimIncompleteDay100(void) {
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"yyyy-MM-dd";
+    return [fmt stringFromDate:[NSDate date]];
+}
+static NSInteger afClaimIncompleteStreak100(NSString *mid) {
+    NSDictionary *rec = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afClaimIncompleteCountKey100(mid)];
+    if (![rec isKindOfClass:NSDictionary.class] || ![[rec[@"day"] description] isEqualToString:afClaimIncompleteDay100()]) return 0;
+    return [rec[@"n"] integerValue];
+}
+static void afClaimResetIncomplete100(NSString *mid) {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afClaimIncompleteCountKey100(mid)];
+}
 static BOOL afClaimRetryWait637(NSString *mid) {
     return [[NSUserDefaults standardUserDefaults] doubleForKey:afClaimRetryKey637(mid)] > [[NSDate date] timeIntervalSince1970];
 }
 static void afClaimNoteRetry637(NSString *mid) {
+    afClaimResetIncomplete100(mid); // v6.5.100：限流中断属终态，清零连续未跑完计数
     [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 1200.0) forKey:afClaimRetryKey637(mid)];
 }
 // v6.4.2：整链正常跑完(stop=0)但 claim=0（服务端明确无奖可领、非限流）时记较长冷却，
 //   避免“领奖0·无明细”每轮进森林/定时器反复重发刷屏。复用同一冷却 key，到期仍会再跑一次，
 //   不写当日完成标记，故不会永久漏领（若稍后服务端补发奖励，冷却到期仍可领到）。
 static void afClaimNoteEmpty642(NSString *mid) {
+    afClaimResetIncomplete100(mid); // v6.5.100：fin:1 已跑完属终态，清零连续未跑完计数
     [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 7200.0) forKey:afClaimRetryKey637(mid)];
 }
 
@@ -1450,8 +1471,17 @@ static void afClaimNoteEmpty642(NSString *mid) {
 //   旧回读不认 fin：中途退出只要回读瞬间 claim>0 就写当日完成标记锁死一整天，claim==0 则记 2h 空奖冷却，
 //   造成「第一次链路没跑完退出、下次没跑完的链路时而跑时而不跑」。现无 fin 时不写当日锁、记 3 分钟短冷却，
 //   下次进森林/后台循环即可快速补跑；服务端对已领任务幂等拒收，不会重复入账。
-static void afClaimNoteIncomplete696(NSString *mid) {
-    [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + 180.0) forKey:afClaimRetryKey637(mid)];
+// v6.5.100：连续无 fin >=2 次自动把冷却拉长到 20 分钟（第1次仍 3 分钟），并返回如实文案；
+//   任一次真跑完(成功写当日锁 / claim=0 空奖冷却 / 限流中断)都在对应终态清零连续计数。
+static NSString *afClaimNoteIncomplete696(NSString *mid) {
+    NSInteger streak = afClaimIncompleteStreak100(mid) + 1;
+    [[NSUserDefaults standardUserDefaults] setObject:@{@"day": afClaimIncompleteDay100(), @"n": @(streak)}
+                                              forKey:afClaimIncompleteCountKey100(mid)];
+    NSTimeInterval wait = (streak >= 2) ? 1200.0 : 180.0;
+    [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + wait) forKey:afClaimRetryKey637(mid)];
+    return (streak >= 2)
+        ? [NSString stringWithFormat:@"（未跑完·连续%ld次·20分钟后补跑）", (long)streak]
+        : @"（未跑完·3分钟后补跑）";
 }
 
 static BOOL afDonateOn61(void) {
@@ -1539,6 +1569,7 @@ static BOOL afAiKitchenRanToday620(void) {
     return NO;
 }
 static void afAiKitchenMarkDone620(void) {
+    afClaimResetIncomplete100(@"aikitchen"); // v6.5.100：成功写当日锁属终态，清零连续未跑完计数
     NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
     if (!uid.length) uid = @"__unknown__";
@@ -1593,11 +1624,12 @@ static void afRunAiKitchen620(void) {
                 }
                 if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                 NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
-                // v6.5.96：终态驱动——只有 fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
-                if (stopped) { afClaimNoteRetry637(@"aikitchen"); }
+                // v6.5.96/100：终态驱动——只有 fin:1 才算真跑完；无 fin 为中途退出，不写当日锁，连续>=2次拉长冷却。
+                NSString *tail100 = @"";
+                if (stopped) { afClaimNoteRetry637(@"aikitchen"); tail100 = @"（限流中断·20分钟后补跑）"; }
                 else if (finished) { if (claim > 0) afAiKitchenMarkDone620(); else afClaimNoteEmpty642(@"aikitchen"); }
-                else afClaimNoteIncomplete696(@"aikitchen");
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@%@%@", (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
+                else tail100 = afClaimNoteIncomplete696(@"aikitchen");
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"小鸡大厨风味季 · 领奖%ld · %@%@", (long)claim, detail, tail100]];
             });
         } @catch (NSException *e) {}
     });
@@ -1623,6 +1655,7 @@ static BOOL afSportsBundleRanToday630(NSString *mid) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:key] isEqualToString:day];
 }
 static void afSportsBundleMarkDone630(NSString *mid) {
+    afClaimResetIncomplete100(mid); // v6.5.100：成功写当日锁属终态，清零连续未跑完计数
     NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
     if (!uid.length) uid = @"__unknown__";
@@ -1709,17 +1742,17 @@ static void afRunSportsBundle630(void) {
                         if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                         NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                         NSString *label691 = afSportsNewMidLabel691(mid);
-                        NSString *tail696 = stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）");
+                        // v6.5.96/100：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、按连续次数记补跑冷却。
+                        NSString *tail696 = @"";
+                        if (stopped) { afClaimNoteRetry637(mid); tail696 = @"（限流中断·20分钟后补跑）"; }
+                        else if (finished) { if (claim > 0) afSportsBundleMarkDone630(mid); else afClaimNoteEmpty642(mid); }
+                        else tail696 = afClaimNoteIncomplete696(mid);
                         // v6.5.91: 运动路线/步数复活改中文名并展示各子链打点(log)，一眼确认每步跑没跑
                         if (label691) {
                             [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 领奖%ld · %@%@", label691, (long)claim, afSportsNewDetail691(jo), tail696]];
                         } else {
                             [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"运动商家·%@ · 领奖%ld · %@%@", mid, (long)claim, detail, tail696]];
                         }
-                        // v6.5.96：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
-                        if (stopped) { afClaimNoteRetry637(mid); }
-                        else if (finished) { if (claim > 0) afSportsBundleMarkDone630(mid); else afClaimNoteEmpty642(mid); }
-                        else afClaimNoteIncomplete696(mid);
                     });
                 } @catch (NSException *e) {}
             });
@@ -1766,11 +1799,12 @@ static void afRunSportsNewModule690Force(NSString *mid) {
                 if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                 NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
                 NSString *label691 = afSportsNewMidLabel691(mid);
-                // v6.5.96：手动 force 同样以 fin:1 为准，未跑完不写当日完成标记。
-                if (stopped) { afClaimNoteRetry637(mid); }
+                // v6.5.96/100：手动 force 同样以 fin:1 为准，未跑完不写当日完成标记，连续>=2次拉长冷却。
+                NSString *tail100 = @"";
+                if (stopped) { afClaimNoteRetry637(mid); tail100 = @"（限流中断·20分钟后补跑）"; }
                 else if (finished && claim > 0) afSportsBundleMarkDone630(mid);
-                else if (!finished) afClaimNoteIncomplete696(mid);
-                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·%@ · 领奖%ld · %@%@", label691 ?: [NSString stringWithFormat:@"运动新链·%@", mid], (long)claim, label691 ? afSportsNewDetail691(jo) : detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
+                else if (!finished) tail100 = afClaimNoteIncomplete696(mid);
+                [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"手动·%@ · 领奖%ld · %@%@", label691 ?: [NSString stringWithFormat:@"运动新链·%@", mid], (long)claim, label691 ? afSportsNewDetail691(jo) : detail, tail100]];
             });
         } @catch (NSException *e) {}
     });
@@ -1797,6 +1831,7 @@ static BOOL afExtClaimRanToday640(NSString *mid) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:key] isEqualToString:day];
 }
 static void afExtClaimMarkDone640(NSString *mid) {
+    afClaimResetIncomplete100(mid); // v6.5.100：成功写当日锁属终态，清零连续未跑完计数
     NSString *uid = [AntForestManager sharedInstance].myUserId ?: @"";
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
     if (!uid.length) uid = @"__unknown__";
@@ -1862,11 +1897,12 @@ static void afRunExtClaim640(void) {
                         }
                         if (got.length > 90) got = [[got substringToIndex:90] stringByAppendingString:@"…"];
                         NSString *detail = got.length ? got : (memo.length ? memo : @"无明细");
-                        // v6.5.96：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、记 3 分钟补跑冷却。
-                        if (stopped) { afClaimNoteRetry637(mid); }
+                        // v6.5.96/100：终态驱动——fin:1 才算真跑完；无 fin 为中途退出，不写当日锁、按连续次数记补跑冷却。
+                        NSString *tail100 = @"";
+                        if (stopped) { afClaimNoteRetry637(mid); tail100 = @"（限流中断·20分钟后补跑）"; }
                         else if (finished) { if (claim > 0) afExtClaimMarkDone640(mid); else afClaimNoteEmpty642(mid); }
-                        else afClaimNoteIncomplete696(mid);
-                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@·%@ · 领奖%ld · %@%@", afExtLabel640(mid), mid, (long)claim, detail, stopped ? @"（限流中断·20分钟后补跑）" : (finished ? @"" : @"（未跑完·3分钟后补跑）")]];
+                        else tail100 = afClaimNoteIncomplete696(mid);
+                        [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@·%@ · 领奖%ld · %@%@", afExtLabel640(mid), mid, (long)claim, detail, tail100]];
                     });
                 } @catch (NSException *e) {}
             });
@@ -5062,6 +5098,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【连续2次未跑完自动拉长补跑冷却】v6.5.100：针对12-28账号2运动商家/运动路线/步数复活整日反复「领奖0·无明细（未跑完·3分钟后补跑）」空转刷屏（跨容器回包未达、713MB内存+8次内存警告）——v6.5.96 无 fin 统一记3分钟短冷却，配合5分钟注入定时器会每轮重发空跑。现按 mid+UID 记连续无 fin 次数(afClaimIncompleteCount100)：第1次仍3分钟快速补跑，连续≥2次自动拉长到20分钟冷却(afClaimNoteIncomplete696)，压掉无效发包与刷屏、少撞风控；任一次真跑完(fin:1 成功写当日锁 / claim=0 空奖2h冷却)或限流中断(stop:1→20min)即清零连续计数，冷却到期仍会再跑一次，真有奖时不漏领。日志尾标如实显示「（未跑完·连续N次·20分钟后补跑）」。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【重跑清旧队列+顺序文案读真实排序+解救小鱼回包节流】v6.5.99：①【确认重跑清在跑队列】afForceRerunDailyRoutine697 除重置三级调度状态外，同步清空在跑的 vitalityTaskQueue 并复位 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning 与 gCurrentExecutingTaskKey，杜绝旧队列霸占串行链 210 秒等待门把排第一的能量雨顶到最后；仅复位运行态，不改任何发包/成功判据/门禁/去重/风控/入账口径。②【活跃期顺序文案读真实排序】16527 原写死的「能量雨→打地鼠→光盘→…」固定文案改为实时读取 afTaskOrderCurrentKeys() 生成真实顺序，不再误导；仅日志文案，零调度改动。③【解救小鱼成功回包节流】8969 解救成功分支加 5 秒节流（新增 sLastAIFishRescueRespHandledAt），切界面积压回包集中到达时 5 秒内只打一次日志、只重拉一次 homepage，压掉 1 秒 9 连刷屏与重复请求；冷却清零照旧、不重复领奖。补漏轮排序与子页面即时触发均保持不动。",
                 @"【顶栏圆圈箭头长短按对调：短按立即扫描、长按确认重跑】v6.5.98：按用户要求把 v6.5.97 顶栏圆圈箭头的长短按行为反过来——短按恢复原「立即扫描」入口（等同后台循环一次正常扫描，受风控与全局开关约束），长按 0.5 秒弹「确认重跑？」系统确认框（重置今日完成/补漏/侦察状态并强制全链重跑，跑完自动恢复原有后台任务）。顶栏 6 钮布局、图标、手动面板「确认重跑一轮日常任务」独立卡片与所有链路/发包/成功判据/门禁/去重/风控/入账口径零改动，仅交互映射对调。",
                 @"【确认重跑+进森林立即补漏+看门狗75s（对齐太子野3.3.4-34）】v6.5.97：针对「链路没跑完退出、下次链尾保护地/摸鱼/物种时而跑时而不跑」与顶栏圆圈箭头只有「立即扫描」不能重启链路，横向对照薛宇航3.3.3(815)原生步进断点续跑、太子野3.3.4-34「确认重跑/进森林立即补漏/超时解锁」，选定太子野方案落地（薛版需重写原生步进链、依赖原生判定步完成，与本版前端队列+动态push架构不符，风险最大）。①【首页顶栏「确认重跑」按钮】把顶栏圆圈箭头（用户圈出的那个）升级为短按「确认重跑一轮日常任务」（弹系统确认框、保留旋转动画），长按保留原「立即扫描」入口；顶栏 6 钮一比一布局零改动、零功能丢失，另在手动操作面板顶部同步加独立「确认重跑」卡片双入口。确认后调 afForceRerunDailyRoutine697：重置当日完成/补漏/侦察状态(内存+scoped key)并强制 runMode=0 全链重跑，重跑期间靠既有 isScanRunning/sSerialRoutineRunning 锁串行化，90s 后自动恢复；带 afAutomationBaseGateOpen/活跃时段/能量静默/风控门禁与防重入「重跑已在运行中」；服务端幂等保证已领不重复入账。②【进入森林立即补漏】portViewDidAppear 本人森林首页分支错峰4.5s(晚于首页就绪链3.5s扫描)调 afTryEnterForestGapFill697：120分钟间隔防抖+跨天重置+isScanRunning/sSerialRoutineRunning门禁，不与现有扫描/串行链冲突；若当日已封板且补漏用尽，放开一次补漏机会并清等待门槛让链尾残留模块立即补跑。③【扫描挂起看门狗75s】kScanStallSeconds 45→75 对齐太子野「检测到前一轮扫描超时挂起 >75s 自动解除死锁并重置状态」。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
