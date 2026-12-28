@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.5.100"
+#define AF_VERSION_TAG  @"v6.5.101"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1473,15 +1473,24 @@ static void afClaimNoteEmpty642(NSString *mid) {
 //   下次进森林/后台循环即可快速补跑；服务端对已领任务幂等拒收，不会重复入账。
 // v6.5.100：连续无 fin >=2 次自动把冷却拉长到 20 分钟（第1次仍 3 分钟），并返回如实文案；
 //   任一次真跑完(成功写当日锁 / claim=0 空奖冷却 / 限流中断)都在对应终态清零连续计数。
+// v6.5.101：连续无 fin 渐进退避（次数决定档位，冷却封顶 60min）：
+//   1次=3min(偶发快速补) / 2次=10min / 3次=20min / 4次=30min / >=5次=60min封顶。
+//   较 v6.5.100 两档「3min→固定20min」：恢复更快(2次后仅10min)、长时无解降频更狠(封顶60min)，
+//   压掉跨容器回包长期不达时的空转刷屏与风控消耗；streak 仍持续累加仅用于分档/展示，冷却不无限拉长。
+static NSTimeInterval afClaimIncompleteWait101(NSInteger streak) {
+    if (streak <= 1) return 180.0;   // 3min
+    if (streak == 2) return 600.0;   // 10min
+    if (streak == 3) return 1200.0;  // 20min
+    if (streak == 4) return 1800.0;  // 30min
+    return 3600.0;                   // >=5: 60min 封顶
+}
 static NSString *afClaimNoteIncomplete696(NSString *mid) {
     NSInteger streak = afClaimIncompleteStreak100(mid) + 1;
     [[NSUserDefaults standardUserDefaults] setObject:@{@"day": afClaimIncompleteDay100(), @"n": @(streak)}
                                               forKey:afClaimIncompleteCountKey100(mid)];
-    NSTimeInterval wait = (streak >= 2) ? 1200.0 : 180.0;
+    NSTimeInterval wait = afClaimIncompleteWait101(streak);
     [[NSUserDefaults standardUserDefaults] setDouble:([[NSDate date] timeIntervalSince1970] + wait) forKey:afClaimRetryKey637(mid)];
-    return (streak >= 2)
-        ? [NSString stringWithFormat:@"（未跑完·连续%ld次·20分钟后补跑）", (long)streak]
-        : @"（未跑完·3分钟后补跑）";
+    return [NSString stringWithFormat:@"（未跑完·连续%ld次·%ld分钟后补跑）", (long)streak, (long)(wait / 60.0)];
 }
 
 static BOOL afDonateOn61(void) {
@@ -5098,6 +5107,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【补跑冷却改渐进退避+次数/冷却时间封顶】v6.5.101：把 v6.5.100「3min→连续≥2次固定20min」的两档粗冷却优化为按连续无fin次数渐进退避并封顶——1次3min（偶发丢包快速补）/2次10min/3次20min/4次30min/≥5次60min封顶（afClaimIncompleteWait101），日志尾标如实显示「（未跑完·连续N次·X分钟后补跑）」；streak 持续累加仅用于展示与分档、冷却封顶60min不无限拉长，跨北京日/换号自动失效，任一次真跑完（fin:1成功写当日锁/claim=0空奖2h）或限流中断（stop:1→20min）即 afClaimResetIncomplete100 清零回到3min快速档，冷却到期仍会再试一次、真有奖不漏领。较一刀切20min恢复更快且长时无解大幅降频，压刷屏少撞风控，零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【连续2次未跑完自动拉长补跑冷却】v6.5.100：针对12-28账号2运动商家/运动路线/步数复活整日反复「领奖0·无明细（未跑完·3分钟后补跑）」空转刷屏（跨容器回包未达、713MB内存+8次内存警告）——v6.5.96 无 fin 统一记3分钟短冷却，配合5分钟注入定时器会每轮重发空跑。现按 mid+UID 记连续无 fin 次数(afClaimIncompleteCount100)：第1次仍3分钟快速补跑，连续≥2次自动拉长到20分钟冷却(afClaimNoteIncomplete696)，压掉无效发包与刷屏、少撞风控；任一次真跑完(fin:1 成功写当日锁 / claim=0 空奖2h冷却)或限流中断(stop:1→20min)即清零连续计数，冷却到期仍会再跑一次，真有奖时不漏领。日志尾标如实显示「（未跑完·连续N次·20分钟后补跑）」。零发包参数/成功判据/门禁/去重语义/风控/入账口径改动，其余模块零影响。",
                 @"【重跑清旧队列+顺序文案读真实排序+解救小鱼回包节流】v6.5.99：①【确认重跑清在跑队列】afForceRerunDailyRoutine697 除重置三级调度状态外，同步清空在跑的 vitalityTaskQueue 并复位 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning 与 gCurrentExecutingTaskKey，杜绝旧队列霸占串行链 210 秒等待门把排第一的能量雨顶到最后；仅复位运行态，不改任何发包/成功判据/门禁/去重/风控/入账口径。②【活跃期顺序文案读真实排序】16527 原写死的「能量雨→打地鼠→光盘→…」固定文案改为实时读取 afTaskOrderCurrentKeys() 生成真实顺序，不再误导；仅日志文案，零调度改动。③【解救小鱼成功回包节流】8969 解救成功分支加 5 秒节流（新增 sLastAIFishRescueRespHandledAt），切界面积压回包集中到达时 5 秒内只打一次日志、只重拉一次 homepage，压掉 1 秒 9 连刷屏与重复请求；冷却清零照旧、不重复领奖。补漏轮排序与子页面即时触发均保持不动。",
                 @"【顶栏圆圈箭头长短按对调：短按立即扫描、长按确认重跑】v6.5.98：按用户要求把 v6.5.97 顶栏圆圈箭头的长短按行为反过来——短按恢复原「立即扫描」入口（等同后台循环一次正常扫描，受风控与全局开关约束），长按 0.5 秒弹「确认重跑？」系统确认框（重置今日完成/补漏/侦察状态并强制全链重跑，跑完自动恢复原有后台任务）。顶栏 6 钮布局、图标、手动面板「确认重跑一轮日常任务」独立卡片与所有链路/发包/成功判据/门禁/去重/风控/入账口径零改动，仅交互映射对调。",
