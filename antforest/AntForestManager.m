@@ -8842,6 +8842,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             static NSTimeInterval sLastAIFishLikeBatchAt = 0;
             // 移植原作者 v3.5.0②：解救 pending 识别 + 上限 + 10 秒断链看门狗续摸
             static NSTimeInterval sAIFishRescuePendingAt = 0;
+            static NSTimeInterval sLastAIFishRescueRespHandledAt = 0; // v6.5.99 ③: 解救成功回包节流，防切界面积压回包刷屏
             static NSUInteger sAIFishTouchWatchdogToken = 0;
             static NSInteger sAIFishLastKnownRemainChance = -1;
             static NSInteger sAIFishWatchdogRetries = 0;
@@ -8969,13 +8970,18 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (fishBridge && isPendingAIFishRescueResp && [data[@"success"] boolValue]) {
                 sAIFishRescuePendingAt = 0;
                 sAIFishExhaustedUntil = 0;
-                [self recordStage:@"AI摸鱼：已自动寻回/解救小鱼，正在重新拉取可用摸鱼次数..."];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    NSString *tsReFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
-                    NSString *uidRe = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
-                    NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:12]];
-                    [self safeFlushBridge:fishBridge message:argReHome url:fishUrl];
-                });
+                // v6.5.99 ③: 5 秒节流——切界面/积压回包集中到达时，多个解救成功回包只打一次日志、只重拉一次 homepage，
+                //   压掉 1 秒 9 连「已自动寻回/解救小鱼」刷屏与重复请求；冷却清零照旧、不重复领奖。
+                if (nowFish - sLastAIFishRescueRespHandledAt >= 5.0) {
+                    sLastAIFishRescueRespHandledAt = nowFish;
+                    [self recordStage:@"AI摸鱼：已自动寻回/解救小鱼，正在重新拉取可用摸鱼次数..."];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        NSString *tsReFish = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+                        NSString *uidRe = [NSString stringWithFormat:@"%@mql%@", [AntForestManager getNumberRandom:8], [AntForestManager getNumberRandom:4]];
+                        NSString *argReHome = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antaifish.h5.homepage\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"ANT_OCEAN\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_af_aifish_home_%@.%@\"}]", uidRe, tsReFish, [AntForestManager getNumberRandom:12]];
+                        [self safeFlushBridge:fishBridge message:argReHome url:fishUrl];
+                    });
+                }
             }
             
             id rawRemainTouchPre = interactVO[@"remainTouchChance"] ?: myFish[@"remainTouchChance"] ?: data[@"remainTouchChance"] ?: data[@"touchChance"] ?: data[@"remainTouchCount"];
@@ -16196,6 +16202,22 @@ static BOOL oceanPlanLoggedThisRound = NO;
     [ud removeObjectForKey:afStatsScopedKey(@"serialRoutineLastScoutAt")];
     [ud synchronize];
 
+    // v6.5.99 ①: 同步清掉在跑的旧任务队列与运行态标志，避免旧队列霸占串行链 210 秒等待门
+    //   （runStepAtIndex -> 16664 的 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning）
+    //   把排第一的能量雨顶到最后。仅复位运行态，不改任何发包/成功判据/门禁/去重/风控/入账口径；
+    //   重跑按自定义顺序重新拉一轮，服务端幂等保证已领不重复入账。
+    @synchronized(self) {
+        if (vitalityTaskQueue) [vitalityTaskQueue removeAllObjects];
+        vitalityTaskRunning = NO;
+        sVitalityRefreshPending = NO;
+        gCurrentExecutingTaskKey = nil;
+        gCurrentExecutingTaskIsMultiStage = NO;
+        sManorDrawRunToken++; // 让在途的旧装扮抽抽乐看门狗/回包 token 失效，不误伤重跑新链
+        sManorDrawRunning = NO;
+        sGbRunning = NO;
+        sGbTaskQueueRunning = NO;
+    }
+
     // 走完整扫描+串行链入口（post-scan 错峰触发 scheduleSerialRoutineModules，此时 runMode=0 全量）
     [self autoCollectBubblesWithRush:YES];
 
@@ -16521,11 +16543,17 @@ static BOOL oceanPlanLoggedThisRound = NO;
             if (runMode == 0) {
                 sManorSkippedInRound1 = (self.enableAutoManor && isManorRiskRestricted());
                 [defaults setDouble:nowSec forKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
-                if (isNewActiveDay) {
-                    sLastRoutineActiveDay = [today copy];
-                    [defaults setObject:today forKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
-                    [self recordStage:[NSString stringWithFormat:@"日常任务：%@活跃期开启，按顺序逐项串行调度（能量雨 → 打地鼠 → 光盘 → 蚂蚁庄园 → 金豆夺宝 → 芭芭农场 → 领奖励 → 森林寻宝 → 新版保护地 → 神奇海洋 → AI摸鱼 → 神奇物种）...", getTaskActiveStartTimeString()]];
-                }
+                    if (isNewActiveDay) {
+                        sLastRoutineActiveDay = [today copy];
+                        [defaults setObject:today forKey:afStatsScopedKey(@"serialRoutineLastActiveDay")];
+                        // v6.5.99 ②: 原写死的「能量雨 → 打地鼠 → 光盘 → …」固定文案改为实时读取用户自定义顺序，
+                        //   与同轮 16636「按你排的顺序出发」一致，不再误导；仅日志文案，零调度改动。
+                        NSMutableArray *orderNames6599 = [NSMutableArray array];
+                        for (NSString *k6599 in afTaskOrderEnforceDeps(afTaskOrderCurrentKeys())) {
+                            [orderNames6599 addObject:afTaskOrderShortName6538(k6599)];
+                        }
+                        [self recordStage:[NSString stringWithFormat:@"日常任务：%@活跃期开启，按你排的顺序逐项串行调度（%@）...", getTaskActiveStartTimeString(), [orderNames6599 componentsJoinedByString:@" → "]]];
+                    }
                 [defaults synchronize];
             }
             
@@ -20685,7 +20713,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.5.98"
+#define AF_PLUGIN_VERSION @"6.5.99"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
