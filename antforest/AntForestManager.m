@@ -12273,10 +12273,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch687 = @"687";
+static NSString *const afV781Epoch688 = @"688";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch687, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch688, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12511,6 +12511,8 @@ static NSTimeInterval sV781IgnoreUntil687 = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sV781Stats687 = nil;
 static NSMutableArray<NSString *> *sV781OkNames687 = nil;
 static BOOL sV781SummaryDone687 = NO;
+// v6.8.8: 延迟块活跃计数——队列瞬时为空不代表链结束（如 kitchen_tasks 0.6s step 后续入队）
+static NSInteger sV781PendingBlocks688 = 0;
 static void afV781ResetStats687(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -12520,6 +12522,7 @@ static void afV781ResetStats687(void) {
     @synchronized(sV781Stats687) {
         [sV781Stats687 removeAllObjects];
         [sV781OkNames687 removeAllObjects];
+        sV781PendingBlocks688 = 0;
     }
     sV781SummaryDone687 = NO;
 }
@@ -12573,7 +12576,8 @@ static NSInteger afV781FeedGramsFromSku680(NSString *sku) {
     if (!m || m.numberOfRanges < 2) return 0;
     return [[sku substringWithRange:[m rangeAtIndex:1]] integerValue];
 }
-// 从 AI 厨房 ingredientList 选出可做食材组合（count>0 的 ingredientId 逗号拼接，最多 3 种）
+// 从 AI 厨房 ingredientList 选出可做食材组合（v6.8.8 对齐薛 _afManorV781PickKitchenCombo：
+// count>0 的 ingredientId 升序排序后恰好取 3 种；不足 3 种返回空、不发包，避免 AI_KITCHEN11 食材个数错误）
 static NSString *afV781PickKitchenCombo680(id ingredientList) {
     if (![ingredientList isKindOfClass:NSArray.class]) return @"";
     NSMutableArray<NSString *> *ids = [NSMutableArray array];
@@ -12583,12 +12587,12 @@ static NSString *afV781PickKitchenCombo680(id ingredientList) {
         id cnt = d[@"count"];
         NSInteger n = [cnt respondsToSelector:@selector(integerValue)] ? [cnt integerValue] : 0;
         NSString *iid = [NSString stringWithFormat:@"%@", d[@"ingredientId"] ?: @""];
-        if (n > 0 && iid.length && ![iid isEqualToString:@"(null)"] && ![ids containsObject:iid]) {
-            [ids addObject:iid];
-            if (ids.count >= 3) break;
-        }
+        if (n <= 0 || !iid.length || [iid isEqualToString:@"(null)"] || [iid isEqualToString:@"0"]) continue;
+        if (![ids containsObject:iid]) [ids addObject:iid];
     }
-    return [ids componentsJoinedByString:@","];
+    if (ids.count < 3) return @"";
+    [ids sortUsingSelector:@selector(compare:)];
+    return [[ids subarrayWithRange:NSMakeRange(0, 3)] componentsJoinedByString:@","];
 }
 static NSInteger afV781Int680(id v) {
     return [v respondsToSelector:@selector(integerValue)] ? [v integerValue] : 0;
@@ -12773,7 +12777,13 @@ static NSString *afV781Esc680(NSString *s) {
 
 - (void)afV781Schedule680:(double)sec block:(dispatch_block_t)blk {
     if (!blk) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), blk);
+    @synchronized(sV781Stats687) { sV781PendingBlocks688++; }
+    __weak typeof(self) ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(sec * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        blk();
+        @synchronized(sV781Stats687) { sV781PendingBlocks688--; }
+        [ws afV781MaybeSummary687];
+    });
 }
 
 // v6.8.7: 单轮统计计数
@@ -12781,6 +12791,18 @@ static NSString *afV781Esc680(NSString *s) {
     @synchronized(sV781Stats687) {
         sV781Stats687[key] = @([sV781Stats687[key] integerValue] + 1);
     }
+}
+// v6.8.8: 失败明细优先输出服务端 memo/resultCode，避免「未返回评分/奖励明细」掩盖真实错误
+static NSString *afV781ErrDetail687(NSDictionary *rd) {
+    if (![rd isKindOfClass:NSDictionary.class]) return @"服务端未成功";
+    NSString *memo = afV781Str680(rd[@"memo"]);
+    if (!memo.length) memo = afV781Str680(rd[@"resultDesc"]);
+    if (!memo.length) memo = afV781Str680(rd[@"resultMsg"]);
+    if (!memo.length) memo = afV781Str680(rd[@"errorMessage"]);
+    NSString *code = afV781Str680(rd[@"resultCode"]);
+    if (!code.length) code = afV781Str680(rd[@"code"]);
+    if (memo.length) return code.length ? [NSString stringWithFormat:@"%@（%@）", memo, code] : memo;
+    return code.length ? [NSString stringWithFormat:@"服务端未成功（%@）", code] : @"服务端未成功";
 }
 // v6.8.7: 统一落地结果日志——成功 / 未成功 / 跳过(服务端状态或开关关闭)，便于真机一眼确认
 - (void)afV781LogResult687:(NSString *)name ok:(BOOL)ok detail:(NSString *)detail {
@@ -12791,9 +12813,10 @@ static NSString *afV781Esc680(NSString *s) {
         if (ok && name.length) [sV781OkNames687 addObject:name];
     }
 }
-// v6.8.7: 队列与在途均清空时输出一轮汇总，用户凭这一行即可确认全部功能是否落地
+// v6.8.7: 队列、在途与延迟块均清空时输出一轮汇总，用户凭这一行即可确认全部功能是否落地
 - (void)afV781MaybeSummary687 {
     if (sV781SummaryDone687 || sV781InFlightTag682.length || sV781Queue682.count) return;
+    @synchronized(sV781Stats687) { if (sV781PendingBlocks688 > 0) return; }
     NSInteger entries = [sV781Stats687[@"entry"] integerValue];
     if (entries <= 0) return;
     sV781SummaryDone687 = YES;
@@ -12820,7 +12843,7 @@ static NSString *afV781Esc680(NSString *s) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch687,
+            afV781Epoch688,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -13181,7 +13204,10 @@ static NSString *afV781Esc680(NSString *s) {
 - (void)afV781SendKitchenCook680:(NSDictionary *)state attempt:(NSInteger)attempt {
     if (attempt > 2) return;
     NSString *combo = afV781PickKitchenCombo680(state[@"ingredientList"]);
-    if (!combo.length) return;
+    if (!combo.length) {
+        if (attempt == 0) [self afV781LogResult687:@"AI厨房做菜" ok:NO detail:@"可用食材不足 3 种（服务端要求 3 种），跳过发包"];
+        return;
+    }
     NSString *season = afV781Str680(state[@"seasonId"]);
     if (!afV781MarkStage680([NSString stringWithFormat:@"kitchen_cook_%ld_%@", (long)attempt, combo])) return;
     NSString *rd = [NSString stringWithFormat:@"{\"ingredientIds\":\"%@\",\"requestType\":\"RPC\",\"sceneCode\":\"ANTFARM\",\"seasonId\":\"%@\",\"source\":\"aikitchen_daily\"}", afV781Esc680(combo), afV781Esc680(season)];
@@ -13222,12 +13248,13 @@ static NSString *afV781Esc680(NSString *s) {
     [self afV781SyncFoodStock687:rd];
     NSString *dish = afV781Str680(rd[@"dishName"] ?: rd[@"aiKitchenDishName"]);
     NSInteger score = afV781Int680(rd[@"score"] ?: rd[@"cookScore"]);
-    // v6.8.6: 真机回包仅 {success=1} 不含评分/菜名，不再误报「评分 0」
-    NSString *detail686 = @"服务端未返回评分";
-    if (dish.length && score > 0) detail686 = [NSString stringWithFormat:@"%@ · 评分 %ld", dish, (long)score];
-    else if (dish.length) detail686 = dish;
-    else if (score > 0) detail686 = [NSString stringWithFormat:@"评分 %ld", (long)score];
     BOOL ok687 = afV781IsSuccess680(rd);
+    NSString *detail686 = ok687 ? @"服务端未返回评分" : afV781ErrDetail687(rd);
+    if (ok687) {
+        if (dish.length && score > 0) detail686 = [NSString stringWithFormat:@"%@ · 评分 %ld", dish, (long)score];
+        else if (dish.length) detail686 = dish;
+        else if (score > 0) detail686 = [NSString stringWithFormat:@"评分 %ld", (long)score];
+    }
     [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房做菜%@（%@）", ok687 ? @"成功" : @"未成功", detail686]];
     [self afV781LogResult687:@"AI厨房做菜" ok:ok687 detail:detail686];
     NSDictionary *state = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afV781KitchenCookState")];
@@ -13338,7 +13365,7 @@ static NSString *afV781Esc680(NSString *s) {
     NSInteger foodGain687 = afV781Int680(rd[@"receiveFoodCount"] != nil ? rd[@"receiveFoodCount"] : rd[@"foodCount"]);
     NSString *detail687 = awards687.count ? [awards687 componentsJoinedByString:@"，"] :
                           (foodGain687 > 0 ? [NSString stringWithFormat:@"+%ld 饲料", (long)foodGain687] :
-                          (ok687 ? [NSString stringWithFormat:@"成功，剩余 %ld 局", (long)remain] : @"服务端未返回奖励明细"));
+                          (ok687 ? [NSString stringWithFormat:@"成功，剩余 %ld 局", (long)remain] : afV781ErrDetail687(rd)));
     [self afV781LogResult687:[NSString stringWithFormat:@"乐园改分第%ld局", (long)played] ok:ok687 detail:detail687];
     if (ok687 && remain > 0 && played < 5) {
         [self afV781Schedule680:1.5 block:^{
@@ -22204,7 +22231,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.7"
+#define AF_PLUGIN_VERSION @"6.8.8"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
