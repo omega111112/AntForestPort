@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.8.2"
+#define AF_VERSION_TAG  @"v6.8.3"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5107,6 +5107,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【庄园V781回包载荷深度探测+空壳不算成功】v6.8.3：v6.8.2真机(进庄园页)日志证实单飞串行完全生效——12发12收、tag 100%一一配对，回包归属错配彻底解决；但所有回包respId/op为空、业务字段几乎取不到，集市/限定/家庭/厨房任务列表全为空导致业务链空转，且空回包被旧成功判据(无错误码即成功)记成「已收厨房垃圾/AI厨房做菜完成/乐园改分上报成功」等假成功。现补齐：①回包载荷深度探测(afV781PickPayload683+afV781AsDict683：按resData/data/result/response/payload/bizResult顺序解析，兼容业务JSON被包成JSON字符串或单元素数组，取业务键最丰富的一层交给V781状态机；放行判定仍按原始resData/rawDict其它链特征执行，不误伤森林/芭芭农场等链路)；②当日首条回包打印一次「回包结构样本」诊断日志(顶层键/resData类型/载荷键/样本)，每条回包日志附载荷键数，下轮真机日志即可定位业务字段所在层；③收紧afV781IsSuccess680：只剩元字段的空壳回包不再算成功，有明确业务字段或成功码仍照常判定，杜绝假成功日志。零森林首页链路/开关/门禁/去重/入账口径改动。",
                 @"【庄园V781单飞串行状态机：一发一收+在途唯一归属+超时兜底】v6.8.2：v6.8.1真机(进庄园页)日志证实入口/发包/回包诊断全通、7入口包全发出，4条入口回包靠强特征命中并推动二级动作包(收垃圾/签到/做菜/领奖)，但支付宝回包respId与operationType全被剥空，导致14包并行在途时二级动作回包无法归属tag、无一条成功日志落地。改单飞串行状态机：①7路并行错峰改为串行队列(afV781Enqueue682入队+afV781Pump682泵)，任意时刻最多一个在途包，收到其回包或6s超时才推进下一包(单轮60包上限防死循环，同日重入不打断在跑链，仅新一天重置队列)；②回包归属改在途唯一tag(afV781OnResponse682：精确callbackId须与在途一致、respId/op非空非v781或带afV781LooksLikeOtherChain682其它链特征一律放行，其余认领为在途回包并合成tag推进)，彻底绕开respId/op被剥空；③总线isV781Resp681同步放宽到单飞在途无特征回包，仍经handleManorResponse原有风控熔断；④各handler的fan-out发包与延时全部改入队，由队列天然串行。零森林首页链路/成功判据/入账口径/开关改动。",
                 @"【庄园V781回包特征兜底路由+全链诊断日志】v6.8.1：真机日志显示v6.8.0的V781扩展链无一条结果日志。根因：回包路由仅认callbackId前缀rpc_manor_v781_，支付宝回包剥掉callbackId/opType时整条状态机失效，且回包可能被总线误分派到森林领奖励链；同时入口/发包无日志无法观测。现补齐：①三层回包tag推断(afV781InferTag681：①callbackId精确前缀→②45s内按opType匹配V781发包窗口afV781TrackSent681→③仅V781活跃期按强特征字段映射确定tag，且respId非空但非v781一律放行不抢占森林/芭芭农场链)；总线加isV781Resp681阻止V781回包被森林链截胡，仍经handleManorResponse原有风控熔断检测；②全链诊断日志(入口一次性打印门禁/桥/url状态，发包按tag60s节流打印op与桥类型，回包按tag60s节流打印respId与op)，下一轮真机日志即可区分没发包/发了没回包/回包字段不符。零森林首页链路/成功判据/入账口径/开关改动。",
                 @"【庄园V781完整扩展链：首页兜底+回包逐级推进+集市/限定/AI厨房做任务领奖】v6.8.0：按薛3.3.3(815)原生V781状态机完整补齐三块：①桥选择加森林首页jsBridge兜底(afV781Bridge680→effectiveManorBridge，可见庄园桥优先、否则回落首页桥，首页即可发包，不再强制进庄园页)；②回包按rpc_manor_v781_<tag>精确分派逐级推进(afHandleManorV781Response680，afV781TagFromRespId680精确提取tag避免前缀误命中)，改动都由真实回包字段驱动、单步afV781MarkStage680去重防重复发包；③补齐集市(getMallHome→getMallItemDetail→buyMallItem，按itemStatusList排除REACH_LIMIT/NO_ENOUGH_POINT、商品名解析饲料克数且兑后不超lastManorFoodStockLimit才兑)、限定活动(queryOptionalPlay→doFarmTask伪完成→finishTask→receiveTaskAwardantfarm领奖，排除交易/支付/充值类任务)、AI厨房(enterAiKitchen→cookAiKitchen按ingredientList选食材→listFarmTask→finishTaskantfarm/receiveTaskAwardantfarm做任务领奖)，并保留厨房垃圾/果园食材/每日食材/零食机做面包(保留1710g饲料)/亲密家庭签到+任务+权益/小鸡乐园改分全链。每项按UID+北京日每日一次，受三件套门禁/庄园开关/风控冷却/活跃时段/静默窗约束；零森林首页链路/成功判据/入账口径改动。",

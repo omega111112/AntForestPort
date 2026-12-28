@@ -12300,13 +12300,69 @@ static BOOL afV781MarkStage680(NSString *key) {
 static void afV781ResetStages680(void) {
     @synchronized(sV781Sent680) { [sV781Sent680 removeAllObjects]; }
 }
+// v6.8.3: 回包元字段白名单（用于载荷丰富度评分与空壳判定）
+static NSSet *afV781MetaKeys683(void) {
+    static NSSet *keys = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = [NSSet setWithArray:@[@"success", @"resultCode", @"code", @"error", @"memo",
+                                     @"resultDesc", @"resultMsg", @"errorMessage",
+                                     @"responseId", @"callbackId", @"operationType",
+                                     @"resData", @"data", @"result"]];
+    });
+    return keys;
+}
+// v6.8.3: 载荷递归转字典——支付宝 JSBridge 常把业务 JSON 包成 JSON 字符串或单元素数组
+static NSDictionary *afV781AsDict683(id v);
+static NSDictionary *afV781AsDict683(id v) {
+    if ([v isKindOfClass:NSDictionary.class]) return v;
+    if ([v isKindOfClass:NSArray.class]) {
+        for (id e in (NSArray *)v) {
+            NSDictionary *d = afV781AsDict683(e);
+            if (d.count) return d;
+        }
+        return nil;
+    }
+    if ([v isKindOfClass:NSString.class]) {
+        NSData *jd = [(NSString *)v dataUsingEncoding:NSUTF8StringEncoding];
+        id obj = jd ? [NSJSONSerialization JSONObjectWithData:jd options:0 error:nil] : nil;
+        return [obj isKindOfClass:NSDictionary.class] ? obj : nil;
+    }
+    return nil;
+}
+// v6.8.3: 回包载荷深度探测——按候选顺序解析 resData/data/result/response/payload/bizResult，
+//   取业务键最丰富的一层作为 V781 状态机输入，避免总线只认 NSDictionary 的 resData 而漏掉业务数据。
+static NSDictionary *afV781PickPayload683(NSDictionary *dict) {
+    NSSet *meta = afV781MetaKeys683();
+    NSMutableArray<NSDictionary *> *cands = [NSMutableArray array];
+    for (NSString *k in @[@"resData", @"data", @"result", @"response", @"payload", @"bizResult"]) {
+        NSDictionary *d = afV781AsDict683(dict[k]);
+        if (d) [cands addObject:d];
+    }
+    if ([dict isKindOfClass:NSDictionary.class]) [cands addObject:dict];
+    NSDictionary *best = dict;
+    NSUInteger bestScore = 0;
+    for (NSDictionary *c in cands) {
+        NSUInteger score = 0;
+        for (NSString *k in c) if (![meta containsObject:k]) score++;
+        if (score > bestScore) { bestScore = score; best = c; }
+    }
+    return best;
+}
 static BOOL afV781IsSuccess680(NSDictionary *rd) {
     if (![rd isKindOfClass:NSDictionary.class]) return NO;
     id ok = rd[@"success"];
     if ([ok respondsToSelector:@selector(boolValue)] && [ok boolValue]) return YES;
     NSString *code = [NSString stringWithFormat:@"%@", rd[@"resultCode"] ?: (rd[@"code"] ?: @"")];
     if ([code isEqualToString:@"0"] || [code isEqualToString:@"200"] || [code isEqualToString:@"SUCCESS"]) return YES;
-    return (rd[@"resultCode"] == nil && rd[@"code"] == nil && rd[@"success"] == nil && rd[@"error"] == nil);
+    if (code.length) return NO;
+    // v6.8.3: 只有元字段的空壳回包不再算成功（支付宝剥空 callbackId/opType 时常伴空 resData，
+    //   旧逻辑把空壳当成功，导致「已收厨房垃圾 / AI厨房做菜完成 / 乐园改分上报成功」等假成功日志）
+    NSSet *meta = afV781MetaKeys683();
+    for (NSString *k in rd) {
+        if (![meta containsObject:k]) return YES;
+    }
+    return NO;
 }
 // 从 callbackId 精确提取 stage tag（rpc_manor_v781_<tag>_<ts>.<rand>）
 static NSString *afV781TagFromRespId680(NSString *rid) {
@@ -12538,7 +12594,7 @@ static NSString *afV781Esc680(NSString *s) {
 
 // v6.8.2: 单飞回包归属——在途唯一 tag 即权威归属，不再依赖被剥空的 respId/opType。
 //   返回 YES 表示已认领并推进；返回 NO 表示放行给其它链路。
-- (BOOL)afV781OnResponse682:(NSDictionary *)resData respId:(NSString *)respId opType:(NSString *)opType {
+- (BOOL)afV781OnResponse682:(NSDictionary *)resData rawDict:(NSDictionary *)rawDict respId:(NSString *)respId opType:(NSString *)opType {
     NSDictionary *rd = [resData isKindOfClass:NSDictionary.class] ? resData : @{};
     NSString *inflight = sV781InFlightTag682;
     if (!inflight.length) return NO;
@@ -12549,16 +12605,33 @@ static NSString *afV781Esc680(NSString *s) {
         if (![exact isEqualToString:inflight]) return NO; // 精确 callbackId 与在途不符，放行
     } else if (respId.length || opType.length) {
         return NO; // 有明确非 v781 标识，放行给对应链路
-    } else if (afV781LooksLikeOtherChain682(rd)) {
+    } else if (afV781LooksLikeOtherChain682(rd) || afV781LooksLikeOtherChain682(rawDict)) {
         return NO; // 带其它链路特征，放行
     }
     // 认领：先清在途（使旧超时 token 失效），再处理回包并推进下一包
     sV781InFlightTag682 = nil;
     sV781InFlightSeq682++;
-    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@）",
-        inflight, respId.length ? respId : @"空", opType.length ? opType : @"空"]];
+    // v6.8.3: 深度探测业务载荷，避免 resData 为空壳/字符串/数组时业务分支静默 return
+    NSDictionary *raw = [rawDict isKindOfClass:NSDictionary.class] ? rawDict : @{};
+    NSDictionary *payload = afV781PickPayload683(raw);
+    NSArray *payloadKeys = [[payload allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@，载荷键=%lu）",
+        inflight, respId.length ? respId : @"空", opType.length ? opType : @"空", (unsigned long)payloadKeys.count]];
+    // v6.8.3: 当日首条回包打印一次原始结构样本，下轮真机日志即可定位业务字段所在层
+    static NSString *sV781StructDay683 = nil;
+    if (![sV781StructDay683 isEqualToString:getCurrentDateString()]) {
+        sV781StructDay683 = getCurrentDateString();
+        NSArray *topKeys = [[raw allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        id rv = raw[@"resData"];
+        NSString *resType = rv ? NSStringFromClass([rv class]) : @"无";
+        NSString *desc = [payload description] ?: @"";
+        NSString *sample = desc.length > 220 ? [desc substringToIndex:220] : desc;
+        [self recordStage:[NSString stringWithFormat:@"庄园V781：回包结构样本（顶层键=%@；resData类型=%@；载荷键=%@；样本=%@）",
+            [topKeys componentsJoinedByString:@","], resType,
+            [payloadKeys componentsJoinedByString:@","], sample]];
+    }
     NSString *synth = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", inflight];
-    [self afHandleManorV781Response680:rd respId:synth];
+    [self afHandleManorV781Response680:payload respId:synth];
     [self afV781Pump682];
     return YES;
 }
@@ -13224,7 +13297,7 @@ static NSString *afV781Esc680(NSString *s) {
         // v6.8.2: 庄园 V781 单飞串行回包路由（在途唯一 tag 归属，绕开被剥空的 respId/opType）
         NSString *v781OpType682 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
         if (sV781InFlightTag682.length &&
-            [self afV781OnResponse682:resData respId:manorRespId opType:v781OpType682]) {
+            [self afV781OnResponse682:resData rawDict:dict respId:manorRespId opType:v781OpType682]) {
             return;
         }
 
@@ -21690,7 +21763,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.2"
+#define AF_PLUGIN_VERSION @"6.8.3"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
