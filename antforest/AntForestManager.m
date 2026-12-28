@@ -12320,6 +12320,63 @@ static NSString *afV781TagFromRespId680(NSString *rid) {
     if (us.location == NSNotFound) return rest;
     return [rest substringToIndex:us.location];
 }
+// v6.8.1: 最近发出的 V781 (operationType, tag) 滑动窗口——支付宝回包剥掉 callbackId/opType 时按特征兜底路由
+static NSMutableArray<NSDictionary *> *sV781PendingOps681 = nil;
+static void afV781TrackSent681(NSString *op, NSString *tag) {
+    if (!op.length || !tag.length) return;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sV781PendingOps681 = [NSMutableArray array]; });
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    @synchronized(sV781PendingOps681) {
+        NSMutableArray *alive = [NSMutableArray array];
+        for (NSDictionary *it in sV781PendingOps681) {
+            if (now - [it[@"at"] doubleValue] <= 45.0) [alive addObject:it];
+        }
+        [alive addObject:@{@"op": op, @"tag": tag, @"at": @(now)}];
+        if (alive.count > 30) [alive removeObjectsInRange:NSMakeRange(0, alive.count - 30)];
+        sV781PendingOps681 = alive;
+    }
+}
+// v6.8.1: 三层回包 tag 推断。①callbackId 精确前缀；②opType 命中 45s 内发出的 V781 op；
+//   ③仅当 V781 活跃时按强特征字段映射确定 tag。返回空表示非 V781 回包，绝不误伤其它链路。
+static NSString *afV781InferTag681(NSString *respId, NSString *opType, NSDictionary *resData) {
+    NSString *exact = afV781TagFromRespId680(respId);
+    if (exact.length) return exact;
+    // respId 非空但不属于 V781 → 明确是森林首页/芭芭农场等其它链路的回包，绝不抢占
+    if (respId.length) return @"";
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSDictionary *rd = [resData isKindOfClass:NSDictionary.class] ? resData : @{};
+    @synchronized(sV781PendingOps681) {
+        if (!sV781PendingOps681.count) return @"";
+        NSMutableArray *alive = [NSMutableArray array];
+        for (NSDictionary *it in sV781PendingOps681) {
+            if (now - [it[@"at"] doubleValue] <= 45.0) [alive addObject:it];
+        }
+        sV781PendingOps681 = alive;
+        if (!alive.count) return @"";
+        // 层②：operationType 精确匹配最近一条同 op 的 V781 发包
+        if (opType.length) {
+            for (NSInteger i = (NSInteger)alive.count - 1; i >= 0; i--) {
+                if ([alive[i][@"op"] isEqualToString:opType]) return alive[i][@"tag"];
+            }
+        }
+        // 层③：强特征字段映射到确定 tag（仅 V781 活跃期）
+        if (rd[@"garbageAmount"] != nil || rd[@"snackMachineInfo"] != nil ||
+            rd[@"orchardFoodMaterialStatus"] != nil || rd[@"canCollectDailyFoodMaterial"] != nil) return @"kitchen_gc_enter";
+        if (rd[@"familyAwardRecordList"] != nil || rd[@"familySignTips"] != nil || rd[@"groupId"] != nil) return @"family_enter";
+        if (rd[@"ingredientList"] != nil) return @"kitchen_enter";
+        if (rd[@"mallSpuList"] != nil || rd[@"itemStatusList"] != nil) return @"mall_home";
+        if (rd[@"taskTriggerPlayInfo"] != nil) return @"opt_query";
+        if (rd[@"gameUuid"] != nil) return @"game_init";
+        // 层②b：仅当回包 respId 与 opType 都被剥空、pending 队列仅剩 1 条、且回包无任何已知业务特征时，视为该条回包
+        if (alive.count == 1 && !respId.length && !opType.length &&
+            !rd[@"bubbles"] && !rd[@"taskInfoList"] && !rd[@"friendRanking"] &&
+            !rd[@"totalDatas"] && !rd[@"subFarmVO"] && !rd[@"farmVO"] && !rd[@"moleInfo"] && !rd[@"difficultyInfo"]) {
+            return ((NSDictionary *)alive.lastObject)[@"tag"];
+        }
+    }
+    return @"";
+}
 // 交易/支付/充值类任务一律不做（对齐薛 afManorV781KeyIsTransaction）
 static BOOL afV781KeyIsTransaction680(NSString *s) {
     if (!s.length) return NO;
@@ -12392,7 +12449,20 @@ static NSString *afV781Esc680(NSString *s) {
     NSString *ts = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
     NSString *arg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"%@\",\"showError\":false,\"showLoading\":false,\"requestData\":[%@],\"getResponse\":true},\"callbackId\":\"rpc_manor_v781_%@_%@.%@\"}]",
                      op, rd, tag, ts, [AntForestManager getNumberRandom:12]];
+    afV781TrackSent681(op, tag); // v6.8.1: 记录发包用于回包特征兜底路由
     [self safeFlushBridge:bridge message:arg url:url];
+    // v6.8.1: 发包诊断日志（节流：同 tag 60 秒最多一条，避免刷屏）
+    static NSMutableDictionary<NSString *, NSNumber *> *sV781LogAt681 = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ sV781LogAt681 = [NSMutableDictionary dictionary]; });
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    @synchronized(sV781LogAt681) {
+        NSNumber *last = sV781LogAt681[tag ?: @""];
+        if (!last || now - [last doubleValue] > 60.0) {
+            sV781LogAt681[tag ?: @""] = @(now);
+            [self recordStage:[NSString stringWithFormat:@"庄园V781：发包 %@（%@，桥=%@）", tag ?: @"?", op ?: @"?", bridge == self.jsBridge ? @"首页js" : @"庄园"]];
+        }
+    }
 }
 
 - (void)afV781Schedule680:(double)sec block:(dispatch_block_t)blk {
@@ -12407,6 +12477,18 @@ static NSString *afV781Esc680(NSString *s) {
 }
 
 - (void)runManorV781ExtendedFeatures {
+    // v6.8.1: 入口诊断日志（节流：同日仅首次打印一次，用于确认链是否触发及门禁/桥状态）
+    static NSString *sV781EntryLogDay681 = nil;
+    if (![sV781EntryLogDay681 isEqualToString:getCurrentDateString()]) {
+        sV781EntryLogDay681 = getCurrentDateString();
+        PSDJsBridge *diagBridge681 = [self afV781Bridge680];
+        NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
+        [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
+            self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
+            isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
+            isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
+            diagUrl681.length ? @"有" : @"空"]];
+    }
     if (!self.enableGlobalAutomation || !self.enableDailyTasks || !self.enableAutoManor) return;
     if (isManorRiskRestricted() || !isWithinTaskActiveHours() || isEnergyPriorityQuietWindow()) return;
     if (![self afV781Bridge680]) return;
@@ -13051,9 +13133,25 @@ static NSString *afV781Esc680(NSString *s) {
             return;
         }
         
-        // v6.8.0: 庄园 V781 完整扩展状态机回包路由
-        if ([manorRespId containsString:@"rpc_manor_v781_"]) {
-            [self afHandleManorV781Response680:resData respId:manorRespId];
+        // v6.8.1: 庄园 V781 完整扩展状态机回包路由（三层特征推断：callbackId → opType → 回包字段）
+        NSString *v781OpType681 = [NSString stringWithFormat:@"%@", dict[@"operationType"] ?: (resData[@"operationType"] ?: @"")];
+        NSString *v781Tag681 = afV781InferTag681(manorRespId, v781OpType681, resData);
+        if (v781Tag681.length) {
+            // v6.8.1: 回包诊断日志（按 tag 60 秒节流）
+            static NSMutableDictionary<NSString *, NSNumber *> *sV781RespLogAt681 = nil;
+            static dispatch_once_t onceV781Resp681;
+            dispatch_once(&onceV781Resp681, ^{ sV781RespLogAt681 = [NSMutableDictionary dictionary]; });
+            NSTimeInterval nowV781Resp681 = [[NSDate date] timeIntervalSince1970];
+            @synchronized(sV781RespLogAt681) {
+                NSNumber *lastR = sV781RespLogAt681[v781Tag681];
+                if (!lastR || nowV781Resp681 - [lastR doubleValue] > 60.0) {
+                    sV781RespLogAt681[v781Tag681] = @(nowV781Resp681);
+                    [self recordStage:[NSString stringWithFormat:@"庄园V781：回包 %@（respId=%@，op=%@）",
+                        v781Tag681, manorRespId.length ? manorRespId : @"空", v781OpType681.length ? v781OpType681 : @"空"]];
+                }
+            }
+            NSString *v781SyntheticRid681 = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", v781Tag681];
+            [self afHandleManorV781Response680:resData respId:v781SyntheticRid681];
             return;
         }
 
@@ -18484,6 +18582,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
             NSString *respId = [NSString stringWithFormat:@"%@", dict[@"responseId"] ?: (dict[@"callbackId"] ?: @"")];
             BOOL isOurSilentRpc = [respId containsString:@"af_silent_"];
             BOOL isOurSilentRank = [respId containsString:@"af_silent_rank_"];
+            // v6.8.1: V781 回包识别——阻止 callbackId/opType 被剥的 V781 回包被森林/领奖励链截胡，
+            //   放行到 handleManorResponse: 走三层特征路由（仍经过原有风控熔断检测）
+            BOOL isV781Resp681 = NO;
+            if (self.enableGlobalAutomation && self.enableAutoManor &&
+                ([respId containsString:@"rpc_manor_v781_"] || afV781InferTag681(respId, opType, resData).length > 0)) {
+                isV781Resp681 = YES;
+            }
             
             BOOL isHomePagePayload = (resData[@"userEnergy"] != nil || dict[@"userEnergy"] != nil ||
                                       resData[@"combineHandlerVOMap"][@"userInfo"] != nil || dict[@"combineHandlerVOMap"][@"userInfo"] != nil ||
@@ -18808,7 +18913,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                        resData[@"helpFarmChannelConfig"] || dict[@"helpFarmChannelConfig"] ||
                                        resData[@"inTeam"] != nil || dict[@"inTeam"] != nil;
             BOOL isExplicitFarmPayload = [respId hasPrefix:@"rpc_af_farm_"] || hasFarmExplicitData;
-            if (![AntForestManager isManorResponse:args] && (![opType containsString:@"antocean"] || isExplicitFarmPayload) && !isManualRankRpc && !isForestBubbleOrRankResp) {
+            if (!isV781Resp681 && ![AntForestManager isManorResponse:args] && (![opType containsString:@"antocean"] || isExplicitFarmPayload) && !isManualRankRpc && !isForestBubbleOrRankResp) {
                 NSDictionary *dodoInnerData = [resData[@"data"] isKindOfClass:NSDictionary.class] ? resData[@"data"] : ([dict[@"data"] isKindOfClass:NSDictionary.class] ? dict[@"data"] : nil);
                 id dodoTaskGroups = dodoInnerData[@"taskGroupInfoList"] ?: resData[@"taskGroupInfoList"] ?: dict[@"taskGroupInfoList"];
                 BOOL isDodoHomeOrCollectResp = (dodoInnerData[@"animalBook"] != nil || dodoInnerData[@"limit"] != nil || dodoInnerData[@"animal"] != nil || dodoInnerData[@"curCollection"] != nil || dodoInnerData[@"energyGram"] != nil || dodoInnerData[@"useResult"] != nil || resData[@"energyGram"] != nil || [respId hasPrefix:@"rpc_af_dodo_"]);
@@ -21511,7 +21616,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.0"
+#define AF_PLUGIN_VERSION @"6.8.1"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
