@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.9"
+#define AF_VERSION_TAG  @"v6.9.10"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2650,9 +2650,9 @@ static void afSleepSkip61(NSString *why) {
     NSUserDefaults *ud518 = NSUserDefaults.standardUserDefaults;
     AntForestManager *mgr518 = [AntForestManager sharedInstance];
     if ([ud518 boolForKey:dk518]) {
-        // v6.9.7: 名额释放补发——v6.5.84「发出即记账」在 20:00 小鸡进食中时会被服务端拒睡，
-        //   但名额锁死整晚不再试。现仅当服务端新鲜真值明确「未睡 + 不在进食 + 在家」、
-        //   距上次发包 >=15 分钟且当日补发 <2 次（一晚最多首轮1+补发2=3次，防风控）时释放名额补发。
+        // v6.9.10: 口径改为「20:00 后什么时候进蚂蚁森林就什么时候睡，不必等吃完」——
+        //   进食中不再拦截发包/补发；仅当服务端新鲜真值明确已睡(SLEEP/SLEEPING)或明确外出时跳过，
+        //   服务端若因进食拒睡，由 15 分钟间隔 + 当日补发<=4 次(首轮1+补发4=5次，防风控)在下次进森林时再试。
         NSTimeInterval lastSent518 = [ud518 doubleForKey:sentKey518];
         if (lastSent518 <= 0) {
             // v6.9.8: 旧版「发出即记账」未写 SentAt，按当日 20:00 兜底计算间隔，避免历史名额永久锁死
@@ -2668,32 +2668,26 @@ static void afSleepSkip61(NSString *why) {
         NSString *feedSt518 = [mgr518 afManorOwnFeedStatus698];
         // 注意：SLEEPY（困了/可睡，含 SLEEP 子串）并非已睡，不得误判为已入睡；698 返回 SLEEP 仅指已睡
         BOOL reallySleeping518 = [feedSt518 isEqualToString:@"SLEEP"] || [feedSt518 containsString:@"SLEEPING"];
-        // 698 明确 EATING(盆内Ng/倒计时) 才判进食；EMPTY(空盆) 时不被 isManorChickenEating 旧态误导
-        BOOL reallyEating518 = [feedSt518 containsString:@"EATING"] ||
-                               (![feedSt518 isEqualToString:@"EMPTY(空盆)"] && mgr518.isManorChickenEating);
         NSNumber *home518 = [mgr518 afManorOwnChickenAtHome6515];
-        BOOL clearlyAway518 = (home518 && !home518.boolValue); // v6.9.8: 仅明确外出拦截；无缓存按现状兜底
-        BOOL canRetry518 = !reallySleeping518 && !reallyEating518 && !clearlyAway518 &&
-                           (now518 - lastSent518 >= 900.0) && retryCnt518 < 2;
+        BOOL clearlyAway518 = (home518 && !home518.boolValue); // 仅明确外出拦截；无缓存按现状兜底
+        BOOL canRetry518 = !reallySleeping518 && !clearlyAway518 &&
+                           (now518 - lastSent518 >= 900.0) && retryCnt518 < 4;
         if (canRetry518) {
             [ud518 removeObjectForKey:dk518];
             [ud518 setInteger:(retryCnt518 + 1) forKey:retryKey518];
             [ud518 synchronize];
             [self recordStage:[NSString stringWithFormat:@"小鸡睡觉：距上次发包已 %.0f 分钟（%@），释放当日名额补发第 %ld 次",
                 (now518 - lastSent518) / 60.0,
-                feedSt518.length ? [NSString stringWithFormat:@"真值 %@" , feedSt518] : @"无新鲜真值按空盆兜底",
+                feedSt518.length ? [NSString stringWithFormat:@"真值 %@" , feedSt518] : @"无新鲜真值按进森林即尝试兜底",
                 (long)(retryCnt518 + 1)]];
         } else {
             return;
         }
     }
 
-    // v6.9.8: 进食中不发且绝不占名额（698 综合真值含盆内余粮/倒计时），等空盆后由上方补发逻辑重试
+    // v6.9.10: 进食中也照常发 sleep（不再等空盆），仅已睡真值拦截，避免重复发包
     NSString *preFeedSt518 = [mgr518 afManorOwnFeedStatus698];
     if (preFeedSt518.length && ([preFeedSt518 isEqualToString:@"SLEEP"] || [preFeedSt518 containsString:@"SLEEPING"])) {
-        return;
-    }
-    if (preFeedSt518.length && [preFeedSt518 containsString:@"EATING"]) {
         return;
     }
 
@@ -5198,6 +5192,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【进森林即睡：取消进食等待，回归极简判据】v6.9.10：①按「20:00 后什么时候进蚂蚁森林就什么时候睡，不必等吃完」撤销 v6.9.7~6.9.8 的进食中前置拦截与补发「必须空盆」条件，进食中也照常发 sleep，仅在服务端新鲜真值已睡(SLEEP/SLEEPING)或明确外出(被雇佣 HIRE 等)时跳过；②被雇佣外出不发包、不占名额，召回回来后（在家真值 HOME 或缓存过期兜底）下次进森林即发 sleep，与自动投喂互不阻塞；③既然进食不再阻塞，名额回收机制兜底服务端拒睡：距上次发包>=15分钟、未睡且未明确外出即释放名额补发，当日补发上限由2放宽至4（首轮1+补发4=5次，仍不刷包）。发包参数/桥/门禁/时段(20:00~次日07:59)/UID名额隔离/风控/分榜判据/入账口径零改动。",
                 @"【全链路复查收尾：删判定日志+结果日志单出口+睡眠文案纠正】v6.9.9：①真机22:04补发第1次后小鸡已确认入睡，v6.9.5~6.9.8为排查加的「小鸡睡觉判定 · <原因>」一次性日志整条链删净（函数与全部6处调用点），跳过事实仍写afSleepDecision61决策记账与afSleepSkip61_按日键（导出detail可见），普通日志不再刷排查项；补发日志改准确文案（无新鲜真值时不再显示「服务端真值 （未睡/未进食/在家）」）；②从头到尾复查日志链路：删除V781 13处与afV781LogResult687一对一重复的明细结果日志（厨房垃圾/果园食材/每日食材/零食机/亲密家庭/AI厨房/改分/限定活动），结果统一由单出口打印并计入成功/跳过统计，入口检查/汇总/过程异常日志不动；③修庄园状态文案：isEating含睡眠态（防空盆误投喂），原日志一律报「小鸡正在进食中」，现按真实isSleeping区分「小鸡睡眠中」/「小鸡正在进食中」，判据与发包零改动；④核对内存5分钟节流、高频日志300秒/30秒节流、发包去重闸门与每日轮次上限均健全，零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【小鸡睡觉真值补全+名额补发修复+V781日志降噪】v6.9.8：①真机21:55判定日志「进食状态=无真值｜在家缓存=无缓存｜补发=0/2」暴露v6.9.7补发判据三重锁死：subFarm回包不带animalFeedStatus/animalInteractStatus导致两项缓存恒为空、旧版20:00发包未写afChickenSleep518SentAt_导致lastSent=0。现AntForestManager新增afManorOwnFeedStatus698，纯读已有enterFarm回包的盆内余粮/倒计时/睡眠态（零新增发包，按UID+5分钟时效），进食中日志直接显示EATING(盆内180g/倒计时02:26:33)、空盆显示EMPTY(空盆)；②名额释放补发改为以该综合真值判据：明确已睡(SLEEP)不发包、明确进食中(EATING/盆内>0/倒计时>0)不占名额、明确外出才拦截(无在家缓存不再硬拦)，lastSent缺失时按当日20:00兜底，仍保持距上次发包>=15分钟且当日补发<2次（一晚最多首轮1+补发2=3次，不增风控）；③V781逐条「发包/回包」普通日志收敛（发包/回包/空壳计数已由本轮汇总承载，仅空壳异常保留明细），入口检查/结果/汇总日志不动，单轮日志显著减负；④零发包参数/门禁/风控/分榜判据/入账口径改动。",
                 @"【V781睡眠UI清理+小鸡睡觉名额释放补发】v6.9.7：①真机21:48判定日志已定位到「今日已发包（名额已占）」——根因是v6.5.84发出即记账：20:00发包时小鸡仍在进食（21:27盆内180g/倒计时2:54:40），服务端拒睡但当日名额锁死整晚不再试。现改为：进食中（服务端新鲜真值EATING）跳过且不占名额；发包成功同时记录发送时刻afChickenSleep518SentAt_；名额已占时若服务端真值明确「未睡且非SLEEPY误判+不在进食+在家」、距上次发包>=15分钟且当日补发<2次（一晚最多首轮1+补发2=3次，不增风控），自动释放名额补发并打印释放原因；②V781睡眠重复项代码已在v6.9.5/v6.9.6删净，但设置页仍保留无效的「小鸡睡眠/叫醒」开关与「小鸡睡眠开始时间」行、判定日志仍打印V781睡眠开关，本次一并移除，并改为显示进食状态/在家缓存/补发次数，避免误以为V781睡眠还在；③21:10那份含「版本=693」与回包样本的V781日志属升级前旧版历史记录，不代表当前版本；④零发包参数/门禁/风控/分榜判据/入账口径改动。",
