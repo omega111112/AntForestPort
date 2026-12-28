@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.7.0"
+#define AF_VERSION_TAG  @"v6.8.0"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5107,6 +5107,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【庄园V781完整扩展链：首页兜底+回包逐级推进+集市/限定/AI厨房做任务领奖】v6.8.0：按薛3.3.3(815)原生V781状态机完整补齐三块：①桥选择加森林首页jsBridge兜底(afV781Bridge680→effectiveManorBridge，可见庄园桥优先、否则回落首页桥，首页即可发包，不再强制进庄园页)；②回包按rpc_manor_v781_<tag>精确分派逐级推进(afHandleManorV781Response680，afV781TagFromRespId680精确提取tag避免前缀误命中)，改动都由真实回包字段驱动、单步afV781MarkStage680去重防重复发包；③补齐集市(getMallHome→getMallItemDetail→buyMallItem，按itemStatusList排除REACH_LIMIT/NO_ENOUGH_POINT、商品名解析饲料克数且兑后不超lastManorFoodStockLimit才兑)、限定活动(queryOptionalPlay→doFarmTask伪完成→finishTask→receiveTaskAwardantfarm领奖，排除交易/支付/充值类任务)、AI厨房(enterAiKitchen→cookAiKitchen按ingredientList选食材→listFarmTask→finishTaskantfarm/receiveTaskAwardantfarm做任务领奖)，并保留厨房垃圾/果园食材/每日食材/零食机做面包(保留1710g饲料)/亲密家庭签到+任务+权益/小鸡乐园改分全链。每项按UID+北京日每日一次，受三件套门禁/庄园开关/风控冷却/活跃时段/静默窗约束；零森林首页链路/成功判据/入账口径改动。",
                 @"【庄园页扩展：进入庄园界面才触发】v6.7.0：薛 3.3.3(815) 的庄园新扩展（亲密家庭/小鸡乐园改分/乐园集市/乐园限定活动/零食机/厨房垃圾）在森林首页 H5 桥无路由（v6.5.77 真机证伪），现改为仅在用户真正进入庄园 H5 页面（manorBridge 已挂载可见）时触发（runManorPageExtensions670 挂在庄园日常体检后），每项按 UID+北京日每日一次；enterKitchen 探路后按 garbageAmount 收厨房垃圾、按 snackMachineInfo.enabled/costFood 且在保留 1710g 饲料前提下做面包（makeSnack）；亲密家庭 enterFamily→familyAwardList→receiveFamilyAward 领未领奖励；小鸡乐园 initFarmGame→recordFarmGame 改分；乐园集市 getMallHome / 限定活动 queryOptionalPlay 只读查询不扣分；受三件套门禁/庄园开关/风控冷却/活跃时段/静默窗约束，森林首页绝不发送。",
                 @"【补漏只补残留+末次确认轻量化】v6.7.0：把静默补漏轮(runMode=1)由「全量重跑所有已开启模块」改为「只补残留」——按每日完成集合 afDailyDoneKey6518 的 #full 标记过滤掉今日已完成的模块组（按连续相同 stepKey 为一组整体移除，绝不拆散模块内部多步），只跑未置 #full 的残留模块（含上轮超时未跑完的模块，因其不会置 #full）；领奖励/阶梯大奖(reward)始终保留作复核；第 2 次补漏（末次确认）进一步缩为「领奖励复核 + 阶梯大奖复核」两步；补漏轮日志从过滤后的真实 stepKeys 生成，无残留时清补漏挂起标记避免空转。首轮全量(runMode=0)与侦察轮(runMode=2)零改动，零发包参数/成功判据/门禁/去重/风控/入账口径改动，省时省电少空跑日志。",
                 @"【补漏轮也按你排的顺序跑】v6.6.1：把串行链自定义顺序的应用范围由首轮全量（runMode=0）放宽到补漏轮（runMode=1），进首页补漏/静默补漏时链内存在的模块（金豆/芭芭农场/蚂蚁新村/领奖励/保护地/海洋任务/摸鱼/物种）也按用户排的先后顺序执行，并新增一条「补漏按你排的顺序出发」真实顺序日志（从实际 stepKeys 去重生成，非写死）；能量雨/打地鼠/光盘/庄园仍只在首轮全量加入 steps，子页面即时触发不纳入串行链，afTaskOrderApplySteps 本身按组整体移动、未覆盖组按原相对顺序追加、数量不符兜底放弃，绝不丢步。零发包参数/成功判据/门禁/去重/风控/入账口径改动，其余模块零影响。",
