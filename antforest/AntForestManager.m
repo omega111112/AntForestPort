@@ -12273,10 +12273,10 @@ static BOOL isSafeManorDrawTask(NSString *bizKey, NSString *title, NSString *des
 #pragma mark - v6.8.0 庄园 V781 完整扩展状态机（对齐薛3.3.3(815)：首页jsBridge兜底 + 回包逐级推进 + 集市/限定/AI厨房做任务领奖链）
 
 // v6.8.4: 版本代次——升级后旧版当日 done 标记自动失效，新版本当天可重新跑一轮
-static NSString *const afV781Epoch684 = @"684";
+static NSString *const afV781Epoch685 = @"685";
 // UID + 北京日 + 版本代次隔离的每日去重（切号天然不串号）
 static NSString *afV781DoneKey680(NSString *tag) {
-    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch684, tag]);
+    return afStatsScopedKey([NSString stringWithFormat:@"afManorV781_%@_%@", afV781Epoch685, tag]);
 }
 static BOOL afV781DoneToday680(NSString *tag) {
     return [[[NSUserDefaults standardUserDefaults] stringForKey:afV781DoneKey680(tag)] isEqualToString:getCurrentDateString()];
@@ -12548,18 +12548,8 @@ static NSString *afV781Esc680(NSString *s) {
                      op, rd, tag, ts, [AntForestManager getNumberRandom:12]];
     afV781TrackSent681(op, tag); // v6.8.1: 记录发包用于回包特征兜底路由
     [self safeFlushBridge:bridge message:arg url:url];
-    // v6.8.1: 发包诊断日志（节流：同 tag 60 秒最多一条，避免刷屏）
-    static NSMutableDictionary<NSString *, NSNumber *> *sV781LogAt681 = nil;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ sV781LogAt681 = [NSMutableDictionary dictionary]; });
-    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    @synchronized(sV781LogAt681) {
-        NSNumber *last = sV781LogAt681[tag ?: @""];
-        if (!last || now - [last doubleValue] > 60.0) {
-            sV781LogAt681[tag ?: @""] = @(now);
-            [self recordStage:[NSString stringWithFormat:@"庄园V781：发包 %@（%@，桥=%@）", tag ?: @"?", op ?: @"?", bridge == self.jsBridge ? @"首页js" : @"庄园"]];
-        }
-    }
+    // v6.8.5: 单飞串行已保证一发一收有序，取消按 tag 60s 节流（旧节流会把 5 次 mall_detail 发包记成 1 条，诊断失真）
+    [self recordStage:[NSString stringWithFormat:@"庄园V781：发包 %@（%@，桥=%@）", tag ?: @"?", op ?: @"?", bridge == self.jsBridge ? @"首页js" : @"庄园"]];
 }
 
 // v6.8.2: 入队（自动驱动单飞泵）。所有 V781 发包统一走这里，保证任意时刻最多一个在途包。
@@ -12644,6 +12634,25 @@ static NSString *afV781Esc680(NSString *s) {
             [topKeys componentsJoinedByString:@","], resType,
             [payloadKeys componentsJoinedByString:@","], sample]];
     }
+    // v6.8.5: 关键分支当日各打印一次载荷样本，定位集市不兑/厨房评分0/限定领奖的确切字段
+    if ([inflight isEqualToString:@"mall_detail"] || [inflight isEqualToString:@"kitchen_cook"] ||
+        [inflight isEqualToString:@"opt_award"] || [inflight isEqualToString:@"kitchen_enter"]) {
+        static NSMutableSet<NSString *> *sV781StructTags685 = nil;
+        static NSString *sV781StructTagDay685 = nil;
+        static dispatch_once_t onceTag;
+        dispatch_once(&onceTag, ^{ sV781StructTags685 = [NSMutableSet set]; });
+        if (![sV781StructTagDay685 isEqualToString:getCurrentDateString()]) {
+            sV781StructTagDay685 = getCurrentDateString();
+            [sV781StructTags685 removeAllObjects];
+        }
+        if (![sV781StructTags685 containsObject:inflight]) {
+            [sV781StructTags685 addObject:inflight];
+            NSString *d685 = [payload description] ?: @"";
+            NSString *s685 = d685.length > 200 ? [d685 substringToIndex:200] : d685;
+            [self recordStage:[NSString stringWithFormat:@"庄园V781：回包样本 %@（载荷键=%@；样本=%@）",
+                inflight, [payloadKeys componentsJoinedByString:@","], s685]];
+        }
+    }
     NSString *synth = [NSString stringWithFormat:@"rpc_manor_v781_%@_0.0", inflight];
     [self afHandleManorV781Response680:payload respId:synth];
     [self afV781Pump682];
@@ -12669,7 +12678,7 @@ static NSString *afV781Esc680(NSString *s) {
         PSDJsBridge *diagBridge681 = [self afV781Bridge680];
         NSString *diagUrl681 = diagBridge681 ? [self effectiveManorUrlForBridge:diagBridge681] : @"";
         [self recordStage:[NSString stringWithFormat:@"庄园V781：入口检查（版本=%@/全局=%@/日常=%@/庄园=%@/风控=%@/活跃时段=%@/静默窗=%@/桥=%@/url=%@）",
-            afV781Epoch684,
+            afV781Epoch685,
             self.enableGlobalAutomation ? @"开" : @"关", self.enableDailyTasks ? @"开" : @"关", self.enableAutoManor ? @"开" : @"关",
             isManorRiskRestricted() ? @"冷却中" : @"正常", isWithinTaskActiveHours() ? @"内" : @"外",
             isEnergyPriorityQuietWindow() ? @"是" : @"否", diagBridge681 ? (diagBridge681 == self.jsBridge ? @"首页js" : @"庄园") : @"空",
@@ -12975,18 +12984,26 @@ static NSString *afV781Esc680(NSString *s) {
 }
 
 - (void)afV781HandleKitchenEnter680:(NSDictionary *)rd {
-    BOOL canCook = afV781Bool680(rd[@"canCook"]);
-    if (canCook) [self afV781SendKitchenCook680:rd attempt:0];
+    // v6.8.5: 兼容真机回包真实字段 aiKitchenCanCook / aiKitchenIngredientList
+    BOOL canCook = afV781Bool680(rd[@"canCook"]) || afV781Bool680(rd[@"aiKitchenCanCook"]);
+    NSDictionary *state = rd;
+    if (![rd[@"ingredientList"] isKindOfClass:NSArray.class] &&
+        [rd[@"aiKitchenIngredientList"] isKindOfClass:NSArray.class]) {
+        NSMutableDictionary *m = [rd mutableCopy];
+        m[@"ingredientList"] = rd[@"aiKitchenIngredientList"];
+        state = m;
+    }
+    if (canCook) [self afV781SendKitchenCook680:state attempt:0];
     [self afV781Schedule680:1.2 block:^{ [self afV781SendKitchenTasks680]; }];
 }
 
 - (void)afV781HandleKitchenCook680:(NSDictionary *)rd {
-    NSString *dish = afV781Str680(rd[@"dishName"]);
-    NSInteger score = afV781Int680(rd[@"score"]);
+    NSString *dish = afV781Str680(rd[@"dishName"] ?: rd[@"aiKitchenDishName"]);
+    NSInteger score = afV781Int680(rd[@"score"] ?: rd[@"cookScore"]);
     [self recordStage:[NSString stringWithFormat:@"庄园V781：AI厨房做菜%@（评分 %ld）", dish.length ? [NSString stringWithFormat:@"【%@】", dish] : @"完成", (long)score]];
     NSDictionary *state = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afV781KitchenCookState")];
     NSInteger next = afV781Int680(state[@"attempt"]);
-    if (afV781Bool680(rd[@"canCook"]) && next <= 2) {
+    if ((afV781Bool680(rd[@"canCook"]) || afV781Bool680(rd[@"aiKitchenCanCook"])) && next <= 2) {
         [self afV781Schedule680:1.5 block:^{ [self afV781SendKitchenCook680:state attempt:next]; }];
     }
 }
@@ -13116,6 +13133,7 @@ static NSString *afV781Esc680(NSString *s) {
     NSInteger stock = self.lastManorFoodStock > 0 ? self.lastManorFoodStock : 0;
     NSInteger limit = self.lastManorFoodStockLimit > 0 ? self.lastManorFoodStockLimit : 1800;
     BOOL bought = NO;
+    NSString *reason685 = @"无子项";
     for (id item in (NSArray *)subs) {
         if (![item isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *sub = (NSDictionary *)item;
@@ -13124,7 +13142,9 @@ static NSString *afV781Esc680(NSString *s) {
             BOOL blocked = NO;
             for (id st in (NSArray *)statusList) {
                 NSString *s = afV781Str680(st);
-                if ([s isEqualToString:@"REACH_LIMIT"] || [s isEqualToString:@"REACH_USER_HOLD_LIMIT"] || [s isEqualToString:@"NO_ENOUGH_POINT"]) { blocked = YES; break; }
+                if ([s isEqualToString:@"REACH_LIMIT"] || [s isEqualToString:@"REACH_USER_HOLD_LIMIT"] || [s isEqualToString:@"NO_ENOUGH_POINT"]) {
+                    blocked = YES; reason685 = [NSString stringWithFormat:@"状态%@", s]; break;
+                }
             }
             if (blocked) continue;
         }
@@ -13132,16 +13152,21 @@ static NSString *afV781Esc680(NSString *s) {
         NSString *skuName = afV781Str680(sub[@"skuName"]);
         NSInteger grams = afV781FeedGramsFromSku680(skuName);
         // 只兑饲料类且兑后不超库存上限，避免无意义消耗积分
-        if (!sku.length || grams <= 0 || stock + grams > limit) continue;
+        if (!sku.length || grams <= 0) { reason685 = @"非饲料或无sku"; continue; }
+        if (stock + grams > limit) { reason685 = [NSString stringWithFormat:@"库存%ld+%ld>上限%ld", (long)stock, (long)grams, (long)limit]; continue; }
         NSString *stageKey = [NSString stringWithFormat:@"mall_buy_%@_%@", curSpu, sku];
-        if (!afV781MarkStage680(stageKey)) continue;
+        if (!afV781MarkStage680(stageKey)) { reason685 = @"本轮已兑过"; continue; }
         NSString *r = [NSString stringWithFormat:@"{\"bizType\":\"ANTFARM_GAME_CENTER\",\"ignoreHoldLimit\":true,\"itemId\":\"%@\",\"requestType\":\"NORMAL\",\"sceneCode\":\"ANTFARM\",\"source\":\"H5\",\"subItemId\":\"%@\"}", afV781Esc680(curSpu), afV781Esc680(sku)];
         [self afV781Enqueue682:@"com.alipay.charitygamecenter.buyMallItem" requestData:r tag:@"mall_buy"];
         [self recordStage:[NSString stringWithFormat:@"庄园V781：乐园集市兑换饲料 %ldg（%@）", (long)grams, skuName]];
         bought = YES;
         break;
     }
-    if (!bought) [self afV781Schedule680:0.5 block:^{ [self afV781TryNextMallSpu680]; }];
+    if (!bought) {
+        // v6.8.5: 集市不兑原因显式打点，避免静默跳过无法判断是真不可兑还是字段不符
+        [self recordStage:[NSString stringWithFormat:@"庄园V781：集市 %@ 暂不兑换（%@）", curSpu.length ? curSpu : @"?", reason685]];
+        [self afV781Schedule680:0.5 block:^{ [self afV781TryNextMallSpu680]; }];
+    }
 }
 
 - (void)afV781HandleMallBuy680:(NSDictionary *)rd {
@@ -21804,7 +21829,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.8.4"
+#define AF_PLUGIN_VERSION @"6.8.5"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
