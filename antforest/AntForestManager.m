@@ -12914,12 +12914,16 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
     if (self.enableManorLeyuanMall && !afV781DoneToday680(@"leyuan_mall")) [pending addObject:@"leyuan_mall"];
     if (self.enableManorLeyuanOptional && !afV781DoneToday680(@"leyuan_opt")) [pending addObject:@"leyuan_opt"];
     if (self.enableManorLeyuanMall && !afV781DoneToday680(@"manor_chest")) [pending addObject:@"manor_chest"];
-    // 小鸡睡眠仅在设定的开始时间后 60 分钟窗口内探测，避免白天误触发
+    // v6.9.5: 小鸡入睡单链去重——两条链路都发 queryLoveCabin → com.alipay.antfarm.sleep，
+    //   极简链（PortEntry afTryChickenSleep61WithRaw，20:00~次日07:59，开关 afEnableChickenSleep61）
+    //   真机已证 sleep 包生效且覆盖首页/庄园触发；V781 这条 22:00 窗口 + canSleep/hasSleepToday
+    //   回包判据既偏晚又易假阴性，还会在单飞 6.5s 认领窗内抢占极简链被剥空的回包，故不再入队。
+    //   下方 sleep_q 与 sleep handler 保留避免旧回包路由悬空，V781 其余 8 项扩展照常运行。
     NSInteger sleepStart687 = afV781HHmmToMinutes687(self.manorSleepTime.length ? self.manorSleepTime : @"22:00");
     NSDateComponents *cmp687 = [[NSCalendar currentCalendar] components:(NSCalendarUnitHour | NSCalendarUnitMinute) fromDate:[NSDate date]];
     NSInteger nowMin687 = cmp687.hour * 60 + cmp687.minute;
     BOOL inSleepWindow687 = (sleepStart687 >= 0 && nowMin687 >= sleepStart687 && nowMin687 < sleepStart687 + 60);
-    if (self.enableManorChickenSleep && inSleepWindow687 && !afV781DoneToday680(@"chicken_sleep")) [pending addObject:@"chicken_sleep"];
+    (void)inSleepWindow687;
     if (!pending.count) {
         [self afV781MaybeSummary687];
         return;
@@ -22294,7 +22298,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.4"
+#define AF_PLUGIN_VERSION @"6.9.5"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
