@@ -95,6 +95,19 @@ NS_ASSUME_NONNULL_BEGIN
 @property (assign, nonatomic) NSInteger manorHireMode; // 雇佣模式：0=名单优先（好友榜兜底） 1=仅指定名单 2=好友榜优先
 @property (assign, nonatomic) NSInteger manorHireMinFoodStock; // 最低饲料存量门槛，0=不限制
 
+// v6.8.7: 庄园 V781 扩展细粒度开关与参数（对齐薛 3.3.3(815)，默认全开，可在「蚂蚁庄园设置」单独关闭）
+@property (assign, nonatomic) BOOL enableManorFamily; // 亲密家庭签到/任务/权益
+@property (assign, nonatomic) BOOL enableManorKitchenAI; // AI 厨房做饭与任务领奖
+@property (assign, nonatomic) BOOL enableManorMakeSnack; // 零食机做面包
+@property (assign, nonatomic) NSInteger manorMakeSnackReserveFood; // 做面包保留饲料下限（默认 1710g）
+@property (assign, nonatomic) NSInteger manorMakeSnackEarliestHour; // 做面包最早允许小时（0=不限）
+@property (assign, nonatomic) BOOL enableManorLeyuanGames; // 小鸡乐园改分与游戏任务
+@property (assign, nonatomic) BOOL enableManorLeyuanMall; // 乐园集市与庄园游戏中心宝箱
+@property (assign, nonatomic) BOOL enableManorLeyuanOptional; // 乐园限定活动做任务与领奖
+@property (assign, nonatomic) BOOL enableManorChickenSleep; // 小鸡睡眠/叫醒（仅在设定时段内）
+@property (nonatomic, copy) NSString *manorSleepTime; // 小鸡睡眠开始时间 HH:mm（默认 22:00）
+@property (assign, nonatomic) NSInteger manorSleepMinutes; // 睡眠时长分钟（默认 480）
+
 @property (assign, nonatomic) BOOL enableCleanOcean; // 神奇海洋自动清理海域与找拼图
 @property (assign, nonatomic) BOOL enableAutoOceanTasks; // 神奇海洋自动做任务与领拼图
 @property (nonatomic, weak) id oceanBridge; // 神奇海洋 H5 Bridge
