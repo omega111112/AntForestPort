@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.12"
+#define AF_VERSION_TAG  @"v6.9.13"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5220,6 +5220,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【跨天榜单清零+长按补跑真生效+黑名单扫描过滤】v6.9.13：①真机 12-30 好友榜合计 350g 中仅 76g 为当日实收、274g 为 12-29 残留——根因是启动 initializeManager 跨天分支提前把 todayCollectedEnergyDate 写成今天，令 checkAndResetTodayEnergyIfNeeded 判「同日」跳过两榜与分项清零；现跨天清零统一收敛到单一入口，不再提前写日期，好友榜/森友榜与今日统计严格同日。②v6.9.12 长按单独补跑只清 #full、不清各模块内存今日标记与进度字典，能量雨/打地鼠/光盘的 s*DoneDate==today 不看 force 直接静默 return（长按能量雨两次零发包零日志）、无纸化阅读 doneToday 同样早退；现 force 补跑放行这三个模块的当日完成标记（保留进行中锁并对 force 打跳过说明）、阅读新增 runFromHomeLoopForced6913 放行 doneToday、afClearDailyModuleFull6912 同步清该项进度字典 done/total，确认卡文案如实说明进行中/风控冷却仍会跳过；风控、名额、静默窗与发包参数零放宽。③好友黑名单此前只拦浇水与 collectBubbles:，扫描阶段仍对已屏蔽好友打「收取好友能量球」误导日志并入队；现扫描处一处拦住 AVAILABLE/WAITING/canHelpCollect 三分支，本人能量不受影响。主题/液态玻璃零改动。",
                 @"【日常任务状态长按单独补跑】v6.9.12：仿薛 3.3.3 态势感知「长按任务色块 → 确认卡 → 单独补跑一次」，给日常任务状态面板 15 个任务胶囊加 0.5 秒长按手势（allowableMovement=CGFLOAT_MAX 防手指微抖失败），弹系统确认卡说明「只重置这一项，其他项与整轮进度不变；不改轮次、不开启新一轮，仍受总闸与风控门禁约束」。确认后仅清该项 #full 今日完成标记（AntForestManager.afClearDailyModuleFull6912，按 UID+日期隔离），再复用手动面板既有单项补跑出口 manualRunAction / afRunDonate61Forced / AFBookRead.runFromHomeLoop，零新增发包入口、零重复链路；单跑前统一过 afAutomationBaseGateOpen 三件套门禁，不改任何发包参数、成功判据、去重、风控与分榜口径。",
                 @"【V781超时刷屏收敛+运动/步数复活弹性回读】v6.9.11：①00:37~00:38 账号2真机日志 V781 一轮连刷 8 条「无有效回包（超时，继续下一项）」、每包白等 6s 共空发 15 包：根因是超时回调逐条打明细且熔断只认「连续空壳≥10 / 当日90包」，超时不计数不熔断。现逐条超时明细删净（超时数已由「本轮汇总」承载），单轮连续 3 次超时(≈18s 无有效回包)即判桥暂不可用、清空剩余队列提前收口，下一轮桥恢复照常自动重试；零新增跨轮冷却/风控参数、零漏领风险。②运动路线/步数复活/运动商家「每次跑不完·3分钟后补跑」根因：steprevive 17项≈37跳×1.5~2.0s≈65~75s，固定 75s 回读正好卡在末尾，回读落在中途只拿到 run:1 无 fin:1 被误判未跑完。现 JS SAVE 统一带 tq（总发包数），自动与手动 force 两处固定回读合并为单一弹性回读出口：按 tq 动态算上限 clamp(20s+tq×2.2s, 45s, 300s)、每 15s 轮询，act/q 仍在增长即继续等，连续 2 轮无增长或触顶才按无 fin 收口，拿到 fin:1/stop:1 立即收尾。所有发包参数/桥/成功判据/门禁/去重/风控/分榜判据/入账口径零改动。",
                 @"【进森林即睡：取消进食等待，回归极简判据】v6.9.10：①按「20:00 后什么时候进蚂蚁森林就什么时候睡，不必等吃完」撤销 v6.9.7~6.9.8 的进食中前置拦截与补发「必须空盆」条件，进食中也照常发 sleep，仅在服务端新鲜真值已睡(SLEEP/SLEEPING)或明确外出(被雇佣 HIRE 等)时跳过；②被雇佣外出不发包、不占名额，召回回来后（在家真值 HOME 或缓存过期兜底）下次进森林即发 sleep，与自动投喂互不阻塞；③既然进食不再阻塞，名额回收机制兜底服务端拒睡：距上次发包>=15分钟、未睡且未明确外出即释放名额补发，当日补发上限由2放宽至4（首轮1+补发4=5次，仍不刷包）。发包参数/桥/门禁/时段(20:00~次日07:59)/UID名额隔离/风控/分榜判据/入账口径零改动。",
@@ -10980,7 +10981,7 @@ static NSString *afDailyTaskRerunAction6912(NSString *name) {
     NSString *name = gesture.view.accessibilityLabel;
     if (!action.length) return;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"单独补跑「%@」一次？", name ?: action]
-                                                                message:@"只重置这一项，其他项与整轮进度不变；不改轮次、不开启新一轮，仍受总闸与风控门禁约束。"
+                                                                message:@"只重置这一项，其他项与整轮进度不变；不改轮次、不开启新一轮。仍受总闸、静默窗、风控冷却约束；模块仍在运行中会跳过。"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [ac addAction:[UIAlertAction actionWithTitle:@"单独补跑" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
@@ -11000,7 +11001,7 @@ static NSString *afDailyTaskRerunAction6912(NSString *name) {
     [mgr afClearDailyModuleFull6912:title];
     [mgr recordStage:[NSString stringWithFormat:@"日常任务状态 · 单独补跑「%@」一次（其余项与整轮进度不变）", title ?: action]];
     if ([action isEqualToString:@"bookread"]) {
-        [[AFBookRead shared] runFromHomeLoop];
+        [[AFBookRead shared] runFromHomeLoopForced6913];
     } else if ([action isEqualToString:@"eggsdonate"] || [action isEqualToString:@"walkdonate"]) {
         afRunDonate61Forced(action);
     } else {
@@ -11306,10 +11307,12 @@ static void initializeManager(void) {
             [defaults setInteger:0 forKey:kToday60];
         }
     } else {
-        manager.todayCollectedEnergy = 0;
-        [defaults setInteger:0 forKey:kToday60];
-        [defaults setObject:today forKey:kDate60];
-        [defaults synchronize];
+        // v6.9.13: 跨天清零统一收敛到 checkAndResetTodayEnergyIfNeeded——
+        //   此前这里提前把 todayCollectedEnergyDate 写成 today，导致随后 checkAndResetTodayEnergyIfNeeded
+        //   判「同日」跳过两榜(afFriendCollectRankToday/afPkFriendCollectRankToday)与分项清零，
+        //   昨日榜单残留跨天累积（真机 12-30 好友榜 350g 里 274g 为 12-29 残留）。
+        //   单一清零入口会同时清今日/分项/两榜并写入日期，禁止在此重复写日期。
+        [manager checkAndResetTodayEnergyIfNeeded];
     }
     // 知遥版：自动收取（好友能量）与后台循环默认关闭。
     // 老版本升级后首次启动做一次性归零，避免旧配置里存的 YES 让开关仍默认打开；

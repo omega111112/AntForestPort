@@ -5240,8 +5240,14 @@ static NSString *sPendingEnergyRainGrantName = nil;
     PSDJsBridge *bridge = self.jsBridge;
     if (!bridge) return;
     NSString *today = getCurrentDateString();
-    if ([sEnergyRainDoneDate isEqualToString:today]) return;
-    if (sEnergyRainInProgress) return;
+    // v6.9.13: 长按单独补跑(force=YES)放行「今日已检查/已完成」内存标记——
+    //   此前 force 只绕节流、绕不过 sEnergyRainDoneDate，导致长按能量雨零发包零日志。
+    //   进行中锁仍保留防并发，仅对 force 补跑打一条跳过说明，避免静默误导。
+    if (!force && [sEnergyRainDoneDate isEqualToString:today]) return;
+    if (sEnergyRainInProgress) {
+        if (force) [self recordStage:@"能量雨：补跑跳过（上一轮仍在进行中）"];
+        return;
+    }
     static NSTimeInterval sLastRainQueryTime = 0;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (!force && (now - sLastRainQueryTime < 60.0)) return;
@@ -5421,8 +5427,12 @@ static BOOL sWhackMoleInProgress = NO;
     PSDJsBridge *bridge = self.jsBridge;
     if (!bridge) return;
     NSString *today = getCurrentDateString();
-    if ([sWhackMoleDoneDate isEqualToString:today]) return;
-    if (sWhackMoleInProgress) return;
+    // v6.9.13: 同能量雨——长按补跑 force 放行当日已完成标记，保留进行中锁并对 force 打跳过说明。
+    if (!force && [sWhackMoleDoneDate isEqualToString:today]) return;
+    if (sWhackMoleInProgress) {
+        if (force) [self recordStage:@"打地鼠：补跑跳过（上一轮仍在进行中）"];
+        return;
+    }
     static NSTimeInterval sLastMoleStartTime = 0;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     if (!force && (now - sLastMoleStartTime < 60.0)) return;
@@ -5635,9 +5645,13 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
     if (!sEcoLifeDoneDate.length) {
         sEcoLifeDoneDate = [[NSUserDefaults standardUserDefaults] stringForKey:afStatsScopedKey(@"ecoLifeDoneDate")];
     }
-    if ([sEcoLifeDoneDate isEqualToString:today]) return;
+    // v6.9.13: 同能量雨——长按补跑 force 放行当日已完成标记，保留进行中防并发并对 force 打跳过说明。
+    if (!force && [sEcoLifeDoneDate isEqualToString:today]) return;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    if (sEcoLifeInProgress && (now - sEcoLifeInProgressAt < 45.0)) return;
+    if (sEcoLifeInProgress && (now - sEcoLifeInProgressAt < 45.0)) {
+        if (force) [self recordStage:@"光盘打卡：补跑跳过（上一轮仍在进行中）"];
+        return;
+    }
     static NSTimeInterval sLastEcoLifeStartTime = 0;
     if (!force && (now - sLastEcoLifeStartTime < 120.0)) return;
     sLastEcoLifeStartTime = now;
@@ -20043,6 +20057,10 @@ static NSString *sAFLogLoadedScope6545 = nil;
                     NSString *bid = [rawBid isKindOfClass:NSString.class] ? (NSString *)rawBid : ([rawBid respondsToSelector:@selector(stringValue)] ? [rawBid stringValue] : nil);
                     id overTime = [bubble objectForKey:@"overTime"];
                     id remainEnergy = [bubble objectForKey:@"remainEnergy"];
+                    // v6.9.13: 黑名单在扫描阶段统一拦住——此前 afIsFriendBlacklisted 只用于浇水与
+                    //   collectBubbles:，屏蔽好友仍被打「收取好友能量球」误导日志并排队进收集队列。
+                    //   此处一处拦住 AVAILABLE / WAITING / canHelpCollect 三个分支，本人能量不受影响。
+                    if (bUserId.length && ![bUserId isEqualToString:self.myUserId] && [self afIsFriendBlacklisted:bUserId]) continue;
                     
                     //可收取直接收取
                     if([[bubble objectForKey:@"collectStatus"] isEqualToString:@"AVAILABLE"] && bUserId.length && bid.length){
@@ -20504,7 +20522,8 @@ static NSString *sAFLogLoadedScope6545 = nil;
         };
     });
     NSArray<NSString *> *cands = nameToFullKeys[taskName] ?: @[taskName];
-    NSString *key = afDailyDoneKey6518(getCurrentDateString());
+    NSString *day6913 = getCurrentDateString();
+    NSString *key = afDailyDoneKey6518(day6913);
     NSMutableDictionary *map = [[NSUserDefaults.standardUserDefaults dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
     BOOL changed = NO;
     for (NSString *c in cands) {
@@ -20512,6 +20531,27 @@ static NSString *sAFLogLoadedScope6545 = nil;
         if (map[fk]) { [map removeObjectForKey:fk]; changed = YES; }
     }
     if (changed) [NSUserDefaults.standardUserDefaults setObject:map forKey:key];
+    // v6.9.13: 同步清这一项的实时进度(done/total)——此前只清 #full，看板 makeItem 的
+    //   「done>=total 判 ✓」仍会让补跑后状态看起来没变化。只清当前项 modKey，不动其他项与整轮。
+    static NSDictionary<NSString *, NSString *> *nameToModKey6913 = nil;
+    static dispatch_once_t onceModKey6913;
+    dispatch_once(&onceModKey6913, ^{
+        nameToModKey6913 = @{
+            @"能量雨": @"RAIN", @"打地鼠": @"EARN", @"光盘": @"ECOLIFE", @"庄园": @"MANOR",
+            @"金豆": @"GOLDENBEAN", @"农场": @"FARM", @"领奖励": @"REWARD", @"保护地": @"MONOPOLY",
+            @"海洋": @"OCEAN", @"摸鱼": @"AIFISH", @"物种": @"DODO", @"新村": @"VILLAGE",
+            @"无纸化阅读": @"BOOKREAD"
+        };
+    });
+    NSString *modKey6913 = nameToModKey6913[taskName];
+    if (modKey6913.length) {
+        NSString *pKey6913 = afDailyModuleProgressKey6550(day6913);
+        NSMutableDictionary *pm6913 = [[NSUserDefaults.standardUserDefaults dictionaryForKey:pKey6913] mutableCopy];
+        if (pm6913[modKey6913]) {
+            [pm6913 removeObjectForKey:modKey6913];
+            [NSUserDefaults.standardUserDefaults setObject:pm6913 forKey:pKey6913];
+        }
+    }
 }
 
 // ===== v6.5.67: 完全移植原作者 v3.4.2 dailyTaskStatusSnapshot（只读快照，纯展示、不发包、不改判据）=====
@@ -22327,7 +22367,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.12"
+#define AF_PLUGIN_VERSION @"6.9.13"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

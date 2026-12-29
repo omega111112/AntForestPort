@@ -24,6 +24,8 @@
 + (void)watchReaderPage:(id)webView;
 // 首页后台入口：用已缓存登录态直接跑一轮上报（无页面依赖）
 - (void)runFromHomeLoop;
+// v6.9.13: 看板长按单独补跑专用——跳过 doneToday，其他门禁/登录态/并发保护一致
+- (void)runFromHomeLoopForced6913;
 
 // v6.5.69 一键入口（对齐薛宇航 3.3.3 handleReadForestTap / startOneTapRead）：
 //   设置页点「无纸阅读」一行时调用——判今日满额/执行中/有效登录令牌；

@@ -1135,10 +1135,19 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
 // v6.5.3 移植：首页后台循环入口——用已缓存的 Cookie/token 直接跑一轮上报。
 //   不依赖任何页面 webview；没有缓存登录态时会打一条低频日志后返回，等进一次阅读页抓登录态。
 - (void)runFromHomeLoop {
+    [self afRunFromHomeLoopInternal:NO];
+}
+
+// v6.9.13: 长按单独补跑——只跳过 doneToday 今日上限，三件套门禁/登录态/并发互斥一律不变
+- (void)runFromHomeLoopForced6913 {
+    [self afRunFromHomeLoopInternal:YES];
+}
+
+- (void)afRunFromHomeLoopInternal:(BOOL)force6913 {
     if (![self enabled]) return;
     // v6.5.8 P1 门禁收口：接入三件套单一出口（全局+总闸+静默），静默期不再上报，风控口径收紧不放松。
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return;
-    if ([self doneToday]) return;
+    if (!force6913 && [self doneToday]) return;
     if (gBRRunning) return; // 页面流程正在跑，避免重复
     // 没有任何登录态：低频日志提示后返回（不进页面拿不到，符合 iOS 能力边界）
     NSString *cached = [self cachedToken];
