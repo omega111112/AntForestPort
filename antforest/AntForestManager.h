@@ -397,6 +397,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSDictionary<NSString *, id> *)afRoutineStatusSnapshot;
 // v6.5.67: 原作者 v3.4.2 dailyTaskStatusSnapshot 六字段只读快照（纯展示，不发包、不改判据）
 - (NSDictionary<NSString *, id> *)dailyTaskStatusSnapshot;
+// v6.9.12: 看板长按单独补跑——只清这一项的 #full 今日完成标记（纯展示记账）
+- (void)afClearDailyModuleFull6912:(NSString *)taskName;
 - (NSString *)afRoutineProgressText;
 - (NSString *)afNextRoutineRunTimePhrase;
 @end

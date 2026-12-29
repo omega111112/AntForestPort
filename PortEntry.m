@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.11"
+#define AF_VERSION_TAG  @"v6.9.12"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2275,7 +2275,11 @@ static void afRunMemberWelfareTask6527(void) { afRunMemberSubTask6527(@"WelfareT
 // 找森林首页 webView（知遥版现成工具），注入自闭环脚本；回包由 JS 写 localStorage，这里只读进度记日志。
 // v6.5.58：按 mid 独立判断「今日已完成 / 失败冷却中」，只注入待跑子项；
 //   注入前不写任何当天标记，14 秒回读确认成功才写对应子项的完成标记，失败记 30 分钟冷却。
-static void afRunDonate61(void) {
+// v6.9.12: onlyMid 非空时为看板长按单独补跑——只跑该子项并跳过当日成功/失败冷却，
+//   三件套门禁与软降温照旧，不改任何发包判据与去重口径。
+static void afRunDonate61Forced(NSString *onlyMid);
+static void afRunDonate61(void) { afRunDonate61Forced(nil); }
+static void afRunDonate61Forced(NSString *onlyMid) {
     if (![[AntForestManager sharedInstance] afAutomationBaseGateOpen]) return; // v6.5.8 P1：三件套门禁单一出口（全局+总闸+静默）
     if (!afDonateOn61()) return;
     // 联动阶段1软降温：读同一个 key，限流期不注入（避免跨文件 static 依赖）
@@ -2293,8 +2297,12 @@ static void afRunDonate61(void) {
     NSMutableArray *todo = [NSMutableArray array];
     for (NSArray *pair in mods) {
         NSString *mid = pair[0];
-        if (afDonateDoneToday658(mid)) continue;  // 该子项今日已确认成功
-        if (afDonateRetryWait658(mid)) continue;  // 该子项失败冷却中
+        if (onlyMid.length) {
+            if (![mid isEqualToString:onlyMid]) continue;
+        } else {
+            if (afDonateDoneToday658(mid)) continue;  // 该子项今日已确认成功
+            if (afDonateRetryWait658(mid)) continue;  // 该子项失败冷却中
+        }
         [todo addObject:pair];
     }
     if (!todo.count) return;
@@ -3542,6 +3550,9 @@ static void installEarnEnergyCollector(id controller) {
 // v6.5.18: 任务 chip 网格容器 + 定时刷新（切号/新日志后实时更新，纯展示不发包）
 @property (nonatomic, strong) UIStackView *taskGridHost6518;
 @property (nonatomic, strong) NSTimer *dailyRefreshTimer6518;
+// v6.9.12: 长按任务胶囊 0.5s 弹确认框单独补跑（对齐薛 3.3.3，复用现有手动补跑出口）
+- (void)dailyTaskPillLongPressed6912:(UILongPressGestureRecognizer *)gesture;
+- (void)afDailyTaskSingleRerun6912:(NSString *)action title:(NSString *)title;
 @end
 
 // v6.5.56: 一比一还原薛宇航 3.3.2 beta1 重度状态面板 AFRoutineStatusPanel / Section / Row
@@ -5209,6 +5220,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【日常任务状态长按单独补跑】v6.9.12：仿薛 3.3.3 态势感知「长按任务色块 → 确认卡 → 单独补跑一次」，给日常任务状态面板 15 个任务胶囊加 0.5 秒长按手势（allowableMovement=CGFLOAT_MAX 防手指微抖失败），弹系统确认卡说明「只重置这一项，其他项与整轮进度不变；不改轮次、不开启新一轮，仍受总闸与风控门禁约束」。确认后仅清该项 #full 今日完成标记（AntForestManager.afClearDailyModuleFull6912，按 UID+日期隔离），再复用手动面板既有单项补跑出口 manualRunAction / afRunDonate61Forced / AFBookRead.runFromHomeLoop，零新增发包入口、零重复链路；单跑前统一过 afAutomationBaseGateOpen 三件套门禁，不改任何发包参数、成功判据、去重、风控与分榜口径。",
                 @"【V781超时刷屏收敛+运动/步数复活弹性回读】v6.9.11：①00:37~00:38 账号2真机日志 V781 一轮连刷 8 条「无有效回包（超时，继续下一项）」、每包白等 6s 共空发 15 包：根因是超时回调逐条打明细且熔断只认「连续空壳≥10 / 当日90包」，超时不计数不熔断。现逐条超时明细删净（超时数已由「本轮汇总」承载），单轮连续 3 次超时(≈18s 无有效回包)即判桥暂不可用、清空剩余队列提前收口，下一轮桥恢复照常自动重试；零新增跨轮冷却/风控参数、零漏领风险。②运动路线/步数复活/运动商家「每次跑不完·3分钟后补跑」根因：steprevive 17项≈37跳×1.5~2.0s≈65~75s，固定 75s 回读正好卡在末尾，回读落在中途只拿到 run:1 无 fin:1 被误判未跑完。现 JS SAVE 统一带 tq（总发包数），自动与手动 force 两处固定回读合并为单一弹性回读出口：按 tq 动态算上限 clamp(20s+tq×2.2s, 45s, 300s)、每 15s 轮询，act/q 仍在增长即继续等，连续 2 轮无增长或触顶才按无 fin 收口，拿到 fin:1/stop:1 立即收尾。所有发包参数/桥/成功判据/门禁/去重/风控/分榜判据/入账口径零改动。",
                 @"【进森林即睡：取消进食等待，回归极简判据】v6.9.10：①按「20:00 后什么时候进蚂蚁森林就什么时候睡，不必等吃完」撤销 v6.9.7~6.9.8 的进食中前置拦截与补发「必须空盆」条件，进食中也照常发 sleep，仅在服务端新鲜真值已睡(SLEEP/SLEEPING)或明确外出(被雇佣 HIRE 等)时跳过；②被雇佣外出不发包、不占名额，召回回来后（在家真值 HOME 或缓存过期兜底）下次进森林即发 sleep，与自动投喂互不阻塞；③既然进食不再阻塞，名额回收机制兜底服务端拒睡：距上次发包>=15分钟、未睡且未明确外出即释放名额补发，当日补发上限由2放宽至4（首轮1+补发4=5次，仍不刷包）。发包参数/桥/门禁/时段(20:00~次日07:59)/UID名额隔离/风控/分榜判据/入账口径零改动。",
                 @"【全链路复查收尾：删判定日志+结果日志单出口+睡眠文案纠正】v6.9.9：①真机22:04补发第1次后小鸡已确认入睡，v6.9.5~6.9.8为排查加的「小鸡睡觉判定 · <原因>」一次性日志整条链删净（函数与全部6处调用点），跳过事实仍写afSleepDecision61决策记账与afSleepSkip61_按日键（导出detail可见），普通日志不再刷排查项；补发日志改准确文案（无新鲜真值时不再显示「服务端真值 （未睡/未进食/在家）」）；②从头到尾复查日志链路：删除V781 13处与afV781LogResult687一对一重复的明细结果日志（厨房垃圾/果园食材/每日食材/零食机/亲密家庭/AI厨房/改分/限定活动），结果统一由单出口打印并计入成功/跳过统计，入口检查/汇总/过程异常日志不动；③修庄园状态文案：isEating含睡眠态（防空盆误投喂），原日志一律报「小鸡正在进食中」，现按真实isSleeping区分「小鸡睡眠中」/「小鸡正在进食中」，判据与发包零改动；④核对内存5分钟节流、高频日志300秒/30秒节流、发包去重闸门与每日轮次上限均健全，零发包参数/门禁/风控/分榜判据/入账口径改动。",
@@ -10740,6 +10752,26 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     return pill;
 }
 
+// v6.9.12: 15 项看板任务名 → 本地手动面板既有单项补跑 action（零新增发包入口、零重复链路）
+static NSString *afDailyTaskRerunAction6912(NSString *name) {
+    if ([name isEqualToString:@"能量雨"]) return @"rain";
+    if ([name isEqualToString:@"打地鼠"]) return @"mole";
+    if ([name isEqualToString:@"光盘"]) return @"eco";
+    if ([name isEqualToString:@"庄园"]) return @"manor";
+    if ([name isEqualToString:@"金豆"]) return @"golden";
+    if ([name isEqualToString:@"农场"]) return @"farm";
+    if ([name isEqualToString:@"领奖励"]) return @"reward";
+    if ([name isEqualToString:@"保护地"]) return @"patrol";
+    if ([name isEqualToString:@"海洋"]) return @"ocean";
+    if ([name isEqualToString:@"摸鱼"]) return @"aifish";
+    if ([name isEqualToString:@"物种"]) return @"dodo";
+    if ([name isEqualToString:@"新村"]) return @"village";
+    if ([name isEqualToString:@"无纸化阅读"]) return @"bookread";
+    if ([name isEqualToString:@"捐蛋"]) return @"eggsdonate";
+    if ([name isEqualToString:@"捐步"]) return @"walkdonate";
+    return nil;
+}
+
 // v6.5.67: 完全移植原作者 v3.4.2 AntForestDailyStatusPanel——全部数据直接从 dailyTaskStatusSnapshot 六字段取，
 //   保留本地 15 项 + 5 秒定时刷新；右上角薛版实时进度与重度面板不动。
 - (void)viewDidLoad {
@@ -10923,9 +10955,58 @@ static void afAddChipGrid6514(UIStackView *stack, NSArray<UIView *> *chips, NSIn
     }
     NSMutableArray *taskPills = [NSMutableArray array];
     for (NSDictionary *it in items) {
-        [taskPills addObject:[self statusPillWithText:it[@"text"] state:it[@"state"] height:38]];
+        NSString *name = it[@"name"] ?: @"";
+        NSString *action = afDailyTaskRerunAction6912(name);
+        UILabel *pill = [self statusPillWithText:it[@"text"] state:it[@"state"] height:38];
+        if (action.length) {
+            // v6.9.12: 长按 0.5s 单独补跑；allowableMovement=CGFLOAT_MAX 避免手指微抖导致手势 Failed
+            pill.userInteractionEnabled = YES;
+            pill.accessibilityIdentifier = action;
+            pill.accessibilityLabel = name;
+            UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(dailyTaskPillLongPressed6912:)];
+            lp.minimumPressDuration = 0.5;
+            lp.allowableMovement = CGFLOAT_MAX;
+            [pill addGestureRecognizer:lp];
+        }
+        [taskPills addObject:pill];
     }
     afAddChipGrid6514(host, taskPills, 3);
+}
+
+// v6.9.12: 仿薛 3.3.3「长按任务色块 → 确认卡 → 单独补跑一次」
+- (void)dailyTaskPillLongPressed6912:(UILongPressGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan) return;
+    NSString *action = gesture.view.accessibilityIdentifier;
+    NSString *name = gesture.view.accessibilityLabel;
+    if (!action.length) return;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"单独补跑「%@」一次？", name ?: action]
+                                                                message:@"只重置这一项，其他项与整轮进度不变；不改轮次、不开启新一轮，仍受总闸与风控门禁约束。"
+                                                         preferredStyle:UIAlertControllerStyleAlert];
+    [ac addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:@"单独补跑" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+        [self afDailyTaskSingleRerun6912:action title:name];
+    }]];
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (void)afDailyTaskSingleRerun6912:(NSString *)action title:(NSString *)title {
+    AntForestManager *mgr = AntForestManager.sharedInstance;
+    if (!mgr.enableGlobalAutomation || ![mgr afAutomationBaseGateOpen]) {
+        afShowToast(@"总闸或静默期未开，无法单独补跑");
+        [mgr recordStage:[NSString stringWithFormat:@"日常任务状态 · 单独补跑「%@」被跳过：总闸关闭或处于静默期", title ?: action]];
+        return;
+    }
+    // 只清这一项的 #full 今日完成标记，其他项、整轮进度、统计与日志一概不动
+    [mgr afClearDailyModuleFull6912:title];
+    [mgr recordStage:[NSString stringWithFormat:@"日常任务状态 · 单独补跑「%@」一次（其余项与整轮进度不变）", title ?: action]];
+    if ([action isEqualToString:@"bookread"]) {
+        [[AFBookRead shared] runFromHomeLoop];
+    } else if ([action isEqualToString:@"eggsdonate"] || [action isEqualToString:@"walkdonate"]) {
+        afRunDonate61Forced(action);
+    } else {
+        [mgr manualRunAction:action];
+    }
+    afShowToast([NSString stringWithFormat:@"已单独补跑：%@", title ?: action]);
 }
 
 - (void)dealloc {

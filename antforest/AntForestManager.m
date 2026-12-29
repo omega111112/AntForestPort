@@ -20488,6 +20488,31 @@ static NSString *sAFLogLoadedScope6545 = nil;
 - (void)afRecordModuleProgress6550:(NSString *)moduleKey done:(NSInteger)done total:(NSInteger)total {
     afRecordDailyModuleProgress6550(moduleKey, done, total);
 }
+// v6.9.12: 看板长按「单独补跑」——只清这一项的 #full 今日完成标记，其他项/整轮进度/统计/日志不动。
+//   对齐薛 3.3.3「只重置这一项，其他色块与整轮进度不变」；纯展示记账复位，不发包、不改任何判据。
+- (void)afClearDailyModuleFull6912:(NSString *)taskName {
+    if (!taskName.length) return;
+    static NSDictionary<NSString *, NSArray<NSString *> *> *nameToFullKeys = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        nameToFullKeys = @{
+            @"能量雨": @[@"能量雨"], @"打地鼠": @[@"打地鼠"], @"光盘": @[@"光盘"],
+            @"庄园": @[@"蚂蚁庄园", @"庄园"], @"金豆": @[@"金豆"], @"农场": @[@"芭芭农场", @"农场"],
+            @"领奖励": @[@"领奖励"], @"保护地": @[@"保护地"], @"海洋": @[@"海洋"],
+            @"摸鱼": @[@"摸鱼"], @"物种": @[@"物种"], @"新村": @[@"蚂蚁新村", @"新村"],
+            @"无纸化阅读": @[@"无纸化阅读"], @"捐蛋": @[@"捐蛋"], @"捐步": @[@"捐步"]
+        };
+    });
+    NSArray<NSString *> *cands = nameToFullKeys[taskName] ?: @[taskName];
+    NSString *key = afDailyDoneKey6518(getCurrentDateString());
+    NSMutableDictionary *map = [[NSUserDefaults.standardUserDefaults dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    BOOL changed = NO;
+    for (NSString *c in cands) {
+        NSString *fk = [c stringByAppendingString:@"#full"];
+        if (map[fk]) { [map removeObjectForKey:fk]; changed = YES; }
+    }
+    if (changed) [NSUserDefaults.standardUserDefaults setObject:map forKey:key];
+}
 
 // ===== v6.5.67: 完全移植原作者 v3.4.2 dailyTaskStatusSnapshot（只读快照，纯展示、不发包、不改判据）=====
 //   六字段 headerStatus/items/energy/scheduledEnabled/scheduledTimes/copyText 逐字对齐作者；
@@ -22302,7 +22327,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.11"
+#define AF_PLUGIN_VERSION @"6.9.12"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
