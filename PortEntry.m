@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.17"
+#define AF_VERSION_TAG  @"v6.9.18"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2479,14 +2479,29 @@ static void afRunDonate61Forced(NSString *onlyMid) {
         NSString *afRankSelfUid76 = AntForestManager.sharedInstance.myUserId ?: ([[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"");
         if ([uid isKindOfClass:NSString.class] && [(NSString *)uid isEqualToString:afRankSelfUid76]) return;
         NSString *name = [obj[@"n"] isKindOfClass:NSString.class] ? obj[@"n"] : @"好友";
-        // v3.2.51: 历史排行榜记录名为"好友"占位时, 用 uid 实时回查 friendsName 补真名(当前数据立即生效)。
-        if ([name isEqualToString:@"好友"] && [uid isKindOfClass:NSString.class]) {
+        // v3.2.51 + v6.9.18 ①: 「好友」占位与「好友·uid后4位」兜底名都用 uid 实时回查 friendsName 补真名。
+        //   v6.9.16 写榜时把兜底名固化进持久字典 n 字段，v6.9.17 反查补到真名后，旧条件只认 @"好友"，
+        //   导致早先收的那几条永远刷不出真名；此处仅放宽展示层回查并顺手更正持久 n 字段，
+        //   分榜判据/入账/风控/发包参数零改动。
+        BOOL afNeedsNameRefresh6918 = [name isEqualToString:@"好友"] ||
+            ([name hasPrefix:@"好友·"] && [uid isKindOfClass:NSString.class] &&
+             [(NSString *)uid length] > 4 &&
+             [name isEqualToString:[NSString stringWithFormat:@"好友·%@", [(NSString *)uid substringFromIndex:((NSString *)uid).length - 4]]]);
+        if (afNeedsNameRefresh6918 && [uid isKindOfClass:NSString.class]) {
             id afLiveContact = AntForestManager.sharedInstance.friendsName[uid];
             NSString *afLiveName = nil;
             if ([afLiveContact isKindOfClass:NSString.class]) afLiveName = (NSString *)afLiveContact;
             else afLiveName = [AntForestManager extractNameFromDictionary:afLiveContact];
-            if (afLiveName.length && ![afLiveName isEqualToString:@"好友"]) name = afLiveName;
-            else if ([(NSString *)uid length] > 4) {
+            if (afLiveName.length && ![afLiveName isEqualToString:@"好友"]) {
+                name = afLiveName;
+                NSMutableDictionary *afRankEntry6918 = [obj mutableCopy];
+                NSMutableDictionary *afRankSnap6918 = [[[NSUserDefaults standardUserDefaults] dictionaryForKey:key] mutableCopy];
+                if (afRankEntry6918 && afRankSnap6918) {
+                    afRankEntry6918[@"n"] = afLiveName;
+                    afRankSnap6918[uid] = afRankEntry6918;
+                    [[NSUserDefaults standardUserDefaults] setObject:afRankSnap6918 forKey:key];
+                }
+            } else if ([(NSString *)uid length] > 4) {
                 name = [NSString stringWithFormat:@"好友·%@", [(NSString *)uid substringFromIndex:((NSString *)uid).length - 4]];
             }
         }
@@ -5232,6 +5247,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【森友榜兜底名实时回填+新村终态判定】v6.9.18：①真机 17:19 森友榜后收的3位已显示真名（*胜华/*刚/*晓红），早先4位仍停在「好友·uid后4位」——根因是 v6.9.16 写榜时把兜底名固化进持久字典 n 字段，而 loadRank 只在 n==「好友」时才回查 friendsName，v6.9.17 反查补到真名也刷不出旧条目。现把「好友·uid后4位」兜底名纳入同一实时回查条件，补到真名即替换显示并顺手更正持久 n 字段；打开/切换榜单即自动回填，零新增发包、分榜判据/入账/风控零改动。②蚂蚁新村 16:58/17:05 已打「今日加速产币任务已全部完成（服务端无待办，其余3项需手动交互已跳过）」看板仍待跑——根因是跳过版保护 afAutoItemsAllDoneSkippedSummary75 正则只认「已完成 a/b 项，其余 c 项需手动交互已跳过」，不认「服务端无待办」写法，令 #full 不置位；快照新村 doneLogs 又漏登记这条终态短语。现扩展识别「服务端无待办」终态并补进 doneLogs，纯展示判定、零发包与成功判据改动。",
                 @"【森友榜昵称反查补齐】v6.9.17：真机 v6.9.16 森友榜 4 位随机森友仍只显示「好友·uid后4位」——根因是既有官方按 uid 批量反查昵称链路 queryExistingAccounts（ensureFriendProfilesLoaded，8s 防抖/50 个一批/走 safeFlushBridge）采集来源仅 friendsRank/waterFriendIds/energyRainGrantFriends/manorHireFriendIds/friendsName，自 v6.9.3 分榜判据收窄后随机森友进了森友榜却脱离了反查集合；而气泡收取回包里 userBaseInfo/userEnergy 是本人、气泡项只有 userId/bubbleId/collectedEnergy，被动补抓必然落空。现把森友榜与好友榜今日 uid、friendsBubbles.allKeys 并入「仅展示用」缺名反查集合，扩展回包补抓容器覆盖 contactsDicArray/accounts/accountList/userInfoMap 等，补到昵称即按账号落盘并 post AFRankNamesUpdated6917 通知让已打开的榜单即时重绘；严格只补空 friendsName，绝不写 afRealAlipayFriendUids，分榜判据/入账/风控/发包参数零改动。",
                 @"【调度自旋收敛+森友榜身份兜底】v6.9.16：①刷新预算按整轮计——原串行链每派发一步清零 sVitalityAutoRefreshRounds，令 8 轮上限形同虚设，2.5s 刷新反复回捞同一批任务刷屏；现只在全新一轮串行链开始时重置，上限真正生效。②同一任务跨场景去重——按 action+标题挡住队列与本轮已提交的同名浏览/完成/领取任务，杜绝领奖励/绿洲乐园/海洋重复入队，不写完成缓存、失败仍有重试机会。③串行链自带 25 分钟总时长熔断、单步等待 210s→90s、超时一并清在途队列与 vitalityTaskRunning——修中途退出/桥断后旧队列永久占锁导致保护地/新村排不到的问题，按超时安排 15 分钟后静默补漏。④右上角进度文案修正——等待态显示真实等待秒数(≤90s)，非等待态才显示整轮耗时，不再把整轮耗时误写成「等前序模块 2028s」。⑤森友榜身份兜底——显示名册补抓独立于 isCollectBubbleResp 门槛(分榜判据未动)、friendDisplayNameForUser 兼容 NSString/NSDictionary，真名仍缺失时榜单显示「好友·uid后4位」可区分不同森友。零新增发包、零风控/门禁/入账口径放宽。",
                 @"【森友榜昵称补抓】v6.9.15：真机 15:54 森友榜 4 位(5/4/2/1g)全显示「好友」占位——根因是显示名册 friendsName 的两处写入均覆盖不到随机森友：总榜 totalDatas 只含支付宝好友/总榜用户，而 matchFriendIdAndBubbles 的 !isCollectBubbleResp 门槛把 collectEnergy 收取回包排除；收能量后 friendsName 恒空，写榜/展示/收取日志三处只能回落「好友」。现 recordCollectedEnergyFromResponse 成功入账时按已确认 userId 从该气泡与好友页回包补抓昵称(只补空不覆盖已有真名、严格校验候选 uid 防串名)，并兼容名册 NSString/NSDictionary 两种存储；写榜、榜单回查与「成功收取好友X的能量」日志三处同步拿到真名。零新增发包、零风控/门禁/分榜判据/入账口径改动。",

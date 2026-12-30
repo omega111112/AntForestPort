@@ -704,7 +704,10 @@ static BOOL afAutoItemsAllDoneSkippedSummary75(NSString *body) {
     NSInteger a = [[body substringWithRange:[m rangeAtIndex:1]] integerValue];
     NSInteger b = [[body substringWithRange:[m rangeAtIndex:2]] integerValue];
     NSInteger c = [[body substringWithRange:[m rangeAtIndex:3]] integerValue];
-    return (a > 0 && b > 0 && (a + c) >= b);
+    if (a > 0 && b > 0 && (a + c) >= b) return YES;
+    // v6.9.18 ②: 「蚂蚁新村 · 今日加速产币任务已全部完成（服务端无待办，其余 N 项需手动交互已跳过）」
+    //   表明可自动项已全部做完、仅剩必须手动交互项，与 a+c>=b 等价；0/N 全跳过与其它汇总仍不放松。
+    return [body containsString:@"服务端无待办"] && [body containsString:@"今日加速产币任务已全部完成"];
 }
 static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
     if (!stage.length) return;
@@ -20833,7 +20836,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
         makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"], @[@"OCEAN", @"RESCUE"], YES),
         makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：今日可用摸鱼次数已全部摸完"], @[@"AIFISH"], NO),
         makeItem(@"物种", @"DODO", self.enableAutoDodoTasks && globalOn, @[@"神奇物种：今日免费抽卡机会已全部用完"], @[@"ANTDODO", @"DODO"], NO),
-        makeItem(@"新村", @"VILLAGE", self.enableAutoAntVillage && globalOn, @[@"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 当前账号未开通蚂蚁新村，今日不再检查", @"蚂蚁新村 · 已发起今日加速产币签到"], @[], NO),
+        makeItem(@"新村", @"VILLAGE", self.enableAutoAntVillage && globalOn, @[@"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 当前账号未开通蚂蚁新村，今日不再检查", @"蚂蚁新村 · 已发起今日加速产币签到", @"蚂蚁新村 · 今日加速产币任务已全部完成"], @[], NO),
         makeItem(@"无纸化阅读", @"BOOKREAD", [[NSUserDefaults standardUserDefaults] boolForKey:@"enableBookRead"] && globalOn, @[@"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"], @[], NO),
         makeItem(@"捐蛋", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐蛋成功·已核实", @"今日已捐蛋(成功)"], @[], NO),
         makeItem(@"捐步", @"", [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableDonate61"] && globalOn, @[@"捐步成功", @"今日已捐步(成功)"], @[], NO),
@@ -22544,7 +22547,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.17"
+#define AF_PLUGIN_VERSION @"6.9.18"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
