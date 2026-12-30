@@ -18,6 +18,10 @@
 @interface AntForestManager (AFDrainQueuedManualActions6919)
 - (void)afDrainQueuedManualActions6919;
 @end
+// v6.9.21 ⑥: 手动海洋补跑豁免自动路径 2s 节流（跨分类前向声明）
+@interface AntForestManager (AFManualOceanQuery6921)
+- (void)queryOceanTaskListWithForce:(BOOL)force manual:(BOOL)manual;
+@end
 
 @implementation AntForestManager
 
@@ -86,10 +90,12 @@ static NSString *afStepFullKw670(NSString *stepKey) {
     };
     return m[stepKey];
 }
+// v6.9.21 ④: 调度跳过一律查 #autoDone（可自动项全做完，含跳过版汇总）；
+//   看板 ✓ 仍查严格 #full，两本账分离后既不再虚报完成，也不会因收紧 #full 导致已完成模块反复重跑。
 static BOOL afStepIsFullDone670(NSString *stepKey, NSDictionary *doneMap) {
     NSString *kw = afStepFullKw670(stepKey);
     if (!kw.length || !doneMap.count) return NO;
-    return [doneMap[[kw stringByAppendingString:@"#full"]] boolValue];
+    return [doneMap[[kw stringByAppendingString:@"#autoDone"]] boolValue];
 }
 static NSArray<NSString *> *afTaskOrderDefaultKeys(void) {
     // 与当前分支串行链 steps 顺序严格一致（能量雨→打地鼠→光盘→庄园→金豆→农场→新村→领奖→保护地→海洋清理→海洋任务→摸鱼→物种）
@@ -702,6 +708,40 @@ static void afRecordStageHook6920(NSString *cleanStage);
 //   所有可自动项都做完了，仅剩必须手动交互的项 → 应视为该模块今日已完成（置 #full）。
 //   典型「已完成 30/38 项，其余 8 项需手动交互已跳过」→ 30+8==38 → YES；
 //   「已完成 0/4 项，其余 4 项需手动交互已跳过」→ a==0 → NO，保住 v6.5.60 的 0/4 误报修复。
+// v6.9.21 ①: 严格真终态——跳过版汇总里只有「蚂蚁新村 · 今日加速产币任务已全部完成（服务端无待办…）」
+//   是服务端确认无可自动待办的真终态；「已完成 a/b 项，其余 c 项需手动交互已跳过」中 c 由 total-done
+//   直接算出，a+c==b 恒成立，只代表可自动项处理完、仍有未完成项，绝不能当作看板 ✓。
+static BOOL afStrictFullSummary6921(NSString *body) {
+    return [body containsString:@"服务端无待办"] && [body containsString:@"今日加速产币任务已全部完成"];
+}
+// v6.9.21 ①: 从跳过版汇总提取真实完成进度 a/b，供看板如实显示「部分 a/b」
+static NSArray<NSNumber *> *afSkippedSummaryProgress6921(NSString *body) {
+    if (![body containsString:@"需手动交互已跳过"]) return nil;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"已完成\\s*(\\d+)/(\\d+)\\s*项[^，]*，其余\\s*(\\d+)\\s*项需手动交互已跳过" options:0 error:nil];
+    if (!re) return nil;
+    NSTextCheckingResult *m = [re firstMatchInString:body options:0 range:NSMakeRange(0, body.length)];
+    if (!m || m.numberOfRanges < 4) return nil;
+    NSInteger a = [[body substringWithRange:[m rangeAtIndex:1]] integerValue];
+    NSInteger b = [[body substringWithRange:[m rangeAtIndex:2]] integerValue];
+    if (a <= 0 || b <= 0) return nil;
+    return @[@(a), @(b)];
+}
+static NSString *afModKeyForFullKw6921(NSString *kw) {
+    static NSDictionary *rev = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        NSDictionary *fwd = @{
+            @"RAIN": @"能量雨", @"EARN": @"打地鼠", @"ECOLIFE": @"光盘", @"MANOR": @"蚂蚁庄园",
+            @"GOLDENBEAN": @"金豆", @"FARM": @"芭芭农场", @"REWARD": @"领奖励", @"MONOPOLY": @"保护地",
+            @"OCEAN": @"海洋", @"AIFISH": @"摸鱼", @"DODO": @"物种", @"VILLAGE": @"蚂蚁新村",
+            @"BOOKREAD": @"无纸化阅读"
+        };
+        for (NSString *k in fwd) m[fwd[k]] = k;
+        rev = [m copy];
+    });
+    return rev[kw];
+}
 static BOOL afAutoItemsAllDoneSkippedSummary75(NSString *body) {
     if (![body containsString:@"需手动交互已跳过"]) return NO;
     NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"已完成\\s*(\\d+)/(\\d+)\\s*项[^，]*，其余\\s*(\\d+)\\s*项需手动交互已跳过" options:0 error:nil];
@@ -711,10 +751,11 @@ static BOOL afAutoItemsAllDoneSkippedSummary75(NSString *body) {
     NSInteger a = [[body substringWithRange:[m rangeAtIndex:1]] integerValue];
     NSInteger b = [[body substringWithRange:[m rangeAtIndex:2]] integerValue];
     NSInteger c = [[body substringWithRange:[m rangeAtIndex:3]] integerValue];
+    // v6.9.21 ①: 注意 c 在所有拼装点都是 total-done，故 a+c==b 恒成立，只要做了 1 项就为真；
+    //   因此本函数结果仅用于 #autoDone（调度跳过），绝不再作为看板 ✓ 的 #full 依据。
     if (a > 0 && b > 0 && (a + c) >= b) return YES;
-    // v6.9.18 ②: 「蚂蚁新村 · 今日加速产币任务已全部完成（服务端无待办，其余 N 项需手动交互已跳过）」
-    //   表明可自动项已全部做完、仅剩必须手动交互项，与 a+c>=b 等价；0/N 全跳过与其它汇总仍不放松。
-    return [body containsString:@"服务端无待办"] && [body containsString:@"今日加速产币任务已全部完成"];
+    // v6.9.18 ②: 新村服务端无待办是真终态，同时置 #full 与 #autoDone
+    return afStrictFullSummary6921(body);
 }
 static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
     if (!stage.length) return;
@@ -741,9 +782,8 @@ static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
     BOOL skippedTail = [body containsString:@"需手动交互已跳过"];
     // v6.5.75: 跳过版汇总里「可自动项已全部完成、仅剩手动交互项」也算完成（a>0 且 a+c>=b），
     //   修复「已完成 30/38、其余 8 项需手动」却显示「部分」而非 ✓；0/N 全跳过仍不置 #full。
-    BOOL autoAllDone = afAutoItemsAllDoneSkippedSummary75(body);
-    // 「全部完成」阶段文案（donePhrases → kw#full）
-    if (!skippedTail || autoAllDone) {
+    if (!skippedTail) {
+        // 真终态日志（donePhrases 命中）→ 同时置 #full（看板 ✓）与 #autoDone（调度跳过）
         for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
             NSString *kw = row[0];
             if (![body containsString:kw]) continue;
@@ -751,13 +791,29 @@ static void afMarkRoutineModuleDoneFromStage(NSString *stage) {
             for (NSUInteger i = 1; i < row.count; i++) {
                 if ([body containsString:row[i]]) { hit = YES; break; }
             }
-            // v6.5.75: 跳过版汇总里「可自动项已全做完」不必再逐字命中 donePhrase
-            //   （如「领奖励：当前有效活力值任务已全部完成（已完成 30/38 项，其余 8 项需手动…）」
-            //    不含「本轮常规任务与阶梯大奖已全部调度执行完毕”），直接按模块 kw 置完成。
-            if (autoAllDone) hit = YES;
             if (hit) {
                 NSString *fk = [kw stringByAppendingString:@"#full"];
+                NSString *ak = [kw stringByAppendingString:@"#autoDone"];
                 if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
+                if (![marks[ak] boolValue]) { marks[ak] = @(YES); changed = YES; }
+            }
+        }
+    } else if (afAutoItemsAllDoneSkippedSummary75(body)) {
+        // v6.9.21 ①: 拆两本账——跳过版汇总只置 #autoDone（调度跳过，行为零回归），
+        //   仅服务端无待办真终态（新村）额外置 #full（看板 ✓）；真实进度 a/b 写进度字典显示「部分 a/b」。
+        BOOL villageStrictFull = afStrictFullSummary6921(body);
+        NSArray<NSNumber *> *ab = afSkippedSummaryProgress6921(body);
+        for (NSString *kw in afDailyDoneKeywords6518()) {
+            if (![body containsString:kw]) continue;
+            if (villageStrictFull && [kw isEqualToString:@"蚂蚁新村"]) {
+                NSString *fk = [kw stringByAppendingString:@"#full"];
+                if (![marks[fk] boolValue]) { marks[fk] = @(YES); changed = YES; }
+            }
+            NSString *ak = [kw stringByAppendingString:@"#autoDone"];
+            if (![marks[ak] boolValue]) { marks[ak] = @(YES); changed = YES; }
+            if (ab.count == 2) {
+                NSString *modKey = afModKeyForFullKw6921(kw);
+                if (modKey.length) afRecordDailyModuleProgress6550(modKey, [ab[0] integerValue], [ab[1] integerValue]);
             }
         }
     }
@@ -772,32 +828,25 @@ static void afMarkDailyDone6518FromLog(NSString *cleanMessage) {
 static void afBackfillRoutineModuleDoneFromLogs(void) {
     AntForestManager *mgr = [AntForestManager sharedInstance];
     NSString *day = getCurrentDateString();
-    if ([[mgr afDailyDoneMap6518ForDay:day] count] > 0) return;
     for (id obj in mgr.logRecord) {
         NSString *raw = [obj isKindOfClass:NSString.class] ? obj : [obj description];
         if (!raw.length || ![raw hasPrefix:day]) continue;
         afMarkRoutineModuleDoneFromStage(raw);
     }
 }
-// v6.5.60: 一次性纠偏——清除当天由「当前有效…已全部完成（已完成 a/b 项，其余 c 项需手动交互已跳过）」
-//   跳过版汇总日志误置的 #full（如芭芭农场 0/4 项全跳过却打勾）。仅作用于 donePhrases 含「当前有效」
-//   的模块，且当天无「不带跳过尾缀」的真实完成日志支撑时才清除；按 UID+日期隔离仅执行一次。
-//   纯展示记账：不改日志正文、发包判据、成功判据、门禁、去重与风控。
+// v6.9.21 ③: 升级一次性纠偏——清除当天由旧版 a+c>=b 恒真式误置的 #full，
+//   覆盖全部 15 项（原仅 donePhrases 含「当前有效」的模块，漏掉保护地/领奖励/物种）；
+//   只清 #full、不动 #autoDone，保证调度跳过行为零回归；仅当存在真终态日志支撑时才保留 #full。
+//   按 UID+日期隔离仅执行一次，纯展示记账、零发包、零风控/入账改动。
 static void afReconcileSkippedFull660(NSString *day) {
     if (!day.length) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
-    NSString *flag = afStatsScopedKey([NSString stringWithFormat:@"afSkippedFullReconciled660_%@", day]);
+    NSString *flag = afStatsScopedKey([NSString stringWithFormat:@"afSkippedFullReconciled6921_%@", day]);
     if ([d boolForKey:flag]) return;
     [d setBool:YES forKey:flag];
     NSString *key = afDailyDoneKey6518(day);
     NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy];
     if (!marks.count) return;
-    NSMutableSet<NSString *> *suspectKws = [NSMutableSet set];
-    for (NSArray<NSString *> *row in afDailyFullPhrases6543()) {
-        for (NSUInteger i = 1; i < row.count; i++) {
-            if ([row[i] containsString:@"当前有效"]) { [suspectKws addObject:row[0]]; break; }
-        }
-    }
     AntForestManager *mgr = [AntForestManager sharedInstance];
     NSMutableArray<NSString *> *dayBodies = [NSMutableArray array];
     for (id obj in mgr.logRecord) {
@@ -809,7 +858,7 @@ static void afReconcileSkippedFull660(NSString *day) {
         if (body.length) [dayBodies addObject:body];
     }
     BOOL changed = NO;
-    for (NSString *kw in suspectKws) {
+    for (NSString *kw in afDailyDoneKeywords6518()) {
         NSString *fk = [kw stringByAppendingString:@"#full"];
         if (![marks[fk] boolValue]) continue;
         BOOL hasCleanFull = NO, hasSkippedSummary = NO;
@@ -821,11 +870,9 @@ static void afReconcileSkippedFull660(NSString *day) {
                 BOOL hit = NO;
                 for (NSUInteger i = 1; i < row.count; i++) if ([body containsString:row[i]]) { hit = YES; break; }
                 if (!hit) continue;
-                // v6.5.75: 跳过版汇总若满足「可自动项已全做完、仅剩手动交互」，视为有效完成支撑，
-                //   不清除对应 #full（与 afMarkRoutineModuleDoneFromStage 口径一致）。
                 if (skipped) {
-                    if (afAutoItemsAllDoneSkippedSummary75(body)) hasCleanFull = YES;
-                    else hasSkippedSummary = YES;
+                    if (afStrictFullSummary6921(body)) hasCleanFull = YES;
+                    else if ([body containsString:@"已完成"]) hasSkippedSummary = YES;
                 } else hasCleanFull = YES;
             }
         }
@@ -4894,6 +4941,11 @@ static NSString *sOceanQuizCompletedDate = nil;
 }
 
 -(void)queryOceanTaskListWithForce:(BOOL)force {
+    [self queryOceanTaskListWithForce:force manual:NO];
+}
+// v6.9.21 ⑥: 真机 20:41:09 → 20:41:11 同一批 21 个海洋任务 2 秒内被 WebView 加载/链刷新/递归刷新
+//   多路 force=YES 重复探测；现自动路径统一 2s 节流（不再因 force=YES 绕过），长按/手动补跑 manual:YES 豁免。
+-(void)queryOceanTaskListWithForce:(BOOL)force manual:(BOOL)manual {
     if (!isWithinTaskActiveHours()) return;
     if (!self.enableAutoOceanTasks) return;
     PSDJsBridge *bridge = self.oceanBridge ?: self.jsBridge;
@@ -4902,7 +4954,7 @@ static NSString *sOceanQuizCompletedDate = nil;
     
     static NSTimeInterval lastQueryOceanTaskListTime = 0;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    if (!force && (now - lastQueryOceanTaskListTime < 2.0)) return;
+    if (!manual && (now - lastQueryOceanTaskListTime < 2.0)) return;
     lastQueryOceanTaskListTime = now;
     
     // 主动让 WebView 触发 pullRefresh 事件，刷新前端页面与抽屉组件
@@ -9053,11 +9105,11 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             } else if (monoBridge && data[@"totalDiceCount"] != nil && [data[@"totalDiceCount"] integerValue] > 0 && sMonoRollsInCycle < 20 && (nowMono - sLastMonoRollAt >= 1.4)) {
                 NSInteger remainDice = [data[@"totalDiceCount"] integerValue];
-                // v6.9.20 ⑦: 真机 18:48:10 / 18:48:13 同一「剩余 1 次」重复掷骰：
-                //   同一 remainDice 值 5s 内再次出现说明上次 rollDice 尚未被服务端消耗，跳过重复发包。
+                // v6.9.21 ⑥: 真机 20:39:36 → 20:39:49 同一「剩余 1 次」间隔 13s 重复掷骰，
+                //   5s 防重窗口漏过；延至 30s，同一骰子数未刷新前不重发 rollDice（零风控放宽）。
                 static NSInteger sLastRolledDiceCount6920 = -1;
                 static NSTimeInterval sLastRolledAt6920 = 0;
-                if (remainDice != sLastRolledDiceCount6920 || nowMono - sLastRolledAt6920 >= 5.0) {
+                if (remainDice != sLastRolledDiceCount6920 || nowMono - sLastRolledAt6920 >= 30.0) {
                     sLastRolledDiceCount6920 = remainDice;
                     sLastRolledAt6920 = nowMono;
                     sMonoRollsInCycle++;
@@ -18466,6 +18518,36 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 }
                 [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 侦察按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6919 componentsJoinedByString:@"、"]]];
             }
+            // v6.9.21 ④: 首轮(runMode=0)与侦察轮(runMode=2)同样按 #autoDone 跳过今日可自动项已完成的模块组
+            //   （补漏轮已在上方过滤，此处不重复），reward 始终保留作奖励复核；长按单项补跑清两键后豁免。
+            //   避免「已完成又反复跑」；零新增发包，总发包下降。
+            if (runMode != 1) {
+                NSDictionary *doneMap6921 = [self afDailyDoneMap6518ForDay:today];
+                NSMutableArray<dispatch_block_t> *residualSteps6921 = [NSMutableArray array];
+                NSMutableArray<NSString *> *residualKeys6921 = [NSMutableArray array];
+                NSMutableArray<NSString *> *skippedNames6921 = [NSMutableArray array];
+                NSUInteger i6921 = 0;
+                while (i6921 < steps.count) {
+                    NSString *k6921 = stepKeys[i6921];
+                    NSMutableArray<dispatch_block_t> *grp6921 = [NSMutableArray array];
+                    while (i6921 < steps.count && [stepKeys[i6921] isEqualToString:k6921]) {
+                        [grp6921 addObject:steps[i6921]];
+                        i6921++;
+                    }
+                    if (![k6921 isEqualToString:@"reward"] && afStepIsFullDone670(k6921, doneMap6921)) {
+                        NSString *nm6921 = afTaskOrderShortName6538(k6921);
+                        if (nm6921.length && ![skippedNames6921 containsObject:nm6921]) [skippedNames6921 addObject:nm6921];
+                        continue;
+                    }
+                    [residualSteps6921 addObjectsFromArray:grp6921];
+                    for (NSUInteger j6921 = 0; j6921 < grp6921.count; j6921++) [residualKeys6921 addObject:k6921];
+                }
+                steps = residualSteps6921;
+                stepKeys = residualKeys6921;
+                if (skippedNames6921.count) {
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 今日可自动项已完成，跳过 %lu 项：%@（长按单项可补跑）", (unsigned long)skippedNames6921.count, [skippedNames6921 componentsJoinedByString:@"、"]]];
+                }
+            }
             
             if (!steps.count) {
                 sSerialRoutineRunning = NO;
@@ -21003,7 +21085,9 @@ static NSString *sAFLogLoadedScope6545 = nil;
     BOOL changed = NO;
     for (NSString *c in cands) {
         NSString *fk = [c stringByAppendingString:@"#full"];
+        NSString *ak = [c stringByAppendingString:@"#autoDone"];
         if (map[fk]) { [map removeObjectForKey:fk]; changed = YES; }
+        if (map[ak]) { [map removeObjectForKey:ak]; changed = YES; }
     }
     if (changed) [NSUserDefaults.standardUserDefaults setObject:map forKey:key];
     // v6.9.13: 同步清这一项的实时进度(done/total)——此前只清 #full，看板 makeItem 的
@@ -21060,7 +21144,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
             // v6.5.85: 补回金豆本地完成短语后，保住 v6.5.60/v6.5.75 的跳过版口径——
             //   含「需手动交互已跳过」的汇总行仅当「可自动项全做完」(a>0 且 a+c>=b) 才算完成，
             //   防止「已完成 0/N 项，其余 N 项需手动交互已跳过」被子串误判为 ✓。
-            if ([line containsString:@"需手动交互已跳过"] && !afAutoItemsAllDoneSkippedSummary75(line)) continue;
+            if ([line containsString:@"需手动交互已跳过"] && !afStrictFullSummary6921(line)) continue;
             for (NSString *kw in keywords) {
                 if ([line containsString:kw]) return YES;
             }
@@ -22852,7 +22936,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.20"
+#define AF_PLUGIN_VERSION @"6.9.21"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
@@ -23268,7 +23352,7 @@ static NSDictionary *afParseReleaseInfo684(NSData *data, NSURLResponse *response
         [self queryMonopolyTaskListWithForce:YES];
     } else if ([action isEqualToString:@"oceanTasks"]) {
         [self recordStage:@"手动操作 · 立即执行神奇海洋任务"];
-        [self queryOceanTaskListWithForce:YES];
+        [self queryOceanTaskListWithForce:YES manual:YES];
     } else if ([action isEqualToString:@"aifish"]) {
         [self recordStage:@"手动操作 · 立即执行 AI 摸鱼"];
         [self queryAIFishTaskListWithForce:YES];
