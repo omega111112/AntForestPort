@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.15"
+#define AF_VERSION_TAG  @"v6.9.16"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2480,6 +2480,9 @@ static void afRunDonate61Forced(NSString *onlyMid) {
             if ([afLiveContact isKindOfClass:NSString.class]) afLiveName = (NSString *)afLiveContact;
             else afLiveName = [AntForestManager extractNameFromDictionary:afLiveContact];
             if (afLiveName.length && ![afLiveName isEqualToString:@"好友"]) name = afLiveName;
+            else if ([(NSString *)uid length] > 4) {
+                name = [NSString stringWithFormat:@"好友·%@", [(NSString *)uid substringFromIndex:((NSString *)uid).length - 4]];
+            }
         }
         [rows addObject:@{@"n": name, @"e": @(grams)}];
     }];
@@ -2923,7 +2926,10 @@ static void afSleepSkip61(NSString *why) {
     if ([contact isKindOfClass:NSDictionary.class]) nm = [AntForestManager extractNameFromDictionary:contact];
     else if ([contact isKindOfClass:NSString.class]) nm = (NSString *)contact;
     if (!nm.length) nm = [self friendDisplayNameForUser:userId];
-    if (nm.length) entry[@"n"] = nm;
+    // v6.9.16 ⑤: 随机森友回包始终不带昵称时，用 uid 后 4 位兜底，
+    //   避免森友榜多条清一色「好友」无法区分；纯展示，不改分榜判据与入账口径。
+    if (nm.length && ![nm isEqualToString:@"好友"]) entry[@"n"] = nm;
+    else if (userId.length > 4) entry[@"n"] = [NSString stringWithFormat:@"好友·%@", [userId substringFromIndex:userId.length - 4]];
     rank[userId] = entry;
     [d setObject:rank forKey:rankKey];
 }
@@ -5220,6 +5226,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【调度自旋收敛+森友榜身份兜底】v6.9.16：①刷新预算按整轮计——原串行链每派发一步清零 sVitalityAutoRefreshRounds，令 8 轮上限形同虚设，2.5s 刷新反复回捞同一批任务刷屏；现只在全新一轮串行链开始时重置，上限真正生效。②同一任务跨场景去重——按 action+标题挡住队列与本轮已提交的同名浏览/完成/领取任务，杜绝领奖励/绿洲乐园/海洋重复入队，不写完成缓存、失败仍有重试机会。③串行链自带 25 分钟总时长熔断、单步等待 210s→90s、超时一并清在途队列与 vitalityTaskRunning——修中途退出/桥断后旧队列永久占锁导致保护地/新村排不到的问题，按超时安排 15 分钟后静默补漏。④右上角进度文案修正——等待态显示真实等待秒数(≤90s)，非等待态才显示整轮耗时，不再把整轮耗时误写成「等前序模块 2028s」。⑤森友榜身份兜底——显示名册补抓独立于 isCollectBubbleResp 门槛(分榜判据未动)、friendDisplayNameForUser 兼容 NSString/NSDictionary，真名仍缺失时榜单显示「好友·uid后4位」可区分不同森友。零新增发包、零风控/门禁/入账口径放宽。",
                 @"【森友榜昵称补抓】v6.9.15：真机 15:54 森友榜 4 位(5/4/2/1g)全显示「好友」占位——根因是显示名册 friendsName 的两处写入均覆盖不到随机森友：总榜 totalDatas 只含支付宝好友/总榜用户，而 matchFriendIdAndBubbles 的 !isCollectBubbleResp 门槛把 collectEnergy 收取回包排除；收能量后 friendsName 恒空，写榜/展示/收取日志三处只能回落「好友」。现 recordCollectedEnergyFromResponse 成功入账时按已确认 userId 从该气泡与好友页回包补抓昵称(只补空不覆盖已有真名、严格校验候选 uid 防串名)，并兼容名册 NSString/NSDictionary 两种存储；写榜、榜单回查与「成功收取好友X的能量」日志三处同步拿到真名。零新增发包、零风控/门禁/分榜判据/入账口径改动。",
                 @"【无纸化阅读满额尾差补记】v6.9.14：真机 11:01 无纸化阅读服务端已打满 150/150 g，但看板分项只记 140 g——根因是临近满额每章开头查询 /user/forestPro 时，一旦读到 current>=total 就只打「今日已满额」并直接 return，漏记上次结算基线 lastEnergy 到 current 的 10 g 尾差（章末查询分支原本按差值正常记账）。现章首满额早退分支在本轮已建立基线(lastEnergy>=0)且确有上涨时补记 current-lastEnergy 并走统一 addPlayEnergy 记账入口（分项名「无纸化阅读」），打一行「补齐服务端尾差 +Xg」；本轮首章即满额(lastEnergy<0，能量来自服务端既有进度)仍不补记，避免重复入账。统计口径保持「今日=全部入账总和」不变，零上报节奏/发包/门禁/去重/风控改动。",
                 @"【跨天榜单清零+长按补跑真生效+黑名单扫描过滤】v6.9.13：①真机 12-30 好友榜合计 350g 中仅 76g 为当日实收、274g 为 12-29 残留——根因是启动 initializeManager 跨天分支提前把 todayCollectedEnergyDate 写成今天，令 checkAndResetTodayEnergyIfNeeded 判「同日」跳过两榜与分项清零；现跨天清零统一收敛到单一入口，不再提前写日期，好友榜/森友榜与今日统计严格同日。②v6.9.12 长按单独补跑只清 #full、不清各模块内存今日标记与进度字典，能量雨/打地鼠/光盘的 s*DoneDate==today 不看 force 直接静默 return（长按能量雨两次零发包零日志）、无纸化阅读 doneToday 同样早退；现 force 补跑放行这三个模块的当日完成标记（保留进行中锁并对 force 打跳过说明）、阅读新增 runFromHomeLoopForced6913 放行 doneToday、afClearDailyModuleFull6912 同步清该项进度字典 done/total，确认卡文案如实说明进行中/风控冷却仍会跳过；风控、名额、静默窗与发包参数零放宽。③好友黑名单此前只拦浇水与 collectBubbles:，扫描阶段仍对已屏蔽好友打「收取好友能量球」误导日志并入队；现扫描处一处拦住 AVAILABLE/WAITING/canHelpCollect 三分支，本人能量不受影响。主题/液态玻璃零改动。",

@@ -1309,11 +1309,14 @@ dispatch_queue_t globalSerialQueueTest;
 - (NSString *)friendDisplayNameForUser:(NSString *)uid {
     if (!uid.length) return @"好友";
     if ([uid isEqualToString:self.myUserId]) return @"自己";
-    NSDictionary *contact = nil;
+    id contact = nil;
     @synchronized(self) {
-        contact = [self.friendsName[uid] isKindOfClass:NSDictionary.class] ? self.friendsName[uid] : nil;
+        contact = self.friendsName[uid];
     }
-    NSString *name = [AntForestManager extractNameFromDictionary:contact];
+    // v6.9.16 ⑤: 兼容 friendsName 的 NSString / NSDictionary 两种存储
+    //   （v6.9.15 补抓写的是字符串，旧函数只认字典，导致其余 20+ 处名册回查仍读成「好友」）
+    NSString *name = [contact isKindOfClass:NSString.class] ? (NSString *)contact
+        : ([contact isKindOfClass:NSDictionary.class] ? [AntForestManager extractNameFromDictionary:contact] : nil);
     return name.length ? name : @"好友";
 }
 
@@ -3681,6 +3684,10 @@ static NSTimeInterval sSerialGapFillMinWaitSec = 1500.0;
 static NSString *sSerialScoutDay = nil;
 static NSInteger sSerialScoutCountToday = 0;
 static NSTimeInterval sLastSerialScoutAt = 0;
+// v6.9.16: 只读展示用「当前步骤等待起点」，避免把整轮耗时误显示成等待前序的秒数
+static NSTimeInterval sSerialRoutineWaitSince6916 = 0;
+// v6.9.16: 本轮队列去重集合（action|title），仅挡同一轮内跨场景重复入队，不跨轮、不替代服务端判据
+static NSMutableSet<NSString *> *sVitalityQueuedKeys6916 = nil;
 
 // ===== v6.5.56 B档（一比一还原薛宇航 3.3.2 beta1）：串行链只读「当前步骤/等待模块」轨迹埋点 =====
 //   对齐薛版 afPersistRoutineLiveTraceStep / afRoutineLiveTrace / afSaveResumeStepIndex /
@@ -3782,6 +3789,7 @@ static void initDailyTaskCache(void) {
         } else {
             gDailyCompletedTasks = [NSMutableSet set];
             gDailyFailedTasks = [NSMutableSet set];
+            [sVitalityQueuedKeys6916 removeAllObjects];
             if (vitalityTaskQueue) {
                 [vitalityTaskQueue removeAllObjects];
             }
@@ -10022,6 +10030,40 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     }];
                 }
             }
+        }
+        
+        // v6.9.16 ②: 同一任务跨场景去重——2.5s 刷新重拉时不再把队列里已有或本轮已提交过的
+        //   「同 action + 同标题」浏览/完成/领取任务重复入队（领奖励与绿洲乐园共用任务池、海洋随机任务重复领）。
+        //   仅挡重复排队，不写任何完成缓存、不改服务端判据；签到/多阶段/阶梯大奖 exempt，失败仍有重试机会。
+        if (newlyParsedTasks.count > 0) {
+            NSMutableSet<NSString *> *activeKeys6916 = [NSMutableSet set];
+            for (NSDictionary *q6916 in vitalityTaskQueue) {
+                NSString *qa6916 = q6916[@"action"];
+                NSString *qt6916 = q6916[@"title"];
+                if ([qa6916 isKindOfClass:NSString.class] && [qt6916 isKindOfClass:NSString.class] && qt6916.length) {
+                    [activeKeys6916 addObject:[NSString stringWithFormat:@"%@|%@", qa6916, qt6916]];
+                }
+            }
+            if (!sVitalityQueuedKeys6916) sVitalityQueuedKeys6916 = [NSMutableSet set];
+            NSMutableArray<NSDictionary *> *deduped6916 = [NSMutableArray arrayWithCapacity:newlyParsedTasks.count];
+            NSMutableSet<NSString *> *batchKeys6916 = [NSMutableSet set];
+            for (NSDictionary *item6916 in newlyParsedTasks) {
+                NSString *a6916 = item6916[@"action"];
+                NSString *t6916 = item6916[@"title"];
+                BOOL eligible6916 = [a6916 isKindOfClass:NSString.class] &&
+                    ([a6916 isEqualToString:@"browse"] || [a6916 isEqualToString:@"finish"] || [a6916 isEqualToString:@"receive"]) &&
+                    [t6916 isKindOfClass:NSString.class] && t6916.length > 0 &&
+                    ![t6916 containsString:@"#"] && ![t6916 hasPrefix:@"acc_"] &&
+                    ![item6916[@"isMultiStage"] boolValue];
+                if (eligible6916) {
+                    NSString *k6916 = [NSString stringWithFormat:@"%@|%@", a6916, t6916];
+                    if ([activeKeys6916 containsObject:k6916] || [sVitalityQueuedKeys6916 containsObject:k6916] || [batchKeys6916 containsObject:k6916]) continue;
+                    [batchKeys6916 addObject:k6916];
+                    [sVitalityQueuedKeys6916 addObject:k6916];
+                }
+                [deduped6916 addObject:item6916];
+            }
+            newlyParsedTasks = deduped6916;
         }
         
         BOOL shouldStartLoop = NO;
@@ -18022,6 +18064,11 @@ static BOOL oceanPlanLoggedThisRound = NO;
             
             sSerialRoutineRunning = YES;
             sSerialRoutineStartedAt = nowSec;
+            // v6.9.16 ①: 刷新预算与队列去重集合只在「全新一轮串行链」开始时重置，
+            //   不再每派发一步清零（原每步清零令 8 轮上限形同虚设、2.5s 刷新无限自旋）。
+            sVitalityAutoRefreshRounds = 0;
+            sFarmAutoRefreshRounds = 0;
+            [sVitalityQueuedKeys6916 removeAllObjects];
             sSerialRoutineSilentScout = (runMode != 0);
             sSerialRoutineHadWork = NO;
             sSerialRoutineHitRefreshCap = NO;
@@ -18231,12 +18278,38 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     runStepAtIndex = nil;
                     return;
                 }
-                // 先等前一个模块（包括尾步！）的任务队列、装扮抽抽乐、金豆夺宝或 2.5s 自动刷新彻底跑完，单步最多宽容等待 210 秒（3.5 分钟），超时则记账供稍后静默补漏
+                // v6.9.16 ③: 中途退出/桥断时旧队列可能永久占住 vitalityTaskRunning，
+                //   只清刷新/抽抽乐/金豆锁不够，下一步仍会白等；超时强推时一并复位在途队列与运行锁，
+                //   残余任务交由下一轮刷新与静默补漏重拉（不写完成缓存、不放宽风控）。
+                void (^clearStaleQueue6916)(void) = ^{
+                    @synchronized(strongSelf) {
+                        if (vitalityTaskQueue) [vitalityTaskQueue removeAllObjects];
+                        vitalityTaskRunning = NO;
+                        gCurrentExecutingTaskKey = nil;
+                        gCurrentExecutingTaskIsMultiStage = NO;
+                    }
+                    sVitalityRefreshPending = NO;
+                    sManorDrawRunning = NO;
+                    sGbRunning = NO;
+                };
+                // v6.9.16 ③: 串行链自带 25 分钟总时长熔断——原先总看门狗只在 autoCollectBubblesWithRush 检查，
+                //   自动收取=关且后台循环=3600s 时最长 1 小时才救一次，保护地/新村被前序卡死轮不到派发。
+                //   现每步都检查整轮耗时，超时直接走收尾并按超时安排 15 分钟后补漏，零风控放宽。
+                if (sSerialRoutineStartedAt > 0 && [[NSDate date] timeIntervalSince1970] - sSerialRoutineStartedAt > 1500.0) {
+                    anyStepTimedOut = YES;
+                    clearStaleQueue6916();
+                    [strongSelf recordStage:@"日常任务：本轮串行链已达 25 分钟总时长上限，提前收口（15 分钟后静默补漏未跑模块）"];
+                    runStepAtIndex(steps.count);
+                    return;
+                }
+                // 先等前一个模块（包括尾步！）的任务队列、装扮抽抽乐、金豆夺宝或 2.5s 自动刷新彻底跑完；
+                // v6.9.16 ③: 单步宽容等待 210s → 90s，避免每步吃满超时把整轮拖到半小时以上。
                 if (vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning) {
                     NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
                     if (sWaitingStepIdx != idx) {
                         sWaitingStepIdx = idx;
                         sWaitingStepSince = nowW;
+                        sSerialRoutineWaitSince6916 = nowW;
                         // v6.5.56 B档只读轨迹：等待前一步收尾（纯展示，不改等待/超时判据）
                         // v6.5.65: waitName 传「前序模块名」而非「等待前一步收尾」——薛版「日常任务 %@ · 等%@ %lds」
                         //   的第二个 %@ 是前序模块名，旧值自带「等待」会与格式串的「等」叠成「等等待前一步收尾」（多一个等字）。
@@ -18248,16 +18321,16 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         afPersistRoutineLiveTraceStep(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"等待",
                                                           (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, prevStep6556);
                     }
-                    if (nowW - sWaitingStepSince < 210.0) {
+                    if (nowW - sWaitingStepSince < 90.0) {
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                             if (runStepAtIndex) runStepAtIndex(idx);
                         });
                         return;
                     }
                     anyStepTimedOut = YES;
-                    sVitalityRefreshPending = NO;
-                    sManorDrawRunning = NO;
-                    sGbRunning = NO;
+                    sSerialRoutineWaitSince6916 = 0;
+                    clearStaleQueue6916();
+                    [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：等前序模块超时（90s），已清在途队列继续派发后续模块"]];
                 }
                 if (idx >= steps.count) {
                     if (myRunToken == sSerialRoutineRunToken) {
@@ -18326,8 +18399,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 }
                 sWaitingStepIdx = NSNotFound;
                 sWaitingStepSince = 0;
-                sVitalityAutoRefreshRounds = 0;
-                sFarmAutoRefreshRounds = 0;
+                sSerialRoutineWaitSince6916 = 0;
+                // v6.9.16 ①: 此处不再清零 sVitalityAutoRefreshRounds / sFarmAutoRefreshRounds，
+                //   8 轮刷新预算按整轮计，杜绝跨步骤重置造成的自旋死循环。
                 sVitalityRefreshPending = NO;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
                 NSString *stepName5656 = idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"收尾";
@@ -19870,6 +19944,38 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                         [(NSArray *)bubblesList firstObject][@"collectedEnergy"] != nil &&
                                         [(NSArray *)bubblesList firstObject][@"collectStatus"] == nil);
             
+            // v6.9.16 ⑤: 显示名册补抓独立于 isCollectBubbleResp 门槛——
+            //   分榜判据自 v6.9.3 已回归 friendsRank.allKeys∪afRealAlipayFriendUids，friendsName 仅作昵称展示；
+            //   任意回包中「同一字典明确 userId + 昵称」均可只补空写入，不参与扫描/识别/复活，
+            //   不覆盖已有真名、绝不写本人、严格同字典 uid 校验，零新增发包/零风控影响。
+            {
+                NSMutableArray<NSDictionary *> *cands6916 = [NSMutableArray array];
+                for (NSDictionary *container6916 in @[dict ?: @{}, resData ?: @{}]) {
+                    for (NSString *k6916 in @[@"userBaseInfo", @"userEnergy", @"combineHandlerVOMap", @"bubbles", @"wateringBubbles"]) {
+                        id v6916 = container6916[k6916];
+                        if ([v6916 isKindOfClass:NSDictionary.class]) {
+                            [cands6916 addObject:v6916];
+                        } else if ([v6916 isKindOfClass:NSArray.class]) {
+                            for (id e6916 in (NSArray *)v6916) {
+                                if ([e6916 isKindOfClass:NSDictionary.class]) [cands6916 addObject:e6916];
+                            }
+                        }
+                    }
+                }
+                for (NSDictionary *c6916 in cands6916) {
+                    id u6916 = c6916[@"userId"];
+                    NSString *uid6916 = [u6916 isKindOfClass:NSString.class] ? (NSString *)u6916 : nil;
+                    if (!uid6916.length || [uid6916 isEqualToString:self.myUserId]) continue;
+                    if (self.friendsName[uid6916]) continue;
+                    NSString *nm6916 = [AntForestManager extractNameFromDictionary:c6916];
+                    if (nm6916.length && ![nm6916 isEqualToString:@"好友"]) {
+                        @synchronized(self) {
+                            if (!self.friendsName[uid6916]) self.friendsName[uid6916] = nm6916;
+                        }
+                    }
+                }
+            }
+            
             if(!isCollectBubbleResp && (bubblesList || wateringBubblesList) && userInfoMap) {
                 // 1. 提取登录账户 UID (loginUserBaseInfo 恒等于当前登录用户)
                 NSString *loginUid = dict[@"loginUserBaseInfo"][@"userId"] ?: resData[@"loginUserBaseInfo"][@"userId"];
@@ -20800,6 +20906,8 @@ static NSString *sAFLogLoadedScope6545 = nil;
         @"gapFillPending": @(sSerialGapFillPending),
         @"scoutCountToday": @(sSerialScoutCountToday),
         @"runElapsedSec": @(sSerialRoutineRunning && sSerialRoutineStartedAt > 0 ? (NSInteger)MAX(0.0, now - sSerialRoutineStartedAt) : 0),
+        // v6.9.16 ④: 等待前序模块的真实等待秒数（与整轮耗时分开，不再把整轮耗时误显示成「等前序模块 XXXXs」）
+        @"waitElapsedSec": @(sSerialRoutineRunning && sSerialRoutineWaitSince6916 > 0 ? (NSInteger)MAX(0.0, now - sSerialRoutineWaitSince6916) : 0),
         @"doneFull": @(doneFull),
         @"doneRan": @(doneRan),
         @"totalItems": @(totalItems),
@@ -20837,12 +20945,14 @@ static NSString *sAFLogLoadedScope6545 = nil;
         NSString *step = s[@"activeStep"] ?: @"";
         NSString *wait = s[@"waitName"] ?: @"";
         NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
+        NSInteger waitElapsed = [s[@"waitElapsedSec"] integerValue];
         if (wait.length) {
             // v6.5.65: 薛版格式「日常任务 %@ · 等%@ %lds」已含「等」，waitName 不得再以「等/等待」开头，
             //   兼容当天残留的旧轨迹值，剥掉重复前缀，杜绝「等等待」三连字。
             while ([wait hasPrefix:@"等"]) wait = [wait substringFromIndex:1];
             if (!wait.length) wait = @"前序模块";
-            return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", step.length ? step : @"巡检", wait, (long)elapsed];
+            // v6.9.16 ④: 等待态显示真实等待秒数（最多 90s），非等待态才显示整轮耗时。
+            return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", step.length ? step : @"巡检", wait, (long)waitElapsed];
         }
         if (step.length) return [NSString stringWithFormat:@"日常任务 %@ · %lds", step, (long)elapsed];
         return [NSString stringWithFormat:@"日常任务 巡检中 · %lds", (long)elapsed];
@@ -22408,7 +22518,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.15"
+#define AF_PLUGIN_VERSION @"6.9.16"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
