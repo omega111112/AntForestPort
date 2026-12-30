@@ -3786,6 +3786,28 @@ static NSInteger sSerialStepOrder6920 = 0;
 static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 = nil;
+
+// ===== v6.9.23: 完成信号驱动（终态短语唯一开闸出口）+ 分级看门狗 + 后台挂起恢复自愈 =====
+//   ① 各模块自身收尾打出的终态短语（afSerialFinalPhrases6920）即完成信号；
+//      全链只在 runStepAtIndex 等待分支统一开闸，删掉 executeNextVitalityTask / 3s 稳定窗 /
+//      afRecordStageHook6920 里绕过终态直接开闸的第二条路径，消除「要么瞬时并发、要么死等 90s」。
+//   ② 90s 强推降级分级看门狗：240s/420s 只告警不并发放行；超硬上限每轮最多 1 次安全收口并
+//      登记遗留交补漏轮，25 分钟整轮熔断照旧，杜绝步步强推造成的连锁并发与队列被清丢任务。
+//   ③ 后台挂起恢复自愈：iOS 挂起期间 dispatch_after 与等待计时冻结，恢复瞬间若把挂起时长
+//      算作模块超时会连续强推多步；检测 >60s 空档即重置等待起点、补偿整轮起始时间、清过期
+//      庄园领奖在途标记。零新增发包、零风控/门禁/分榜判据/今日入账口径改动。
+static NSTimeInterval sSerialWaitTick6923 = 0;
+static BOOL sSerialWatchdogWarned6923 = NO;
+static NSInteger sSerialSafeRecoverCount6923 = 0;
+static NSTimeInterval afSerialStepWatchdogSec6923(NSString *stepKey) {
+    if ([stepKey isEqualToString:@"golden"] || [stepKey isEqualToString:@"farm"] ||
+        [stepKey isEqualToString:@"oceanTasks"] || [stepKey isEqualToString:@"reward"] ||
+        [stepKey isEqualToString:@"manor"]) return 420.0;
+    return 240.0;
+}
+static NSTimeInterval afSerialStepHardCap6923(NSString *stepKey) {
+    return afSerialStepWatchdogSec6923(stepKey) + 180.0;
+}
 // Ran 4.2.4「清单已确认 + 无未完成项才切站」口径：每步终态短语按真机实际文案列齐，
 // 仅用于串行闸门完成确认，不改 afDailyFullPhrases6543 / #full 看板判据，零风控放宽。
 static NSArray<NSString *> *afSerialFinalPhrases6920(NSString *stepKey) {
@@ -3814,8 +3836,7 @@ static void afRecordStageHook6920(NSString *cleanStage) {
     sSerialStepLogCount6920++;
     if (!sSerialStepFinalLogHit6920 && afStepFinalPhraseHit6920(sSerialActiveStepKey6919, cleanStage)) {
         sSerialStepFinalLogHit6920 = YES;
-        // Ran 式终态确认：本步终态已到即开闸，下一步仍须过连续 2 次空闲确认，不会并发
-        sSerialStepGateOpen6919 = YES;
+        // v6.9.23: 终态命中即完成信号；开闸统一收归 runStepAtIndex 等待分支，不在此直接开闸
     }
 }
 static void afResetSerialGateState6920(void) {
@@ -3828,6 +3849,9 @@ static void afResetSerialGateState6920(void) {
     sSerialStepsWithoutLog6920 = 0;
     sSerialStepOrder6920 = 0;
     sSerialGateForced6920 = 0;
+    sSerialWaitTick6923 = 0;
+    sSerialWatchdogWarned6923 = NO;
+    sSerialSafeRecoverCount6923 = 0;
     sSerialOrderDirty6919 = NO;
     sSerialDrainingManualActions6919 = NO;
     [sSerialQueuedManualActions6919 removeAllObjects];
@@ -7830,6 +7854,8 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                     //   彻底取代原 executedScenes 全场景广播（真机 16:47:54/16:48:03 绿洲与海洋同秒刷屏根因）；
                     //   刷新预算按模块独立（每步至多 2 轮），前排不再吃光后排配额。
                     //   非链路径（手动/后台循环）保持原全场景逻辑，零回归。
+                    // v6.9.23: 链内只按当前步骤限定刷新场景、累计本模块刷新轮次，不再直接开闸；
+                    //   闸门统一收归 runStepAtIndex 等待分支的完成信号判据，杜绝绕过终态的第二条开闸路径。
                     BOOL afChainRefresh6919 = sSerialRoutineRunning && sSerialActiveStepKey6919.length > 0;
                     BOOL afAllowRefresh6919 = NO;
                     if (afChainRefresh6919) {
@@ -7837,7 +7863,6 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                         if (sSerialStepRefreshRounds6919 >= 2 || !allowed6919.count) {
                             executedScenes = [NSSet set];
                             sHasPerformedWorkInCurrentVitalityRound = NO;
-                            sSerialStepGateOpen6919 = YES;
                         } else {
                             NSMutableArray<NSString *> *scoped6919 = [NSMutableArray array];
                             for (NSString *sc6919 in allowed6919) {
@@ -7845,15 +7870,10 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                             }
                             if (!scoped6919.count) {
                                 executedScenes = [NSSet set];
-                                sSerialStepGateOpen6919 = YES;
                             } else {
                                 executedScenes = [NSSet setWithObject:scoped6919.firstObject];
                                 sSerialStepRefreshRounds6919++;
                                 afAllowRefresh6919 = sHasPerformedWorkInCurrentVitalityRound;
-                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                                    // 本步 2.5s 刷新已发出并留 2s 回包窗口，打开闸门放行下一步（每步至多 2 轮）
-                                    if (sSerialStepRefreshRounds6919 >= 2) sSerialStepGateOpen6919 = YES;
-                                });
                             }
                         }
                     }
@@ -7945,7 +7965,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                         // 严禁在此立即清零 sVitalityAutoRefreshRounds！保持上限状态，交由 autoCollectBubbles 新一轮扫描重置，彻底杜绝同周期自旋死循环
                         if (!afChainRefresh6919) sVitalityAutoRefreshRounds = kMaxVitalityAutoRefreshRounds;
                         sVitalityRefreshPending = NO;
-                        if (afChainRefresh6919) sSerialStepGateOpen6919 = YES;
+                        // v6.9.23: 链内不再直接开闸，交由等待分支统一判据（四把锁空+终态命中/刷新轮次满）
                         if (didWork) {
                             if ([executedScenes containsObject:@"FARM"]) {
                                 [self recordStage:@"芭芭农场：当前所有任务奖励已全部领取完毕"];
@@ -18318,6 +18338,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
             
             sSerialRoutineRunning = YES;
             sSerialRoutineStartedAt = nowSec;
+            // v6.9.23: 全新一轮重置完成信号看门狗与挂起恢复锚点
+            sSerialWaitTick6923 = 0;
+            sSerialWatchdogWarned6923 = NO;
+            sSerialSafeRecoverCount6923 = 0;
             // v6.9.16 ①: 刷新预算与队列去重集合只在「全新一轮串行链」开始时重置，
             //   不再每派发一步清零（原每步清零令 8 轮上限形同虚设、2.5s 刷新无限自旋）。
             sVitalityAutoRefreshRounds = 0;
@@ -18598,23 +18622,41 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     runStepAtIndex(steps.count);
                     return;
                 }
-                // v6.9.20 ①②: 连续空闲确认 + Ran 式模块终态双确认。
-                //   v6.9.19 只看瞬时四把锁，真机 18:47 摸鱼队列两任务间隙短暂为空即误判放行保护地；
-                //   现须连续 2 次（1.5s×2）四把锁全空，且若上一步留下了动作日志并定义了终态短语，
-                //   还须命中终态日志（Ran「清单已确认 + 无未完成项才切站」）才放行下一步。
-                //   零动作日志的跳过步骤不强求终态，避免白等；90s 单步超时与 25 分钟熔断仍兜底强推。
-                BOOL afBusy6920 = !sSerialStepGateOpen6919 || vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning;
-                BOOL afNeedFinal6920 = NO;
-                if (!afBusy6920 && idx > 0 && idx - 1 < stepKeys.count) {
-                    NSString *prevKey6920 = stepKeys[idx - 1];
-                    afNeedFinal6920 = (sSerialStepLogCount6920 > 0 &&
-                                       afSerialFinalPhrases6920(prevKey6920).count > 0 &&
-                                       !sSerialStepFinalLogHit6920);
+                // v6.9.20 ①② + v6.9.23 ①②③: 完成信号驱动唯一开闸出口 + 连续空闲确认 + 分级看门狗 + 挂起恢复自愈。
+                //   v6.9.20 把 90s 超时当完成信号，真机 00:29~00:31 金豆夺宝（24 项任务）必然撞强推，
+                //   且 clearStaleQueue6916 只清队列锁不中止前序异步回调，导致前序继续发包与下一步并发。
+                //   v6.9.23 以模块自身收尾终态短语为唯一完成信号：四把锁全空 + 终态命中（或无终态要求，
+                //   或本模块刷新轮次已满 2 轮）才在此唯一开闸，再连续 2 次×1.5s 全空放行下一步。
+                //   90s 强推降级为分级看门狗只告警不并发放行，超硬上限每轮最多 1 次安全收口。
+                NSString *prevKey6920 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
+                BOOL afLocksFree6920 = !vitalityTaskRunning && !sVitalityRefreshPending && !sManorDrawRunning && !sGbRunning;
+                BOOL afFinalSatisfied6920 = (sSerialStepLogCount6920 == 0 ||
+                                             afSerialFinalPhrases6920(prevKey6920).count == 0 ||
+                                             sSerialStepFinalLogHit6920);
+                BOOL afRefreshCap6920 = (sSerialStepRefreshRounds6919 >= 2);
+                if (afLocksFree6920 && (afFinalSatisfied6920 || afRefreshCap6920)) {
+                    // 全链唯一开闸出口：完成信号到齐才开闸，杜绝绕过终态的第二条开闸路径
+                    sSerialStepGateOpen6919 = YES;
                 }
+                BOOL afBusy6920 = !sSerialStepGateOpen6919 || !afLocksFree6920;
+                BOOL afNeedFinal6920 = !afFinalSatisfied6920 && !afRefreshCap6920;
+                NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
+                // v6.9.23 ③: 后台挂起恢复自愈——挂起期间 dispatch_after 与等待计时冻结，
+                //   恢复瞬间若把挂起时长算成模块超时会连续强推多步；重置等待起点、补偿整轮起始时间、
+                //   清零过期庄园领奖在途标记，避免把后台挂起误判为调度卡死。
+                if (sSerialWaitTick6923 > 0 && nowW - sSerialWaitTick6923 > 60.0) {
+                    NSTimeInterval suspended6923 = nowW - sSerialWaitTick6923;
+                    sWaitingStepSince = nowW;
+                    sSerialRoutineWaitSince6916 = nowW;
+                    sSerialIdleStreak6920 = 0;
+                    sSerialRoutineStartedAt += suspended6923;
+                    sManorAwardPendingAt694 = 0;
+                    [strongSelf recordStage:@"日常任务：检测到后台挂起恢复，已重置等待计时并按完成信号继续"];
+                }
+                sSerialWaitTick6923 = nowW;
                 if (afBusy6920 || afNeedFinal6920 || sSerialIdleStreak6920 < 2) {
                     if (afBusy6920 || afNeedFinal6920) sSerialIdleStreak6920 = 0;
                     else sSerialIdleStreak6920++;
-                    NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
                     if (sWaitingStepIdx != idx) {
                         sWaitingStepIdx = idx;
                         sWaitingStepSince = nowW;
@@ -18630,19 +18672,32 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         afPersistRoutineLiveTraceStep(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"等待",
                                                           (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, prevStep6556);
                     }
-                    if (nowW - sWaitingStepSince < 90.0) {
+                    NSTimeInterval waitElapsed6923 = nowW - sWaitingStepSince;
+                    NSTimeInterval warnAt6923 = afSerialStepWatchdogSec6923(prevKey6920);
+                    NSTimeInterval hardCap6923 = afSerialStepHardCap6923(prevKey6920);
+                    NSString *prevName6923 = (idx > 0 && idx - 1 < stepKeys.count) ? afTaskOrderShortName6538(prevKey6920) : @"";
+                    if (!prevName6923.length) prevName6923 = @"前序模块";
+                    if (waitElapsed6923 >= warnAt6923 && !sSerialWatchdogWarned6923) {
+                        sSerialWatchdogWarned6923 = YES;
+                        anyStepTimedOut = YES;
+                        [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』等待完成信号已 %.0fs（仍在途），继续等待，不并发放行", prevName6923, warnAt6923]];
+                    }
+                    if (waitElapsed6923 >= hardCap6923 && sSerialSafeRecoverCount6923 < 1) {
+                        // 每轮至多 1 次安全收口：真卡死时清在途队列并登记遗留由补漏轮重捞，不连续强推
+                        sSerialSafeRecoverCount6923++;
+                        sSerialGateForced6920++;
+                        anyStepTimedOut = YES;
+                        sSerialRoutineWaitSince6916 = 0;
+                        clearStaleQueue6916();
+                        sSerialStepGateOpen6919 = YES;
+                        sSerialIdleStreak6920 = 2;
+                        [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』超 %.0fs 硬上限仍未到完成信号，本轮安全收口清在途队列，遗留任务交补漏轮重捞", prevName6923, hardCap6923]];
+                    } else {
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                             if (runStepAtIndex) runStepAtIndex(idx);
                         });
                         return;
                     }
-                    anyStepTimedOut = YES;
-                    sSerialGateForced6920++;
-                    sSerialRoutineWaitSince6916 = 0;
-                    clearStaleQueue6916();
-                    sSerialStepGateOpen6919 = YES;
-                    sSerialIdleStreak6920 = 2;
-                    [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：等前序模块超时（90s），前序占用放行第 %ld 步，已清在途队列继续派发后续模块", (long)sSerialGateForced6920]];
                 }
                 sSerialIdleStreak6920 = 0;
                 if (idx >= steps.count) {
@@ -18659,7 +18714,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         // v6.9.20 ③: 薛版「顺序标记」收尾汇总（纯展示，零新增发包）
                         if (sSerialStepOrder6920 > 0) {
                             if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
-                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志（条件不满足、今日已做过或回调未写），前序占用放行 %ld 步",
+                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志（条件不满足、今日已做过或回调未写），完成信号看门狗 %ld 次（仅告警/安全收口，不并发强推）",
                                                      (long)sSerialStepOrder6920, (long)sSerialStepsWithoutLog6920, (long)sSerialGateForced6920]];
                         }
                         sSerialStepOrder6920 = 0;
@@ -18667,6 +18722,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialGateForced6920 = 0;
                         sSerialStepLogCount6920 = 0;
                         sSerialStepFinalLogHit6920 = NO;
+                        sSerialWaitTick6923 = 0;
+                        sSerialWatchdogWarned6923 = NO;
+                        sSerialSafeRecoverCount6923 = 0;
                         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
                         if (runMode == 0) {
                             sLastSerialRoutineCompletedAt = doneNow;
@@ -18767,20 +18825,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialStepRefreshRounds6919 = 0;
                 sSerialStepLogCount6920 = 0;
                 sSerialStepFinalLogHit6920 = NO;
+                sSerialWatchdogWarned6923 = NO;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
                 afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
                 dispatch_block_t stepBlock = steps[idx];
                 if (stepBlock) stepBlock();
-                // v6.9.20 ②: 3s 稳定窗——无队列刷新且「本步无动作日志或已命中模块终态」才开闸；
-                //   若仍有动作日志而终态未到，由 afRecordStageHook6920 命中终态时立即开闸，
-                //   或由 executeNextVitalityTask 刷新窗口 / 等待分支 90s 超时兜底开闸。
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if ([sSerialActiveStepKey6919 isEqualToString:activeStepKey6919] && sSerialStepRefreshRounds6919 == 0 &&
-                        (sSerialStepLogCount6920 == 0 || sSerialStepFinalLogHit6920 || afSerialFinalPhrases6920(activeStepKey6919).count == 0)) {
-                        sSerialStepGateOpen6919 = YES;
-                    }
-                });
+                // v6.9.23: 删掉原 3s 稳定窗直接开闸路径——等待分支每 1.5s 轮询、连续 2 次全空即等价 3s 稳定窗，
+                //   且必须先完成信号到齐才开闸；此处仅按 1.5s 推进等待分支，全链保持单一开闸出口。
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     if (runStepAtIndex) runStepAtIndex(idx + 1);
                 });
@@ -22936,7 +22988,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.22"
+#define AF_PLUGIN_VERSION @"6.9.23"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
