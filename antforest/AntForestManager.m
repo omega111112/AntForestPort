@@ -3834,6 +3834,14 @@ static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
 static void afRecordStageHook6920(NSString *cleanStage) {
     if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !cleanStage.length) return;
     sSerialStepLogCount6920++;
+    // v6.9.24 ③: 真机 12-31 00:49~00:51 海洋/领奖励终态短语在队列仍有任务时也会反复打出，
+    //   若终态命中后同一步骤又出现新规划或新动作日志，说明终态早打、队列仍在推进，撤销终态命中，
+    //   继续等待直到连续 2 次×1.5s 四把锁全空且无后续动作，杜绝 v6.9.23 提前开闸并发。
+    if (sSerialStepFinalLogHit6920 &&
+        ([cleanStage containsString:@"：规划 "] || [cleanStage containsString:@"：正在完成"] ||
+         [cleanStage containsString:@"：正在领取"] || [cleanStage containsString:@"：正在执行"])) {
+        sSerialStepFinalLogHit6920 = NO;
+    }
     if (!sSerialStepFinalLogHit6920 && afStepFinalPhraseHit6920(sSerialActiveStepKey6919, cleanStage)) {
         sSerialStepFinalLogHit6920 = YES;
         // v6.9.23: 终态命中即完成信号；开闸统一收归 runStepAtIndex 等待分支，不在此直接开闸
@@ -3865,6 +3873,47 @@ static NSString *afNormalizedDedupTitle6920(NSString *title) {
     if ([t hasPrefix:@"去玩一玩"]) return [t substringFromIndex:1];
     if ([t hasPrefix:@"去逛一逛"]) return [t substringFromIndex:1];
     return t;
+}
+// ===== v6.9.24: 成功领奖阶段指纹判重（真多阶段推进放行，2.5s 同状态回灌挡住） =====
+//   全面核查 6 类分阶段任务（乐园同名游戏三阶段、主共享队列多阶段、海洋拼图、金豆夺宝
+//   MULTI_STAGE、芭芭农场多次浏览、阶梯大奖/阶段宝箱）均靠服务端阶段字段推进：
+//   rightsTimes / alreadyReceiveAwardCount / rightsTimesLimit / taskStatus /
+//   taskProgress / taskRequire / bizInfo.doneTimes / 标题 (n/m) 阶段号。
+//   仅当「已按同一指纹成功领奖」且「新解析指纹完全未推进」才判回灌挡住；
+//   任一字段推进即放行，绝不按领奖次数一刀切，失败仍有重试机会。
+static NSMutableDictionary<NSString *, NSString *> *sClaimedStageFingerprints6924 = nil;
+static NSMutableDictionary<NSString *, NSDictionary *> *sExecutingStageFp6924 = nil;
+static NSString *afStageFpKey6924(NSString *title, NSString *sceneCode) {
+    return [NSString stringWithFormat:@"%@|%@", afNormalizedDedupTitle6920(title), sceneCode.length ? sceneCode : @""];
+}
+static NSString *afStageFingerprint6924(NSString *title, NSInteger rightsTimes, NSInteger alreadyReceive,
+                                        NSInteger rightsTimesLimit, NSString *taskStatus,
+                                        NSInteger taskProgress, NSInteger taskRequire, NSInteger doneTimes) {
+    NSString *stageMark = @"";
+    if (title.length) {
+        static NSRegularExpression *stageRegex6924 = nil;
+        static dispatch_once_t stageOnce6924;
+        dispatch_once(&stageOnce6924, ^{
+            stageRegex6924 = [NSRegularExpression regularExpressionWithPattern:@"(?:\\(|（)?(\\d+)\\s*/\\s*(\\d+)(?:\\)|）)?" options:0 error:nil];
+        });
+        NSTextCheckingResult *m = [stageRegex6924 firstMatchInString:title options:0 range:NSMakeRange(0, title.length)];
+        if (m && m.numberOfRanges > 2) {
+            stageMark = [NSString stringWithFormat:@"%@/%@", [title substringWithRange:[m rangeAtIndex:1]], [title substringWithRange:[m rangeAtIndex:2]]];
+        }
+    }
+    return [NSString stringWithFormat:@"%ld|%ld|%ld|%@|%ld|%ld|%ld|%@",
+            (long)rightsTimes, (long)alreadyReceive, (long)rightsTimesLimit, taskStatus.length ? taskStatus : @"",
+            (long)taskProgress, (long)taskRequire, (long)doneTimes, stageMark];
+}
+static BOOL afClaimedStageFingerprintMatches6924(NSString *fpKey, NSString *fp) {
+    if (!fpKey.length || !fp.length || !sClaimedStageFingerprints6924) return NO;
+    NSString *claimed = sClaimedStageFingerprints6924[fpKey];
+    return claimed.length && [claimed isEqualToString:fp];
+}
+static void afRecordClaimedStageFingerprint6924(NSString *fpKey, NSString *fp) {
+    if (!fpKey.length || !fp.length) return;
+    if (!sClaimedStageFingerprints6924) sClaimedStageFingerprints6924 = [NSMutableDictionary dictionary];
+    sClaimedStageFingerprints6924[fpKey] = fp;
 }
 static NSArray<NSString *> *afSerialScenesForStepKey6919(NSString *stepKey) {
     if ([stepKey isEqualToString:@"farm"]) return @[@"FARM", @"FARM_DRAW_TASK"];
@@ -3977,6 +4026,8 @@ static void initDailyTaskCache(void) {
             gDailyCompletedTasks = [NSMutableSet set];
             gDailyFailedTasks = [NSMutableSet set];
             [sVitalityQueuedKeys6916 removeAllObjects];
+            [sClaimedStageFingerprints6924 removeAllObjects]; // v6.9.24: 阶段指纹当日有效，跨天清零
+            [sExecutingStageFp6924 removeAllObjects];
             if (vitalityTaskQueue) {
                 [vitalityTaskQueue removeAllObjects];
             }
@@ -8103,6 +8154,11 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
             gCurrentExecutingTaskAwardName = awardName;
             BOOL isMultiIncomplete = isMultiStageIncompleteTask(title, 0, 0) || [item[@"isMultiStage"] boolValue];
             gCurrentExecutingTaskIsMultiStage = isMultiIncomplete;
+            // v6.9.24 ②: 按 taskKey 登记本次执行的阶段指纹，供异步领奖回包按 resolvedKey 精确落账（避免并发回包串味）
+            if (taskKey.length && [item[@"stageFpKey"] isKindOfClass:NSString.class] && [item[@"stageFp"] isKindOfClass:NSString.class]) {
+                if (!sExecutingStageFp6924) sExecutingStageFp6924 = [NSMutableDictionary dictionary];
+                sExecutingStageFp6924[taskKey] = @{@"fpKey": item[@"stageFpKey"], @"fp": item[@"stageFp"]};
+            }
             
             if (taskKey.length) {
                 BOOL isDone = NO;
@@ -9432,6 +9488,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     self.lastRpcOperationType = nil;
                 }
                 if (resolvedKey.length) {
+                    // v6.9.24 ②: 仅在领奖成功回包时落账阶段指纹；阶段推进后指纹即变，真多阶段一律放行
+                    NSDictionary *fpRec6924 = sExecutingStageFp6924[resolvedKey];
+                    if (fpRec6924) afRecordClaimedStageFingerprint6924(fpRec6924[@"fpKey"], fpRec6924[@"fp"]);
                     BOOL shouldLogClaimSuccess = NO;
                     BOOL afStopRepeat6920 = NO;
                     NSInteger afRepeatCnt6920 = 0;
@@ -9782,6 +9841,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         
         NSMutableArray<NSDictionary *> *newlyParsedTasks = [NSMutableArray array];
         NSMutableArray<NSDictionary *> *accTasks = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSDictionary *> *stageMeta6924 = [NSMutableDictionary dictionary];
         NSInteger leyuanDoneCount = 0;
         NSInteger leyuanSkippedCount = 0;
         NSInteger sceneTotalCount = 0;
@@ -9877,6 +9937,14 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             
             // 优先评估多阶段任务未完成状态
             BOOL isMultiIncomplete = isMultiStageIncompleteTask(taskTitle, taskProgress, taskRequire) || isMultiStageTaskFromDict(t, baseInfo, bizInfo);
+            // v6.9.24 ②: 记录本任务当前服务端阶段指纹（仅内存，不参与任何发包参数）
+            NSString *fpKey6924 = afStageFpKey6924(taskTitle, sceneCode);
+            NSString *fpVal6924 = afStageFingerprint6924(taskTitle, rightsTimes, alreadyReceive, rightsTimesLimit,
+                                                         taskStatus, taskProgress, taskRequire,
+                                                         [bizInfo[@"doneTimes"] integerValue]);
+            if (fpKey6924.length && fpVal6924.length) {
+                stageMeta6924[fpKey6924] = @{@"stageFpKey": fpKey6924, @"stageFp": fpVal6924};
+            }
             
             // 待领取状态判定：
             // 1. 服务端 taskStatus 明确为 FINISHED, CAN_RECEIVE, WAIT_AWARD, WAIT_RECEIVE 等；
@@ -10306,6 +10374,22 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         //   「同 action + 同标题」浏览/完成/领取任务重复入队（领奖励与绿洲乐园共用任务池、海洋随机任务重复领）。
         //   仅挡重复排队，不写任何完成缓存、不改服务端判据；签到/多阶段/阶梯大奖 exempt，失败仍有重试机会。
         if (newlyParsedTasks.count > 0) {
+            // v6.9.24 ②: 阶段指纹判重——先给每项补服务端阶段指纹，再挡「已按同指纹成功领奖且阶段未推进」的回灌。
+            //   真三阶段（乐园同名游戏、农场多次浏览、金豆 MULTI_STAGE、海洋拼图、阶梯宝箱）每次推进指纹必变，一律放行；
+            //   失败尚未成功领奖时不写指纹，仍保留重试机会；阶梯大奖/签到无 meta 不参与本判据。
+            NSMutableArray<NSDictionary *> *fpEnriched6924 = [NSMutableArray arrayWithCapacity:newlyParsedTasks.count];
+            for (NSDictionary *raw6924 in newlyParsedTasks) {
+                NSString *fk6924 = afStageFpKey6924(raw6924[@"title"], raw6924[@"sceneCode"]);
+                NSDictionary *meta6924 = fk6924.length ? stageMeta6924[fk6924] : nil;
+                NSMutableDictionary *item6924 = meta6924 ? [raw6924 mutableCopy] : nil;
+                if (item6924) {
+                    item6924[@"stageFpKey"] = meta6924[@"stageFpKey"];
+                    item6924[@"stageFp"] = meta6924[@"stageFp"];
+                    if (afClaimedStageFingerprintMatches6924(meta6924[@"stageFpKey"], meta6924[@"stageFp"])) continue;
+                }
+                [fpEnriched6924 addObject:item6924 ?: raw6924];
+            }
+            newlyParsedTasks = fpEnriched6924;
             NSMutableSet<NSString *> *activeKeys6916 = [NSMutableSet set];
             for (NSDictionary *q6916 in vitalityTaskQueue) {
                 NSString *qa6916 = q6916[@"action"];
@@ -18155,10 +18239,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
         lastCollectStartedAt = NSDate.date;
         collectionCycle++;
         self.lastRankFetchedIndex = 0;
-        if (!sSerialRoutineRunning && !vitalityTaskRunning && !sVitalityRefreshPending) {
-            sVitalityAutoRefreshRounds = 0;
-            sFarmAutoRefreshRounds = 0;
-        }
+        // v6.9.24 ①: 刷新预算不再由 autoCollectBubbles 每次扫描清零——那是 2.5s 批次刷新无限续命、
+        //   同标题多轮回灌的总源头；现只在跨天(3979)与全新串行链(18349)重置，真多阶段靠刷新拉下一阶段不受影响。
         initDailyTaskCache();
         @synchronized(self) {
             if (!sSerialRoutineRunning && !vitalityTaskRunning) {
@@ -22988,7 +23070,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.23"
+#define AF_PLUGIN_VERSION @"6.9.24"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
