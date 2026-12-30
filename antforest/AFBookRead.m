@@ -1057,6 +1057,16 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
                     BRRecordProgressToBoard(current, total);   // v6.5.63: 看板显示无纸化阅读 x/150
                 }
                 if (current >= total) {
+                    // v6.9.14: 临近满额时章首查询直接读到服务端已打满(current>=total)，
+                    //   此前直接 return 漏记 lastEnergy→current 的尾差（真机 140→150 的 10g
+                    //   未进今日账、看板分项停在 140）。仅在本轮已建立基线且确有上涨时补记，
+                    //   首章即满额(lastEnergy<0)仍不记，避免把服务端既有进度重复入账。
+                    if (lastEnergy >= 0 && current > lastEnergy) {
+                        NSInteger tail = current - lastEnergy;
+                        gained += tail;
+                        BRLog([NSString stringWithFormat:@"无纸化阅读 · 补齐服务端尾差 +%ldg（%ld/%ld g）", (long)tail, (long)current, (long)total]);
+                        [[AntForestManager sharedInstance] addPlayEnergy:tail source:@"无纸化阅读"];
+                    }
                     // v6.5.76: 首章查询即满额（本轮一章都没上报）时补一行来源说明，
                     //   避免「只弹满额、没有中间过程」被误读成刚读满；保留原「今日已满额」文案供完成标志匹配。
                     if (firstChapter && gained == 0) {
