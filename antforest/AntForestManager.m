@@ -688,6 +688,8 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
     });
     return p;
 }
+// v6.9.20: 顺序标记/终态确认钩子前向声明（实现在串行闸门静态变量之后，纯展示记账，零发包）
+static void afRecordStageHook6920(NSString *cleanStage);
 // v6.5.56 方案2（一比一还原薛宇航 3.3.2 beta1）：完成态单一数据源。
 //   薛版用「日志阶段文案 → donePhrases → 单一持久化完成集合」取代多头记账：
 //   afMarkRoutineModuleDoneFromStage（写）+ afBackfillRoutineModuleDoneFromLogs（回填），
@@ -2360,6 +2362,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
         cleanStage = [cleanStage substringFromIndex:@"收取 ·".length];
     }
     if (self.logRecord) [self addLog:[NSString stringWithFormat:@"%@\n%@", getCurrentDateTimeString(), cleanStage]];
+    afRecordStageHook6920(cleanStage);
 }
 
 static NSMutableArray<NSString *> *patrolProbeLogs = nil;
@@ -3719,6 +3722,79 @@ static NSInteger sSerialStepRefreshRounds6919 = 0;
 static NSMutableArray<NSString *> *sSerialQueuedManualActions6919 = nil;
 static BOOL sSerialDrainingManualActions6919 = NO;
 static BOOL sSerialOrderDirty6919 = NO;
+
+// ===== v6.9.20: 连续空闲确认 + 顺序标记 + 模块终态双确认 + 农场重复领收敛 =====
+//   ① sSerialIdleStreak6920：等待分支要求连续 2 次（1.5s×2）四把锁全空才放行，
+//      消除「任务队列两任务之间短暂为空」被误判为空闲放行下一模块的真机 18:47 并发。
+//   ② sSerialStepLogCount6920 / sSerialStepFinalLogHit6920：复用 afDailyFullPhrases6543
+//      终态短语单一数据源，recordStage 纯展示记账，支撑顺序标记与 Ran 式终态双确认。
+//   ③ afResetSerialGateState6920：风控熔断/切号/确认重跑统一清 v6.9.19+ 闸门与排队状态，
+//      杜绝旧闸门残留挡住新链 90s 或排队手工动作跨账号串味。
+//   ④ sLastAutoRoundEnd6920：相邻两轮最小间隔硬下限（薛 815 口径），零风控放宽。
+static NSInteger sSerialIdleStreak6920 = 0;
+static NSInteger sSerialStepLogCount6920 = 0;
+static BOOL sSerialStepFinalLogHit6920 = NO;
+static NSInteger sSerialStepsWithoutLog6920 = 0;
+static NSInteger sSerialStepOrder6920 = 0;
+static NSInteger sSerialGateForced6920 = 0;
+static NSTimeInterval sLastAutoRoundEnd6920 = 0;
+static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 = nil;
+// Ran 4.2.4「清单已确认 + 无未完成项才切站」口径：每步终态短语按真机实际文案列齐，
+// 仅用于串行闸门完成确认，不改 afDailyFullPhrases6543 / #full 看板判据，零风控放宽。
+static NSArray<NSString *> *afSerialFinalPhrases6920(NSString *stepKey) {
+    if ([stepKey isEqualToString:@"rain"]) return @[@"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态", @"能量雨：赠送好友机会未成功"];
+    if ([stepKey isEqualToString:@"mole"]) return @[@"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功"];
+    if ([stepKey isEqualToString:@"manor"]) return @[@"蚂蚁庄园：当前有效饲料任务已全部完成"];
+    if ([stepKey isEqualToString:@"golden"]) return @[@"金豆夺宝：当前有效支金豆任务已全部完成"];
+    if ([stepKey isEqualToString:@"farm"]) return @[@"芭芭农场：当前有效肥料任务已全部完成", @"芭芭农场：当前所有任务奖励已全部领取完毕"];
+    if ([stepKey isEqualToString:@"village"]) return @[@"蚂蚁新村 · 今日加速产币任务已全部完成", @"蚂蚁新村 · 今日罚单已全部贴完"];
+    if ([stepKey isEqualToString:@"reward"]) return @[@"领奖励：当前有效活力值任务已全部完成", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"];
+    if ([stepKey isEqualToString:@"patrol"]) return @[@"新版保护地：当前有效巡护任务已全部完成", @"新版保护地：当前所有任务奖励已全部领取完毕"];
+    if ([stepKey isEqualToString:@"oceanTasks"]) return @[@"神奇海洋：当前有效海洋任务已全部完成", @"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"];
+    if ([stepKey isEqualToString:@"aifish"]) return @[@"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：连续 4 次摸鱼无奖励回包"];
+    if ([stepKey isEqualToString:@"dodo"]) return @[@"神奇物种：今日免费抽卡机会已全部用完"];
+    return @[];
+}
+static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
+    if (!stepKey.length || !body.length) return NO;
+    for (NSString *phrase in afSerialFinalPhrases6920(stepKey)) {
+        if ([body containsString:phrase]) return YES;
+    }
+    return NO;
+}
+static void afRecordStageHook6920(NSString *cleanStage) {
+    if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !cleanStage.length) return;
+    sSerialStepLogCount6920++;
+    if (!sSerialStepFinalLogHit6920 && afStepFinalPhraseHit6920(sSerialActiveStepKey6919, cleanStage)) {
+        sSerialStepFinalLogHit6920 = YES;
+        // Ran 式终态确认：本步终态已到即开闸，下一步仍须过连续 2 次空闲确认，不会并发
+        sSerialStepGateOpen6919 = YES;
+    }
+}
+static void afResetSerialGateState6920(void) {
+    sSerialStepGateOpen6919 = YES;
+    sSerialActiveStepKey6919 = nil;
+    sSerialStepRefreshRounds6919 = 0;
+    sSerialIdleStreak6920 = 0;
+    sSerialStepLogCount6920 = 0;
+    sSerialStepFinalLogHit6920 = NO;
+    sSerialStepsWithoutLog6920 = 0;
+    sSerialStepOrder6920 = 0;
+    sSerialGateForced6920 = 0;
+    sSerialOrderDirty6919 = NO;
+    sSerialDrainingManualActions6919 = NO;
+    [sSerialQueuedManualActions6919 removeAllObjects];
+}
+// v6.9.20 ⑥: 跨模块同名奖励标题归一化——真机 18:47:31 AI摸鱼领「玩一玩森林解压王」、
+//   18:47:56 领奖励又领「去玩一玩森林解压王」，仅差一个「去」字绕过 v6.9.16 精确标题去重。
+//   仅用于去重键生成，不改写任务标题、不改发包参数与多阶段豁免。
+static NSString *afNormalizedDedupTitle6920(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return @"";
+    NSString *t = [title stringByReplacingOccurrencesOfString:@"【限时】" withString:@""];
+    if ([t hasPrefix:@"去玩一玩"]) return [t substringFromIndex:1];
+    if ([t hasPrefix:@"去逛一逛"]) return [t substringFromIndex:1];
+    return t;
+}
 static NSArray<NSString *> *afSerialScenesForStepKey6919(NSString *stepKey) {
     if ([stepKey isEqualToString:@"farm"]) return @[@"FARM", @"FARM_DRAW_TASK"];
     if ([stepKey isEqualToString:@"patrol"]) return @[@"MONOPOLY"];
@@ -5286,7 +5362,17 @@ static NSString *sPendingEnergyRainGrantName = nil;
     if (afSoftRiskCooling60() && !force) return; // v6.0.0: 软降温期跳过能量雨后台轮次
 
     PSDJsBridge *bridge = self.jsBridge;
-    if (!bridge) return;
+    if (!bridge) {
+        // v6.9.20 ⑧: 真机 17:57 能量雨排第一却零日志静默空过——桥未就绪时补一条跳过说明，
+        //   60s 节流防刷屏，零新增发包、不改任何判据。
+        static NSTimeInterval sLastRainNoBridgeLog6920 = 0;
+        NSTimeInterval nowNB = [[NSDate date] timeIntervalSince1970];
+        if (nowNB - sLastRainNoBridgeLog6920 >= 60.0) {
+            sLastRainNoBridgeLog6920 = nowNB;
+            [self recordStage:@"能量雨：首页桥未就绪，本步跳过（下次扫描就绪后重试）"];
+        }
+        return;
+    }
     NSString *today = getCurrentDateString();
     // v6.9.13: 长按单独补跑(force=YES)放行「今日已检查/已完成」内存标记——
     //   此前 force 只绕节流、绕不过 sEnergyRainDoneDate，导致长按能量雨零发包零日志。
@@ -5322,7 +5408,16 @@ static NSString *sPendingEnergyRainGrantName = nil;
     // 1. queryEnergyRainHome 回包（按载荷字段 canPlayToday / canGrantStatus 匹配）
     if ([respId containsString:@"rpc_rain_home_"] || (sEnergyRainHomePending && (data[@"canPlayToday"] != nil || data[@"canGrantStatus"] != nil))) {
         sEnergyRainHomePending = NO;
-        if (!isOk) return;
+        if (!isOk) {
+            // v6.9.20 ⑧: 首页状态查询失败也补跳过说明，避免「排第一却无任何日志」误导
+            static NSTimeInterval sLastRainQueryFailLog6920 = 0;
+            NSTimeInterval nowQF = [[NSDate date] timeIntervalSince1970];
+            if (nowQF - sLastRainQueryFailLog6920 >= 60.0) {
+                sLastRainQueryFailLog6920 = nowQF;
+                [self recordStage:@"能量雨：首页状态查询未成功，本步跳过（下次扫描重试）"];
+            }
+            return;
+        }
         BOOL canPlayToday = [data[@"canPlayToday"] boolValue];
         BOOL canGrantStatus = [data[@"canGrantStatus"] boolValue];
         sEnergyRainCanGrantToday = canGrantStatus;
@@ -8958,14 +9053,22 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             } else if (monoBridge && data[@"totalDiceCount"] != nil && [data[@"totalDiceCount"] integerValue] > 0 && sMonoRollsInCycle < 20 && (nowMono - sLastMonoRollAt >= 1.4)) {
                 NSInteger remainDice = [data[@"totalDiceCount"] integerValue];
-                sMonoRollsInCycle++;
-                sLastMonoRollAt = nowMono;
-                [self recordStage:[NSString stringWithFormat:@"新版保护地：自动掷骰子巡护（当前剩余 %ld 次）", (long)remainDice]];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    NSString *tsRoll = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
-                    NSString *argRoll = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antisle.monopoly.h5.rollDice\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"monopoly_home_animal\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", [AntForestManager getNumberRandom:16], tsRoll, [AntForestManager getNumberRandom:15]];
-                    [self safeFlushBridge:monoBridge message:argRoll url:monoUrl];
-                });
+                // v6.9.20 ⑦: 真机 18:48:10 / 18:48:13 同一「剩余 1 次」重复掷骰：
+                //   同一 remainDice 值 5s 内再次出现说明上次 rollDice 尚未被服务端消耗，跳过重复发包。
+                static NSInteger sLastRolledDiceCount6920 = -1;
+                static NSTimeInterval sLastRolledAt6920 = 0;
+                if (remainDice != sLastRolledDiceCount6920 || nowMono - sLastRolledAt6920 >= 5.0) {
+                    sLastRolledDiceCount6920 = remainDice;
+                    sLastRolledAt6920 = nowMono;
+                    sMonoRollsInCycle++;
+                    sLastMonoRollAt = nowMono;
+                    [self recordStage:[NSString stringWithFormat:@"新版保护地：自动掷骰子巡护（当前剩余 %ld 次）", (long)remainDice]];
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        NSString *tsRoll = [NSString stringWithFormat:@"%ld", (long)([[NSDate date] timeIntervalSince1970] * 1000)];
+                        NSString *argRoll = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"alipay.antisle.monopoly.h5.rollDice\",\"showError\":false,\"showLoading\":false,\"requestData\":[{\"source\":\"monopoly_home_animal\",\"uniqueId\":\"%@\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", [AntForestManager getNumberRandom:16], tsRoll, [AntForestManager getNumberRandom:15]];
+                        [self safeFlushBridge:monoBridge message:argRoll url:monoUrl];
+                    });
+                }
             }
         }
         
@@ -9258,11 +9361,30 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
                 if (resolvedKey.length) {
                     BOOL shouldLogClaimSuccess = NO;
+                    BOOL afStopRepeat6920 = NO;
+                    NSInteger afRepeatCnt6920 = 0;
                     @synchronized(self) {
                         if (gCurrentExecutingTaskIsMultiStage && ![resDesc containsString:@"已完结"] && ![resDesc containsString:@"超过上限"] && !finishHasNoNextStage) {
                             // 多阶段任务本轮领奖成功，但未彻底做满全部次数，严禁锁入今日完成缓存，并主动移除
                             [gDailyCompletedTasks removeObject:resolvedKey];
-                            shouldLogClaimSuccess = YES;
+                            // v6.9.20 ⑤: 根治真机 18:23~18:24「【限时】逛一逛领200肥」重复领 4 轮自旋：
+                            //   农场无 (n/m) 阶段序号的多阶段任务，同一 resolvedKey 连续成功领取 ≥2 次而
+                            //   服务端仍未完结，说明状态不落盘，加入今日跳过避免重复发包；
+                            //   带 (1/3)/(1/8) 阶段序号的真多阶段任务豁免，绝不误伤分次完成。
+                            NSString *title6920 = gCurrentExecutingTaskTitle ?: @"";
+                            BOOL hasStageMark6920 = ([title6920 rangeOfString:@"\\([0-9]+/[0-9]+\\)" options:NSRegularExpressionSearch].location != NSNotFound);
+                            if (([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) && !hasStageMark6920) {
+                                if (!sFarmRepeatClaimCounts6920) sFarmRepeatClaimCounts6920 = [NSMutableDictionary dictionary];
+                                afRepeatCnt6920 = [sFarmRepeatClaimCounts6920[resolvedKey] integerValue] + 1;
+                                sFarmRepeatClaimCounts6920[resolvedKey] = @(afRepeatCnt6920);
+                                if (afRepeatCnt6920 >= 2) {
+                                    [gDailyFailedTasks addObject:resolvedKey];
+                                    [sFarmRepeatClaimCounts6920 removeObjectForKey:resolvedKey];
+                                    shouldLogClaimSuccess = NO;
+                                    afStopRepeat6920 = YES;
+                                }
+                            }
+                            if (!afStopRepeat6920) shouldLogClaimSuccess = YES;
                         } else {
                             [gDailyCompletedTasks addObject:resolvedKey];
                             if (![gDailyLoggedClaimKeys containsObject:resolvedKey]) {
@@ -9274,6 +9396,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                             [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
                         }
                         saveDailyTaskCache();
+                    }
+                    if (afStopRepeat6920) {
+                        [self recordStage:[NSString stringWithFormat:@"芭芭农场：任务“%@”连续领取 %ld 次后服务端状态未变，今日跳过避免重复刷屏", (gCurrentExecutingTaskTitle ?: @""), (long)afRepeatCnt6920]];
                     }
                     if (shouldLogClaimSuccess) {
                         NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励"))))));
@@ -10114,7 +10239,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 NSString *qa6916 = q6916[@"action"];
                 NSString *qt6916 = q6916[@"title"];
                 if ([qa6916 isKindOfClass:NSString.class] && [qt6916 isKindOfClass:NSString.class] && qt6916.length) {
-                    [activeKeys6916 addObject:[NSString stringWithFormat:@"%@|%@", qa6916, qt6916]];
+                    [activeKeys6916 addObject:[NSString stringWithFormat:@"%@|%@", qa6916, afNormalizedDedupTitle6920(qt6916)]];
                 }
             }
             if (!sVitalityQueuedKeys6916) sVitalityQueuedKeys6916 = [NSMutableSet set];
@@ -10129,7 +10254,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     ![t6916 containsString:@"#"] && ![t6916 hasPrefix:@"acc_"] &&
                     ![item6916[@"isMultiStage"] boolValue];
                 if (eligible6916) {
-                    NSString *k6916 = [NSString stringWithFormat:@"%@|%@", a6916, t6916];
+                    NSString *k6916 = [NSString stringWithFormat:@"%@|%@", a6916, afNormalizedDedupTitle6920(t6916)];
                     if ([activeKeys6916 containsObject:k6916] || [sVitalityQueuedKeys6916 containsObject:k6916] || [batchKeys6916 containsObject:k6916]) continue;
                     [batchKeys6916 addObject:k6916];
                     [sVitalityQueuedKeys6916 addObject:k6916];
@@ -17784,6 +17909,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
     sSerialRoutineRunning = NO;
     sSerialRoutineSilentScout = NO;
     sSerialRoutineRunToken++;
+    afResetSerialGateState6920(); // v6.9.20: 确认重跑清旧闸门/排队动作，防旧状态挡新链
     sSerialGapFillDay = today;
     sSerialGapFillPending = NO;
     sSerialGapFillCountToday = 0;
@@ -17966,6 +18092,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
             if (!sSerialRoutineRunning && !vitalityTaskRunning) {
                 if (gVitalityTaskRetryCounts) [gVitalityTaskRetryCounts removeAllObjects];
                 if (gFarmTaskRetryCounts) [gFarmTaskRetryCounts removeAllObjects];
+                [sFarmRepeatClaimCounts6920 removeAllObjects]; // v6.9.20: 跨天清农场重复领计数
             }
             for (NSString *key in [gDailyFailedTasks allObjects]) {
                 if ([key.lowercaseString containsString:@"taobao"] || [key.lowercaseString containsString:@"tb_"]) {
@@ -18103,6 +18230,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialRoutineRunToken++;
             }
             if (sSerialRoutineRunning) return;
+            // v6.9.20 ④: 相邻两轮自动链最小间隔硬下限 10 分钟（薛 815 口径，间隔越短越易异常；零风控放宽）
+            if (sLastAutoRoundEnd6920 > 0 && nowSec - sLastAutoRoundEnd6920 < 600.0) return;
             
             NSInteger runMode = 0; // 0=首轮全量, 1=静默补漏复核, 2=低频新任务静默侦察
             BOOL isNewActiveDay = ![sLastRoutineActiveDay isEqualToString:today];
@@ -18387,10 +18516,22 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     runStepAtIndex(steps.count);
                     return;
                 }
-                // v6.9.19 ①: 完成确认型串行——除等前序模块的任务队列/抽抽乐/金豆/2.5s 刷新彻底跑完外，
-                //   还须等本步完成闸门打开（无队列刷新 3s 稳定窗 / 有刷新 4.5s 窗口），杜绝 4s 硬推并发。
-                //   v6.9.16 ③: 单步宽容等待 90s，超时清在途队列强推，避免卡死。
-                if (!sSerialStepGateOpen6919 || vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning) {
+                // v6.9.20 ①②: 连续空闲确认 + Ran 式模块终态双确认。
+                //   v6.9.19 只看瞬时四把锁，真机 18:47 摸鱼队列两任务间隙短暂为空即误判放行保护地；
+                //   现须连续 2 次（1.5s×2）四把锁全空，且若上一步留下了动作日志并定义了终态短语，
+                //   还须命中终态日志（Ran「清单已确认 + 无未完成项才切站」）才放行下一步。
+                //   零动作日志的跳过步骤不强求终态，避免白等；90s 单步超时与 25 分钟熔断仍兜底强推。
+                BOOL afBusy6920 = !sSerialStepGateOpen6919 || vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning;
+                BOOL afNeedFinal6920 = NO;
+                if (!afBusy6920 && idx > 0 && idx - 1 < stepKeys.count) {
+                    NSString *prevKey6920 = stepKeys[idx - 1];
+                    afNeedFinal6920 = (sSerialStepLogCount6920 > 0 &&
+                                       afSerialFinalPhrases6920(prevKey6920).count > 0 &&
+                                       !sSerialStepFinalLogHit6920);
+                }
+                if (afBusy6920 || afNeedFinal6920 || sSerialIdleStreak6920 < 2) {
+                    if (afBusy6920 || afNeedFinal6920) sSerialIdleStreak6920 = 0;
+                    else sSerialIdleStreak6920++;
                     NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
                     if (sWaitingStepIdx != idx) {
                         sWaitingStepIdx = idx;
@@ -18414,11 +18555,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         return;
                     }
                     anyStepTimedOut = YES;
+                    sSerialGateForced6920++;
                     sSerialRoutineWaitSince6916 = 0;
                     clearStaleQueue6916();
                     sSerialStepGateOpen6919 = YES;
-                    [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：等前序模块超时（90s），已清在途队列继续派发后续模块"]];
+                    sSerialIdleStreak6920 = 2;
+                    [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：等前序模块超时（90s），前序占用放行第 %ld 步，已清在途队列继续派发后续模块", (long)sSerialGateForced6920]];
                 }
+                sSerialIdleStreak6920 = 0;
                 if (idx >= steps.count) {
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
@@ -18429,6 +18573,18 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         afPersistRoutineLiveTraceStep(@"", (NSInteger)steps.count, (NSInteger)steps.count, (NSInteger)runMode, nil);
                         NSString *doneDay = getCurrentDateString();
                         NSTimeInterval doneNow = [[NSDate date] timeIntervalSince1970];
+                        sLastAutoRoundEnd6920 = doneNow; // v6.9.20 ④: 相邻两轮最小间隔锚点
+                        // v6.9.20 ③: 薛版「顺序标记」收尾汇总（纯展示，零新增发包）
+                        if (sSerialStepOrder6920 > 0) {
+                            if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志（条件不满足、今日已做过或回调未写），前序占用放行 %ld 步",
+                                                     (long)sSerialStepOrder6920, (long)sSerialStepsWithoutLog6920, (long)sSerialGateForced6920]];
+                        }
+                        sSerialStepOrder6920 = 0;
+                        sSerialStepsWithoutLog6920 = 0;
+                        sSerialGateForced6920 = 0;
+                        sSerialStepLogCount6920 = 0;
+                        sSerialStepFinalLogHit6920 = NO;
                         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
                         if (runMode == 0) {
                             sLastSerialRoutineCompletedAt = doneNow;
@@ -18484,6 +18640,16 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         }
                     }
                     runStepAtIndex = nil;
+                    // v6.9.20 ①: 链已结束，清可能残留的在途锁，避免排队手工动作被永久挡住或与遗留队列并发
+                    @synchronized(strongSelf) {
+                        if (vitalityTaskQueue) [vitalityTaskQueue removeAllObjects];
+                        vitalityTaskRunning = NO;
+                        gCurrentExecutingTaskKey = nil;
+                        gCurrentExecutingTaskIsMultiStage = NO;
+                    }
+                    sVitalityRefreshPending = NO;
+                    sManorDrawRunning = NO;
+                    sGbRunning = NO;
                     // v6.9.19 ③: 链收尾后按入队顺序补跑排队的手工单跑（3s 间隔，零并发）
                     [strongSelf afDrainQueuedManualActions6919];
                     return;
@@ -18506,21 +18672,30 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.16 ①: 此处不再清零 sVitalityAutoRefreshRounds / sFarmAutoRefreshRounds，
                 //   8 轮刷新预算按整轮计，杜绝跨步骤重置造成的自旋死循环。
                 sVitalityRefreshPending = NO;
+                // v6.9.20 ③: 薛版「顺序标记」——每步落一条带序号的顺序标记，链尾汇总未留动作日志的步骤，
+                //   纯展示记账，零新增发包、不参与任何判据。在设置 activeStepKey 前打，不计入本步动作日志数。
+                sSerialStepOrder6920++;
+                NSString *stepName5656 = idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"收尾";
+                [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记 %ld/%ld「%@」已派发",
+                                         (long)sSerialStepOrder6920, (long)steps.count, stepName5656]];
                 // v6.9.19 ①: 记录当前步骤并关闭完成闸门，下一步必须等本步确认后才派发
                 NSString *activeStepKey6919 = idx < stepKeys.count ? stepKeys[idx] : nil;
                 sSerialActiveStepKey6919 = activeStepKey6919;
                 sSerialStepGateOpen6919 = NO;
                 sSerialStepRefreshRounds6919 = 0;
+                sSerialStepLogCount6920 = 0;
+                sSerialStepFinalLogHit6920 = NO;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
-                NSString *stepName5656 = idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"收尾";
                 afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
                 dispatch_block_t stepBlock = steps[idx];
                 if (stepBlock) stepBlock();
-                // v6.9.19 ①: 3s 稳定窗——若本步无队列刷新直接开闸；若触发按模块独立刷新，
-                //   由 executeNextVitalityTask 的 4.5s 刷新窗口或等待分支 90s 超时开闸。
+                // v6.9.20 ②: 3s 稳定窗——无队列刷新且「本步无动作日志或已命中模块终态」才开闸；
+                //   若仍有动作日志而终态未到，由 afRecordStageHook6920 命中终态时立即开闸，
+                //   或由 executeNextVitalityTask 刷新窗口 / 等待分支 90s 超时兜底开闸。
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if ([sSerialActiveStepKey6919 isEqualToString:activeStepKey6919] && sSerialStepRefreshRounds6919 == 0) {
+                    if ([sSerialActiveStepKey6919 isEqualToString:activeStepKey6919] && sSerialStepRefreshRounds6919 == 0 &&
+                        (sSerialStepLogCount6920 == 0 || sSerialStepFinalLogHit6920 || afSerialFinalPhrases6920(activeStepKey6919).count == 0)) {
                         sSerialStepGateOpen6919 = YES;
                     }
                 });
@@ -18528,7 +18703,24 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (runStepAtIndex) runStepAtIndex(idx + 1);
                 });
             };
-            runStepAtIndex(0);
+            // v6.9.20 ①: 链启动前先等既有在飞队列清空（真机 18:46:58 手动补跑摸鱼后 18:47:04 补漏轮启动，
+            //   旧版首步与遗留摸鱼队列并发）；最多等 90s（60×1.5s），超时后照常启动交由链内兜底清队。
+            __block NSUInteger startIdle6920 = 0;
+            __block void (^startChain6920)(void) = nil;
+            startChain6920 = ^{
+                if (myRunToken != sSerialRoutineRunToken) { startChain6920 = nil; return; }
+                BOOL busy6920 = vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning;
+                if (busy6920 && startIdle6920 < 60) {
+                    startIdle6920++;
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (startChain6920) startChain6920();
+                    });
+                    return;
+                }
+                startChain6920 = nil;
+                runStepAtIndex(0);
+            };
+            startChain6920();
         };
 
         if (isEnergyPriorityQuietWindow()) {
@@ -19097,6 +19289,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
     sSerialRoutineSilentScout = NO;
     sSerialRoutineStartedAt = 0;
     sSerialRoutineRunToken++;
+    afResetSerialGateState6920(); // v6.9.20: 切号/清风控状态一并清闸门与排队动作，防跨账号串味
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"forestFriendRiskCooldownUntil"];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"manorRiskCooldownUntil"];
     [[NSUserDefaults standardUserDefaults] removeObjectForKey:afStatsScopedKey(@"serialRoutineLastStartedAt")];
@@ -19186,6 +19379,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
     sSerialRoutineRunning = NO;
     sSerialRoutineSilentScout = NO;
     sSerialRoutineRunToken++;
+    afResetSerialGateState6920(); // v6.9.20: 风控硬熔断清闸门与排队动作，防残留占锁
     sVitalityRefreshPending = NO;
     @synchronized(self) {
         [vitalityTaskQueue removeAllObjects];
@@ -22658,7 +22852,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.19"
+#define AF_PLUGIN_VERSION @"6.9.20"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
@@ -23002,7 +23196,10 @@ static NSDictionary *afParseReleaseInfo684(NSData *data, NSURLResponse *response
             @"mole", @"eco", @"sleep", @"manorDraw", @"golden", @"farm", @"lottery", @"leyuan", @"stage",
             @"patrol", @"oceanTasks", @"aifish", @"dodo"]];
     });
-    if (sSerialRoutineRunning && !sSerialDrainingManualActions6919 && [sDailyManualActions6919 containsObject:action]) {
+    // v6.9.20 ①: 总闸覆盖范围从「链在跑」扩到「链在跑或已有日常任务队列/刷新在飞」，
+    //   杜绝真机 18:46:58 手动补跑摸鱼在链启动前插入、6 秒后补漏轮并发的真凶。
+    BOOL afSerialBusyForManual6920 = sSerialRoutineRunning || vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning;
+    if (afSerialBusyForManual6920 && !sSerialDrainingManualActions6919 && [sDailyManualActions6919 containsObject:action]) {
         if (!sSerialQueuedManualActions6919) sSerialQueuedManualActions6919 = [NSMutableArray array];
         [sSerialQueuedManualActions6919 addObject:action];
         [self recordStage:[NSString stringWithFormat:@"手动操作 · 「%@」已排队，当前串行链结束后按顺序执行", action]];
