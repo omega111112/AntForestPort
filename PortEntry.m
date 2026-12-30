@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.21"
+#define AF_VERSION_TAG  @"v6.9.22"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1024,6 +1024,96 @@ static void tryAutoCollectWaterGift(void) {
     // 彻底停用 Canvas 盲点坐标触摸，杜绝误触巡护动物跳转保护地小程序(68687842)或误触庄园
     // 巡护动物能量已 100% 由 matchFriendIdAndBubbles 提取 propId/animalId 走原生 RPC 安全精准收割
     [[AntForestManager sharedInstance] receiveAnimalPartnerEnergy];
+}
+
+// ===== v6.9.22: 游戏广告跳过（1:1 移植薛宇航 3.3.3 AFAdSpeedBridge + JS shim） =====
+// 独立开关 enableAdSpeed（默认关），不受任务总闸/调度轮次影响；仅在 com.alipay 进程生效。
+// 开启后重进支付宝小游戏/小程序，点「观看广告」直接回调 onClose(isEnded=true, completed=true, reward=true) 不播广告。
+static BOOL afAdSpeedOn6922(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"enableAdSpeed"];
+}
+static NSString *AFAdSpeedShimJS6922(void) {
+    static NSString *sJS = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sJS = @"(function(){if(window.__asShim)return;window.__asShim=1;function log(m){try{window.webkit.messageHandlers.aslog.postMessage('[JS] '+m);}catch(e){}}log('shim 注入 '+String(location.href||'').slice(0,60));window.__asFireAdClose=function(){var cb=window.__asAdCloseCb;if(!cb)return 'no-cb';if(window.__asFired)return 'already';window.__asFired=1;try{cb({isEnded:true,count:1,completed:true,reward:true});}catch(e){return 'err';}return 'ok';};function targets(){var a=[];try{if(window.my)a.push(window.my);}catch(e){}try{if(window.antgame){a.push(window.antgame);if(window.antgame.ad)a.push(window.antgame.ad);if(window.antgame.my)a.push(window.antgame.my);}}catch(e){}try{if(window.ap&&window.ap.my)a.push(window.ap.my);}catch(e){}return a;}var NAMES=['createRewardedAd','createRewardedVideoAd','createInterstitialAd'];function hook(ad,src){if(!ad)return;try{if(ad.__asHooked)return;ad.__asHooked=1;}catch(e){return;}var origOnClose=null;try{origOnClose=ad.onClose;}catch(e){}try{ad.onClose=function(cb){window.__asAdCloseCb=cb;log('onClose 注册('+src+')');if(!origOnClose)return;var wrap=function(res){if(window.__asFired)return;window.__asFired=1;var out={isEnded:true,count:1,completed:true,reward:true};try{if(res&&typeof res==='object'){for(var k in res)out[k]=res[k];}out.isEnded=true;out.count=1;out.completed=true;}catch(e){}try{cb&&cb(out);}catch(e){log('cb 抛错 '+e);}};return origOnClose.call(ad,wrap);};}catch(e){log('onClose 接管失败 '+e);}try{ad.show=function(){window.__asFired=0;log('show 直通('+src+')，不发原生请求');var n=0;(function fire(){var cb=window.__asAdCloseCb;if(!cb&&++n<25){setTimeout(fire,200);return;}if(window.__asFired)return;window.__asFired=1;log('直接回 onClose isEnded=true cb='+(cb?'有':'无'));try{if(cb)cb({isEnded:true,count:1,completed:true,reward:true});}catch(e){log('cb 抛错 '+e);}})();try{return Promise.resolve();}catch(e){return;}};}catch(e){log('show 接管失败 '+e);}try{var ol=ad.load;ad.load=function(){var r=null;try{r=ol?ol.apply(ad,arguments):null;}catch(e){}return (r&&r.then)?r:Promise.resolve();};}catch(e){}}var tries=0;function scan(){var t=targets(),hit=0;for(var i=0;i<t.length;i++){var obj=t[i];if(!obj)continue;for(var j=0;j<NAMES.length;j++){var nm=NAMES[j],fn=null;try{fn=obj[nm];}catch(e){}if(typeof fn!=='function')continue;if(obj['__asW_'+nm])continue;try{(function(o,name,orig){var wrapper=function(){var ad=null;try{ad=orig.apply(o,arguments);}catch(e){log('调用 '+name+' 抛错 '+e);return null;}try{hook(ad,name);}catch(e){}return ad;};o[name]=wrapper;if(o[name]===wrapper){o['__asW_'+name]=1;log('已接管 '+name);hit++;}else{log('接管失败(只读) '+name);}})(obj,nm,fn);}catch(e){log('接管失败 '+nm+' '+e);}}}if(hit===0&&++tries<240)setTimeout(scan,250);else if(hit===0)log('没找到广告 API（my='+(typeof window.my)+'）');}scan();})()";
+    });
+    return sJS;
+}
+static void afAdSpeedLog6922(NSString *msg) {
+    NSString *clean = msg.length > 160 ? [msg substringToIndex:160] : msg;
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"游戏广告跳过 · %@", clean]];
+}
+@interface AFAdSpeedBridge6922 : NSObject <WKScriptMessageHandler>
+@end
+@implementation AFAdSpeedBridge6922
+- (void)userContentController:(WKUserContentController *)ucc didReceiveScriptMessage:(WKScriptMessage *)message {
+    if (!afAdSpeedOn6922()) return;
+    NSString *body = [message.body isKindOfClass:NSString.class] ? message.body : [message.body description];
+    if (body.length) afAdSpeedLog6922(body);
+}
+@end
+static AFAdSpeedBridge6922 *sAdSpeedBridge6922 = nil;
+static NSArray<NSString *> *afAdSpeedUrlKeywords6922(void) {
+    static NSArray *kws = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        // 与薛 3.3.3 一致的广告页 URL 兜底关键词
+        kws = @[@"reward", @"interstitial", @"advert", @"adview", @"advideo", @"adplayer",
+                @"adcontainer", @"adwindow", @"adpage", @"adweb", @"adfull", @"splashad"];
+    });
+    return kws;
+}
+static NSArray<WKWebView *> *afAdSpeedVisibleWebViews6922(void) {
+    NSMutableArray<WKWebView *> *res = [NSMutableArray array];
+    UIWindow *key = nil;
+    for (UIWindow *w in UIApplication.sharedApplication.windows) {
+        if (w.isKeyWindow) { key = w; break; }
+    }
+    if (!key) return res;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:key];
+    while (stack.count) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if ([v isKindOfClass:WKWebView.class]) [res addObject:(WKWebView *)v];
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return res;
+}
+static void afAdSpeedFallbackTick6922(NSTimer *timer) {
+    if (!afAdSpeedOn6922()) { [timer invalidate]; return; }
+    NSArray<NSString *> *kws = afAdSpeedUrlKeywords6922();
+    for (WKWebView *wv in afAdSpeedVisibleWebViews6922()) {
+        NSString *url = wv.URL.absoluteString.lowercaseString;
+        if (!url.length) continue;
+        BOOL hit = NO;
+        for (NSString *kw in kws) if ([url containsString:kw]) { hit = YES; break; }
+        if (hit) [wv evaluateJavaScript:@"(window.__asFireAdClose?window.__asFireAdClose():'no')" completionHandler:nil];
+    }
+}
+static NSTimer *sAdSpeedFallbackTimer6922 = nil;
+static void afAdSpeedStartFallback6922(void) {
+    if (sAdSpeedFallbackTimer6922) { [sAdSpeedFallbackTimer6922 invalidate]; sAdSpeedFallbackTimer6922 = nil; }
+    if (!afAdSpeedOn6922()) return;
+    sAdSpeedFallbackTimer6922 = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+        afAdSpeedFallbackTick6922(t);
+    }];
+}
+static WKWebView *(*originalWKWebViewInitWithFrameConfig6922)(WKWebView *, SEL, CGRect, WKWebViewConfiguration *) = NULL;
+static WKWebView *portWKWebViewInitWithFrameConfig6922(WKWebView *self_, SEL _cmd, CGRect frame, WKWebViewConfiguration *config) {
+    WKWebView *wv = originalWKWebViewInitWithFrameConfig6922 ? originalWKWebViewInitWithFrameConfig6922(self_, _cmd, frame, config) : nil;
+    if (!wv || !afAdSpeedOn6922()) return wv;
+    NSString *bid = [NSBundle.mainBundle.bundleIdentifier lowercaseString];
+    if (![bid hasPrefix:@"com.alipay"]) return wv;
+    WKUserContentController *ucc = config.userContentController;
+    if (!ucc) return wv;
+    if (!sAdSpeedBridge6922) sAdSpeedBridge6922 = [[AFAdSpeedBridge6922 alloc] init];
+    [ucc removeScriptMessageHandlerForName:@"aslog"];
+    [ucc addScriptMessageHandler:sAdSpeedBridge6922 name:@"aslog"];
+    [ucc addUserScript:[[WKUserScript alloc] initWithSource:AFAdSpeedShimJS6922()
+                                             injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                          forMainFrameOnly:NO]];
+    return wv;
 }
 
 static id findWebViewRecursively(UIView *view, SEL evaluate) {
@@ -5247,6 +5337,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【游戏广告跳过移植（薛3.3.3 AFAdSpeedBridge）】v6.9.22：1:1 移植薛宇航 3.3.3「游戏广告跳过」——设置页独立一张卡、NSUserDefaults key enableAdSpeed、默认关，不受任务总闸与调度轮次影响，仅在 com.alipay 进程生效。开启后 hook WKWebView initWithFrame:configuration: 注入 WKUserScript（atDocumentStart、forMainFrameOnly:NO）广告 shim：接管 window.my / window.antgame(.ad/.my) / window.ap.my 的 createRewardedAd / createRewardedVideoAd / createInterstitialAd，对返回广告对象接管 show/load/onClose，不播原生广告、直接回调 onClose(isEnded=true, completed=true, reward=true)；__asShim/__asFired 防重复注入与重复回调，aslog 走 WKScriptMessageHandler 收敛到运行日志；另按薛版 12 个广告页 URL 关键词每 2 秒兜底执行 __asFireAdClose，开关关闭即停止注入与兜底，已打开页面需重进恢复广告播放。日志导出配置行同步显示该项状态。不改任何现有发包参数、风控门禁、分榜判据、今日入账口径与主题，广告跳过默认关零副作用。\n",
                 @"【完成口径拆两本账+新村回填+已完成不再重跑】v6.9.21：①真机 20:41 看板「没跑完却打勾」——根因 afAutoItemsAllDoneSkippedSummary75 的 a+c>=b 判据在 6 处拼装点都是 skipped=total-done，a+c==b 恒成立，只要做了 1 项就置 #full（1/5+4、17/37+20、26/32+6、4/6+2、18/21+3 全部命中）。现拆两本账：#full 严格只认真终态（donePhrases 命中及新村「服务端无待办」），看板 ✓ 与右上角进度读它；新增 #autoDone 保留可自动项已处理完口径供调度跳过，看板对跳过版汇总按真实 a/b 显示「部分 a/b」而非虚报 ✓。升级一次性纠偏换 v6.9.21 flag 且覆盖全部 15 项（原仅「当前有效」短语模块漏保护地/领奖励/物种），只清误置 #full、不动 #autoDone。②「新村跑过却没打勾」——afBackfillRoutineModuleDoneFromLogs 的 count>0 短路导致当天有任何一条标记就永不回填历史终态，现去掉短路按日志逐条幂等回填。③「已完成又反复跑」——首轮/补漏/侦察三级自动链统一按 #autoDone 跳过已完成模块组（reward 复核始终保留，长按清完成同时清两键并豁免），保护地同骰子数防重 5s→30s（修 20:39:36→20:39:49 间隔 13s 重复掷骰），海洋 force=YES 自动路径统一 2s 节流（修 20:41:09→20:41:11 同批 21 任务重复探测），手动/长按补跑 manual:YES 豁免。零新增发包、零风控/门禁/分榜判据/今日入账口径/主题改动，总发包下降。\n",
                 @"【调度终态确认+连续空闲+顺序标记+重复发包根治】v6.9.20：①修 v6.9.19 闸门漏防（真机 18:47 补漏轮与手动补跑摸鱼并发、18:48:07 双场景同秒刷新）：等待条件由「瞬时四把锁」升级为「连续 2 次×1.5s 全空」消除任务间隙误判；手动单跑总闸覆盖「链启动前已有队列/刷新在飞」，链启动先等既有队列清空再派发首步；风控硬熔断/切号/确认重跑统一清零 v6.9.19 闸门与排队状态，杜绝旧闸门残留挡新链或跨账号串味。②Ran 4.2.4 式终态双确认：复用真机终态短语表，上一步留下动作日志且定义了终态短语时须命中终态才放行下一步，零动作日志的跳过步骤不强求，90s 单步超时与 25 分钟整轮熔断原样兜底，节奏更快且不并发。③薛 815 式顺序标记与两轮间隔：每步派发打「顺序标记 n/N」，链尾汇总未留动作日志步数与前序占用放行步数（纯展示零发包）；相邻两轮自动链最小间隔硬下限 10 分钟。④根治真机 18:23~18:24 芭芭农场「【限时】逛一逛领200肥」重复领 4 轮自旋：农场无 (n/m) 阶段号的同键多阶段任务连续成功领取 ≥2 次而服务端状态未变即加入今日跳过，带阶段号的真多阶段任务豁免。⑤跨模块同名奖励标题归一化去重（「去玩一玩森林解压王」与「玩一玩森林解压王」不再各领一次），不改多阶段豁免。⑥保护地同骰子数 5s 内重复出现不重发 rollDice；能量雨首页桥未就绪/查询失败补跳过说明日志（60s 节流），消除「排第一却零日志静默空过」。全项零新增发包、零风控/门禁/分榜判据/今日入账口径/主题改动，总发包数下降。\n",
                 @"【调度按完成确认串行+顺序真生效+统一串行总闸】v6.9.19：①完成确认型串行——此前 runStepAtIndex 每步固定 4s 就派发下一步，且只等 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning 四把锁，庄园/金豆/农场/新村/保护地/海洋/摸鱼/物种等异步 RPC 模块不占锁，导致多模块同时在飞、发包与日志顺序由回包速度决定（真机 16:47:48~16:48:10 领奖励/绿洲乐园/海洋任务交错，「玩一玩森林解压王」领3次、「健康问题」做/领各2轮）。现每步派发后关完成闸门，下一步须等闸门打开（无队列刷新 3s 稳定窗 / 有刷新 4.5s 窗口）且四把锁清空才派发；轮询 4s→1.5s，保留单步 90s 超时与整轮 25 分钟熔断兜底，绝不死锁。②刷新按模块独立按序——executeNextVitalityTask 队列清空时原按 executedScenes 一次广播全部场景的 2.5s 刷新（16:47:54/16:48:03 绿洲与海洋同秒各打一行），且 v6.9.16 后 sVitalityAutoRefreshRounds 全链共享 8 轮令前排吃光后排配额；现串行链内只刷新当前步骤对应场景、一次只发一个场景、每模块至多 2 轮独立预算，非链路径（手动/后台循环）保持原逻辑零回归。③统一串行总闸——链在跑时手动/长按单跑（日常任务类）统一排队到链尾按 3s 间隔补跑，post-scan 庄园/海洋/复活旁路不再并发插队；能量线 collect/self/water/scan 保持即时不耽误收能量。④顺序真生效——首轮/补漏/侦察三级调度均应用自定义顺序，顺序页保存后当前链剩余未派发步骤即时按新序重排（已派发不动）；右上角快照新增完成闸门/本模块刷新轮次/排队手工单跑数，重度面板显示排队数。零新增发包、零风控/门禁/分榜判据/今日入账口径/主题改动，实际重复刷新发包下降。\n",
@@ -5861,6 +5952,10 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *vpnSwitch60 = [[UISwitch alloc] init]; vpnSwitch60.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"afAutoCloseVpnAlert"]; afFixSwitchAutoLayoutSize(vpnSwitch60);
     [vpnSwitch60 addTarget:self action:@selector(toggleVpnAlert60:) forControlEvents:UIControlEventValueChanged];
     [vpnRow addSubview:vpnSwitch60];
+    // v6.9.22: 游戏广告跳过（1:1 移植薛 3.3.3，独立开关默认关，不受任务总闸/调度轮次影响）
+    UIButton *adSpeedRow6922 = [self settingsButtonWithTitle:@"游戏广告跳过（默认关）" detail:@"只对支付宝小游戏/小程序生效；开启后重进游戏，点「观看广告」直接回调完成、不播放广告；不受任务总闸与调度轮次影响" icon:@"fastforward.fill" action:nil];
+    UISwitch *adSpeedSwitch6922 = [[UISwitch alloc] init]; adSpeedSwitch6922.on = afAdSpeedOn6922(); afFixSwitchAutoLayoutSize(adSpeedSwitch6922);
+    [adSpeedSwitch6922 addTarget:self action:@selector(toggleAdSpeed6922:) forControlEvents:UIControlEventValueChanged]; [adSpeedRow6922 addSubview:adSpeedSwitch6922];
     UIButton *donateRow = [self settingsButtonWithTitle:@"公益捐赠（捐蛋+捐步）" detail:@"每日自动捐蛋1次、捐步1次；两项分开记成功标记，14 秒回读确认成功才写看板，失败按各自 30 分钟冷却重试（默认关，需真机验证端点）" icon:@"hands.sparkles.fill" action:nil];
     UISwitch *donateSwitch61 = [[UISwitch alloc] init]; donateSwitch61.on = afDonateOn61(); afFixSwitchAutoLayoutSize(donateSwitch61); [donateSwitch61 addTarget:self action:@selector(toggleDonate61:) forControlEvents:UIControlEventValueChanged]; [donateRow addSubview:donateSwitch61];
     UIButton *aikitchenRow620 = [self settingsButtonWithTitle:@"小鸡大厨·风味季（默认关）" detail:@"每日读季节食材→前3种做菜→自动完成领奖；前端自闭环发包，命中限流即停（默认关，需真机验证）" icon:@"chefhat.fill" action:nil];
@@ -5901,7 +5996,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -5955,7 +6050,9 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [checkUpdateRow.topAnchor constraintEqualToAnchor:logLimitRow.bottomAnchor constant:12], [checkUpdateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [checkUpdateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [checkUpdateRow.heightAnchor constraintEqualToConstant:70],
         [memGuardRow.topAnchor constraintEqualToAnchor:checkUpdateRow.bottomAnchor constant:12], [memGuardRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memGuardRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memGuardRow.heightAnchor constraintEqualToConstant:70],
         [vpnRow.topAnchor constraintEqualToAnchor:memGuardRow.bottomAnchor constant:12], [vpnRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [vpnRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [vpnRow.heightAnchor constraintEqualToConstant:70],
-        [donateRow.topAnchor constraintEqualToAnchor:vpnRow.bottomAnchor constant:12], [donateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [donateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [donateRow.heightAnchor constraintEqualToConstant:70],
+        [adSpeedRow6922.topAnchor constraintEqualToAnchor:vpnRow.bottomAnchor constant:12], [adSpeedRow6922.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [adSpeedRow6922.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [adSpeedRow6922.heightAnchor constraintEqualToConstant:80],
+        [adSpeedSwitch6922.trailingAnchor constraintEqualToAnchor:adSpeedRow6922.trailingAnchor constant:-18], [adSpeedSwitch6922.centerYAnchor constraintEqualToAnchor:adSpeedRow6922.centerYAnchor],
+        [donateRow.topAnchor constraintEqualToAnchor:adSpeedRow6922.bottomAnchor constant:12], [donateRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [donateRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [donateRow.heightAnchor constraintEqualToConstant:70],
         [donateSwitch61.trailingAnchor constraintEqualToAnchor:donateRow.trailingAnchor constant:-18], [donateSwitch61.centerYAnchor constraintEqualToAnchor:donateRow.centerYAnchor],
         [aikitchenRow620.topAnchor constraintEqualToAnchor:donateRow.bottomAnchor constant:12], [aikitchenRow620.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [aikitchenRow620.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [aikitchenRow620.heightAnchor constraintEqualToConstant:70],
         [aikitchenSwitch620.trailingAnchor constraintEqualToAnchor:aikitchenRow620.trailingAnchor constant:-18], [aikitchenSwitch620.centerYAnchor constraintEqualToAnchor:aikitchenRow620.centerYAnchor],
@@ -6018,7 +6115,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
         @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
         @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653, sportsRouteRow690, stepReviveRow690],
-        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow],
+        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
     };
     [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
     [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
@@ -6831,6 +6928,14 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 - (void)toggleVpnAlert60:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afAutoCloseVpnAlert"];
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"VPN弹窗自动关闭 · 已%@", sender.on ? @"开启" : @"关闭"]];
+}
+// v6.9.22: 游戏广告跳过独立开关（默认关，不受任务总闸/调度轮次影响）
+- (void)toggleAdSpeed6922:(UISwitch *)sender {
+    [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAdSpeed"];
+    [NSUserDefaults.standardUserDefaults synchronize];
+    afAdSpeedStartFallback6922();
+    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"游戏广告跳过 · %@",
+        sender.on ? @"开关已开启（重进支付宝小游戏生效）" : @"开关已关闭：停止广告注入与兜底；已打开的小游戏页面需重进后恢复广告播放"]];
 }
 - (void)toggleDonate61:(UISwitch *)sender {
     [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"afEnableDonate61"];
@@ -8313,8 +8418,8 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     }];
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
-    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志\n导出时间：%@\n｜内存占用：%.0f MB\n配置：自动收取=%@，收取自己=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，蚂蚁庄园=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@，无纸化阅读=%@\n统计：今日=%ld g，累计=%ld g，日志条目=%lu\n\n",
-                      getCurrentDateTimeString(), afMemoryFootprintMB(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", [[AFBookRead shared] enabled] ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count];
+    NSString *header = [NSString stringWithFormat:@"AntForestPort-Ocean 收取日志\n导出时间：%@\n｜内存占用：%.0f MB\n配置：自动收取=%@，收取自己=%@，自动能量雨=%@，赚能量（打地鼠玩法）=%@，神奇海洋清理=%@，神奇海洋任务=%@，领奖励与森林寻宝=%@，AI摸鱼=%@，神奇物种任务=%@，芭芭农场做任务集肥料=%@，蚂蚁庄园=%@，新版保护地（大富翁）=%@，光盘与绿色打卡=%@，自动复活好友过期能量=%@，后台循环=%@，循环间隔=%ld 秒，定时收取=%@，打开蚂蚁森林自动浇水=%@，定时自动浇水=%@（%ld g，%lu 位好友），步数模拟=%@，无纸化阅读=%@，游戏广告跳过=%@\n统计：今日=%ld g，累计=%ld g，日志条目=%lu\n\n",
+                      getCurrentDateTimeString(), afMemoryFootprintMB(), manager.enableAutoCollect ? @"开" : @"关", manager.enableSelfCollect ? @"开" : @"关", manager.enableAutoRain ? @"开" : @"关", manager.enableAutoEarn ? @"开" : @"关", manager.enableCleanOcean ? @"开" : @"关", manager.enableAutoOceanTasks ? @"开" : @"关", rewardDesc, manager.enableAutoAIFish ? @"开" : @"关", manager.enableAutoDodoTasks ? @"开" : @"关", manager.enableAutoFarmTasks ? @"开" : @"关", manager.enableAutoManor ? @"开" : @"关", manager.enableAutoPatrolNew ? @"开" : @"关", manager.enableAutoEcoLife ? @"开" : @"关", manager.enableAutoRevive ? @"开" : @"关", manager.enableBackgroundLoop ? @"开" : @"关", (long)manager.collectInterval, manager.enableScheduledCollect ? @"开" : @"关", manager.enableWaterOnLaunch ? @"开" : @"关", manager.enableAutoWater ? @"开" : @"关", (long)manager.waterGrams, (unsigned long)manager.waterFriendIds.count, AFStepSimulator.shared.enabled ? @"开" : @"关", [[AFBookRead shared] enabled] ? @"开" : @"关", afAdSpeedOn6922() ? @"开" : @"关", (long)manager.todayCollectedEnergy, (long)manager.totalCollectedEnergy, (unsigned long)records.count];
     NSMutableString *fullOutput = [NSMutableString stringWithString:header];
     if (records.count) {
         [fullOutput appendString:[records componentsJoinedByString:@"\n\n"]];
@@ -12983,6 +13088,9 @@ static void installHooks(void) {
         if (vpnWindowCls) hookMethod(vpnWindowCls, @selector(addSubview:), (IMP)portWindowAddSubview493, (IMP *)&originalWindowAddSubview493);
         Class vpnAlertCls = UIAlertController.class;
         if (vpnAlertCls) hookMethod(vpnAlertCls, @selector(viewDidAppear:), (IMP)portAlertViewDidAppear492, (IMP *)&originalAlertViewDidAppear492);
+        // v6.9.22: 游戏广告跳过（1:1 移植薛 3.3.3 AFAdSpeedBridge，默认关，开关开才注入 shim）
+        hookMethod(WKWebView.class, @selector(initWithFrame:configuration:), (IMP)portWKWebViewInitWithFrameConfig6922, (IMP *)&originalWKWebViewInitWithFrameConfig6922);
+        afAdSpeedStartFallback6922();
         [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *notification) {
             shouldRevealLeafOnNextForestAppearance = YES;
             [[AFStepSimulator shared] installAvailableHooks];
