@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.16"
+#define AF_VERSION_TAG  @"v6.9.17"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2382,6 +2382,8 @@ static void afRunDonate61Forced(NSString *onlyMid) {
     [super viewDidLoad];
     // v4.7.35: App 从后台回前台时，面板可能仍开着且 rankRows 缓存了跨天前的数据，自动重载一次。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadRank) name:UIApplicationDidBecomeActiveNotification object:nil];
+    // v6.9.17: 昵称反查回包落盘后即时重绘榜单（森友榜随机森友真名补上即可见，不再停留在「好友·uid后4位」）
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(loadRank) name:@"AFRankNamesUpdated6917" object:nil];
     self.view.backgroundColor = [UIColor colorWithRed:0.96 green:0.98 blue:0.96 alpha:1.0];
     // v6.1.2: 移除导航栏大标题“收取排行榜”——它压在分段控件上方拦截点击，是“要点好几下”的真正根因。
     //   旧版效果图（用户确认的样式）本就没有此标题，分段控件直接顶到顶部。
@@ -2438,6 +2440,7 @@ static void afRunDonate61Forced(NSString *onlyMid) {
         [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:0],
         [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:0],
     ]];
+    [[AntForestManager sharedInstance] ensureFriendProfilesLoaded];
     [self loadRank];
 }
 
@@ -2446,6 +2449,9 @@ static void afRunDonate61Forced(NSString *onlyMid) {
 - (void)afSwitchRank61:(UISegmentedControl *)sender {
     NSInteger target = sender.selectedSegmentIndex;
     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"排行榜：已切换到%@", target == 0 ? @"好友榜" : @"森友榜"]];
+    // v6.9.17: 打开/切换榜单即触发既有 queryExistingAccounts 缺名反查（8s 防抖、50个一批、走 safeFlushBridge）；
+    //   仅补展示昵称，绝不改分榜判据或发包参数。
+    [[AntForestManager sharedInstance] ensureFriendProfilesLoaded];
     [self loadRank];
 }
 
@@ -5226,6 +5232,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【森友榜昵称反查补齐】v6.9.17：真机 v6.9.16 森友榜 4 位随机森友仍只显示「好友·uid后4位」——根因是既有官方按 uid 批量反查昵称链路 queryExistingAccounts（ensureFriendProfilesLoaded，8s 防抖/50 个一批/走 safeFlushBridge）采集来源仅 friendsRank/waterFriendIds/energyRainGrantFriends/manorHireFriendIds/friendsName，自 v6.9.3 分榜判据收窄后随机森友进了森友榜却脱离了反查集合；而气泡收取回包里 userBaseInfo/userEnergy 是本人、气泡项只有 userId/bubbleId/collectedEnergy，被动补抓必然落空。现把森友榜与好友榜今日 uid、friendsBubbles.allKeys 并入「仅展示用」缺名反查集合，扩展回包补抓容器覆盖 contactsDicArray/accounts/accountList/userInfoMap 等，补到昵称即按账号落盘并 post AFRankNamesUpdated6917 通知让已打开的榜单即时重绘；严格只补空 friendsName，绝不写 afRealAlipayFriendUids，分榜判据/入账/风控/发包参数零改动。",
                 @"【调度自旋收敛+森友榜身份兜底】v6.9.16：①刷新预算按整轮计——原串行链每派发一步清零 sVitalityAutoRefreshRounds，令 8 轮上限形同虚设，2.5s 刷新反复回捞同一批任务刷屏；现只在全新一轮串行链开始时重置，上限真正生效。②同一任务跨场景去重——按 action+标题挡住队列与本轮已提交的同名浏览/完成/领取任务，杜绝领奖励/绿洲乐园/海洋重复入队，不写完成缓存、失败仍有重试机会。③串行链自带 25 分钟总时长熔断、单步等待 210s→90s、超时一并清在途队列与 vitalityTaskRunning——修中途退出/桥断后旧队列永久占锁导致保护地/新村排不到的问题，按超时安排 15 分钟后静默补漏。④右上角进度文案修正——等待态显示真实等待秒数(≤90s)，非等待态才显示整轮耗时，不再把整轮耗时误写成「等前序模块 2028s」。⑤森友榜身份兜底——显示名册补抓独立于 isCollectBubbleResp 门槛(分榜判据未动)、friendDisplayNameForUser 兼容 NSString/NSDictionary，真名仍缺失时榜单显示「好友·uid后4位」可区分不同森友。零新增发包、零风控/门禁/入账口径放宽。",
                 @"【森友榜昵称补抓】v6.9.15：真机 15:54 森友榜 4 位(5/4/2/1g)全显示「好友」占位——根因是显示名册 friendsName 的两处写入均覆盖不到随机森友：总榜 totalDatas 只含支付宝好友/总榜用户，而 matchFriendIdAndBubbles 的 !isCollectBubbleResp 门槛把 collectEnergy 收取回包排除；收能量后 friendsName 恒空，写榜/展示/收取日志三处只能回落「好友」。现 recordCollectedEnergyFromResponse 成功入账时按已确认 userId 从该气泡与好友页回包补抓昵称(只补空不覆盖已有真名、严格校验候选 uid 防串名)，并兼容名册 NSString/NSDictionary 两种存储；写榜、榜单回查与「成功收取好友X的能量」日志三处同步拿到真名。零新增发包、零风控/门禁/分榜判据/入账口径改动。",
                 @"【无纸化阅读满额尾差补记】v6.9.14：真机 11:01 无纸化阅读服务端已打满 150/150 g，但看板分项只记 140 g——根因是临近满额每章开头查询 /user/forestPro 时，一旦读到 current>=total 就只打「今日已满额」并直接 return，漏记上次结算基线 lastEnergy 到 current 的 10 g 尾差（章末查询分支原本按差值正常记账）。现章首满额早退分支在本轮已建立基线(lastEnergy>=0)且确有上涨时补记 current-lastEnergy 并走统一 addPlayEnergy 记账入口（分项名「无纸化阅读」），打一行「补齐服务端尾差 +Xg」；本轮首章即满额(lastEnergy<0，能量来自服务端既有进度)仍不补记，避免重复入账。统计口径保持「今日=全部入账总和」不变，零上报节奏/发包/门禁/去重/风控改动。",

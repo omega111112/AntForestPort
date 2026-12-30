@@ -1381,6 +1381,14 @@ static NSString * const AF_FRIEND_BLACKLIST_UID_KEY = @"afFriendBlacklistUids";
         for (NSString *uid in self.energyRainGrantFriends) { if (uid.length) [allUids addObject:uid]; }
         for (NSString *uid in self.manorHireFriendIds) { if (uid.length) [allUids addObject:uid]; }
         for (NSString *uid in self.friendsName.allKeys) { if (uid.length) [allUids addObject:uid]; }
+        // v6.9.17: 森友榜随机森友与气泡名册并入「仅展示用」昵称反查来源。
+        //   分榜判据自 v6.9.3 严格为 friendsRank.allKeys∪afRealAlipayFriendUids，此处绝不碰判据；
+        //   仅把这些缺名 uid 交给既有 queryExistingAccounts 批量反查补昵称，8s 防抖/50个一批/走 safeFlushBridge。
+        NSDictionary *pkRank6917 = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afPkFriendCollectRankToday")];
+        for (NSString *uid in pkRank6917.allKeys) { if ([uid isKindOfClass:NSString.class] && uid.length) [allUids addObject:uid]; }
+        NSDictionary *frRank6917 = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afStatsScopedKey(@"afFriendCollectRankToday")];
+        for (NSString *uid in frRank6917.allKeys) { if ([uid isKindOfClass:NSString.class] && uid.length) [allUids addObject:uid]; }
+        for (NSString *uid in self.friendsBubbles.allKeys) { if ([uid isKindOfClass:NSString.class] && uid.length) [allUids addObject:uid]; }
     }
     NSMutableArray<NSString *> *missing = [NSMutableArray array];
     for (NSString *uid in allUids) {
@@ -19944,14 +19952,18 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                         [(NSArray *)bubblesList firstObject][@"collectedEnergy"] != nil &&
                                         [(NSArray *)bubblesList firstObject][@"collectStatus"] == nil);
             
-            // v6.9.16 ⑤: 显示名册补抓独立于 isCollectBubbleResp 门槛——
+            // v6.9.16 ⑤ + v6.9.17: 显示名册补抓独立于 isCollectBubbleResp 门槛——
             //   分榜判据自 v6.9.3 已回归 friendsRank.allKeys∪afRealAlipayFriendUids，friendsName 仅作昵称展示；
             //   任意回包中「同一字典明确 userId + 昵称」均可只补空写入，不参与扫描/识别/复活，
             //   不覆盖已有真名、绝不写本人、严格同字典 uid 校验，零新增发包/零风控影响。
+            //   v6.9.17 追加 queryExistingAccounts 常见返回容器(contactsDicArray/accounts/accountList/userInfoMap 等)，
+            //   并落盘 + 发 AFRankNamesUpdated6917 通知让已打开的榜单即时刷新真名；绝不写 afRealAlipayFriendUids。
             {
                 NSMutableArray<NSDictionary *> *cands6916 = [NSMutableArray array];
                 for (NSDictionary *container6916 in @[dict ?: @{}, resData ?: @{}]) {
-                    for (NSString *k6916 in @[@"userBaseInfo", @"userEnergy", @"combineHandlerVOMap", @"bubbles", @"wateringBubbles"]) {
+                    for (NSString *k6916 in @[@"userBaseInfo", @"userEnergy", @"combineHandlerVOMap", @"bubbles", @"wateringBubbles",
+                                              @"contactsDicArray", @"friendRanking", @"totalDatas", @"accounts", @"accountList",
+                                              @"existingAccounts", @"userInfoMap", @"userBaseInfoMap", @"nickNameMap"]) {
                         id v6916 = container6916[k6916];
                         if ([v6916 isKindOfClass:NSDictionary.class]) {
                             [cands6916 addObject:v6916];
@@ -19962,6 +19974,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                         }
                     }
                 }
+                BOOL nameChanged6917 = NO;
                 for (NSDictionary *c6916 in cands6916) {
                     id u6916 = c6916[@"userId"];
                     NSString *uid6916 = [u6916 isKindOfClass:NSString.class] ? (NSString *)u6916 : nil;
@@ -19970,9 +19983,22 @@ static NSString *sAFLogLoadedScope6545 = nil;
                     NSString *nm6916 = [AntForestManager extractNameFromDictionary:c6916];
                     if (nm6916.length && ![nm6916 isEqualToString:@"好友"]) {
                         @synchronized(self) {
-                            if (!self.friendsName[uid6916]) self.friendsName[uid6916] = nm6916;
+                            if (!self.friendsName[uid6916]) {
+                                self.friendsName[uid6916] = nm6916;
+                                nameChanged6917 = YES;
+                            }
                         }
                     }
+                }
+                if (nameChanged6917) {
+                    NSDictionary *fnSnap6917 = nil;
+                    @synchronized(self) { fnSnap6917 = [self.friendsName copy]; }
+                    NSData *fd6917 = [NSKeyedArchiver archivedDataWithRootObject:fnSnap6917 requiringSecureCoding:NO error:nil];
+                    if (fd6917) {
+                        [self setAccountScopedData:fd6917 forKey:@"friendsName"];
+                        [[NSUserDefaults standardUserDefaults] synchronize];
+                    }
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"AFRankNamesUpdated6917" object:nil];
                 }
             }
             
@@ -22518,7 +22544,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.16"
+#define AF_PLUGIN_VERSION @"6.9.17"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
