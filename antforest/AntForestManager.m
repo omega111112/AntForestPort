@@ -18708,6 +18708,44 @@ static NSString *sAFLogLoadedScope6545 = nil;
     }
 }
 
+// v6.9.15: 收取回包补抓昵称到显示名册（只补空，不覆盖已有真名，零新增发包）。
+//   matchFriendIdAndBubbles 的 !isCollectBubbleResp 门槛把 collectEnergy 收取回包排除在
+//   friendsName 写入之外，随机森友(不在通讯录/总榜)收能量后名册恒空，森友榜与收取日志只能
+//   显示「好友」占位。现按已确认的 userId 从该气泡/好友页回包补抓，并严格校验 uid 防串名。
+- (void)afCaptureDisplayName6915FromBubble:(NSDictionary *)bubble root:(NSDictionary *)root forUserId:(NSString *)uid {
+    if (!uid.length || [uid isEqualToString:self.myUserId]) return;
+    id cur0 = self.friendsName[uid];
+    NSString *oldName = ([cur0 isKindOfClass:NSDictionary.class])
+        ? [AntForestManager extractNameFromDictionary:cur0]
+        : (([cur0 isKindOfClass:NSString.class]) ? (NSString *)cur0 : nil);
+    if (oldName.length && ![oldName isEqualToString:@"好友"]) return;
+    NSMutableArray<NSDictionary *> *cands = [NSMutableArray array];
+    if ([bubble isKindOfClass:NSDictionary.class]) [cands addObject:bubble];
+    if ([root isKindOfClass:NSDictionary.class]) {
+        NSDictionary *ub = [root[@"userBaseInfo"] isKindOfClass:NSDictionary.class] ? root[@"userBaseInfo"] : nil;
+        NSDictionary *ue = [root[@"userEnergy"] isKindOfClass:NSDictionary.class] ? root[@"userEnergy"] : nil;
+        if (ub) [cands addObject:ub];
+        if (ue) [cands addObject:ue];
+    }
+    NSString *found = nil;
+    for (NSDictionary *c in cands) {
+        id rawUid = c[@"userId"];
+        NSString *candUid = ([rawUid isKindOfClass:NSString.class]) ? (NSString *)rawUid : ([rawUid respondsToSelector:@selector(description)] ? [rawUid description] : nil);
+        if (candUid.length && ![candUid isEqualToString:uid]) continue; // 绝不把他人/本人昵称写进该 uid
+        NSString *nm = [AntForestManager extractNameFromDictionary:c];
+        if (nm.length && ![nm isEqualToString:@"好友"]) { found = nm; break; }
+    }
+    if (!found.length) return;
+    @synchronized(self) {
+        id cur = self.friendsName[uid];
+        NSString *curName = ([cur isKindOfClass:NSDictionary.class])
+            ? [AntForestManager extractNameFromDictionary:cur]
+            : (([cur isKindOfClass:NSString.class]) ? (NSString *)cur : nil);
+        if (curName.length && ![curName isEqualToString:@"好友"]) return;
+        self.friendsName[uid] = found; // 与 matchFriendIdAndBubbles 同口径存字符串
+    }
+}
+
 - (void)recordCollectedEnergyFromResponse:(id)args {
     if (![args isKindOfClass:NSDictionary.class] && ![args isKindOfClass:NSArray.class]) return;
     NSDictionary *rootDict = [args isKindOfClass:NSDictionary.class] ? args : nil;
@@ -18768,9 +18806,12 @@ static NSString *sAFLogLoadedScope6545 = nil;
         if (isAnimalEnergy) {
             source = @"保护地巡护动物/能量雨";
         } else if (!isSelf) {
-            NSDictionary *contact = [self.friendsName[userId] isKindOfClass:NSDictionary.class] ? self.friendsName[userId] : nil;
-            NSString *name = [contact[@"displayName"] isKindOfClass:NSString.class] ? contact[@"displayName"] : nil;
-            if (!name.length) name = [contact[@"name"] isKindOfClass:NSString.class] ? contact[@"name"] : nil;
+            // v6.9.15: 先按已确认 uid 从收取回包补抓昵称，再读名册（名册可能是 NSString 或 NSDictionary）
+            [self afCaptureDisplayName6915FromBubble:bubble root:rootDict forUserId:userId];
+            id contact = self.friendsName[userId];
+            NSString *name = [contact isKindOfClass:NSDictionary.class]
+                ? [AntForestManager extractNameFromDictionary:contact]
+                : (([contact isKindOfClass:NSString.class]) ? (NSString *)contact : nil);
             source = name.length ? [NSString stringWithFormat:@"好友\u201c%@\u201d", name] : @"好友";
         }
         NSString *message = isAnimalEnergy
@@ -22367,7 +22408,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.14"
+#define AF_PLUGIN_VERSION @"6.9.15"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
