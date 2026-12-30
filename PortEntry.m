@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.18"
+#define AF_VERSION_TAG  @"v6.9.19"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5247,6 +5247,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【调度按完成确认串行+顺序真生效+统一串行总闸】v6.9.19：①完成确认型串行——此前 runStepAtIndex 每步固定 4s 就派发下一步，且只等 vitalityTaskRunning/sVitalityRefreshPending/sManorDrawRunning/sGbRunning 四把锁，庄园/金豆/农场/新村/保护地/海洋/摸鱼/物种等异步 RPC 模块不占锁，导致多模块同时在飞、发包与日志顺序由回包速度决定（真机 16:47:48~16:48:10 领奖励/绿洲乐园/海洋任务交错，「玩一玩森林解压王」领3次、「健康问题」做/领各2轮）。现每步派发后关完成闸门，下一步须等闸门打开（无队列刷新 3s 稳定窗 / 有刷新 4.5s 窗口）且四把锁清空才派发；轮询 4s→1.5s，保留单步 90s 超时与整轮 25 分钟熔断兜底，绝不死锁。②刷新按模块独立按序——executeNextVitalityTask 队列清空时原按 executedScenes 一次广播全部场景的 2.5s 刷新（16:47:54/16:48:03 绿洲与海洋同秒各打一行），且 v6.9.16 后 sVitalityAutoRefreshRounds 全链共享 8 轮令前排吃光后排配额；现串行链内只刷新当前步骤对应场景、一次只发一个场景、每模块至多 2 轮独立预算，非链路径（手动/后台循环）保持原逻辑零回归。③统一串行总闸——链在跑时手动/长按单跑（日常任务类）统一排队到链尾按 3s 间隔补跑，post-scan 庄园/海洋/复活旁路不再并发插队；能量线 collect/self/water/scan 保持即时不耽误收能量。④顺序真生效——首轮/补漏/侦察三级调度均应用自定义顺序，顺序页保存后当前链剩余未派发步骤即时按新序重排（已派发不动）；右上角快照新增完成闸门/本模块刷新轮次/排队手工单跑数，重度面板显示排队数。零新增发包、零风控/门禁/分榜判据/今日入账口径/主题改动，实际重复刷新发包下降。\n",
                 @"【森友榜兜底名实时回填+新村终态判定】v6.9.18：①真机 17:19 森友榜后收的3位已显示真名（*胜华/*刚/*晓红），早先4位仍停在「好友·uid后4位」——根因是 v6.9.16 写榜时把兜底名固化进持久字典 n 字段，而 loadRank 只在 n==「好友」时才回查 friendsName，v6.9.17 反查补到真名也刷不出旧条目。现把「好友·uid后4位」兜底名纳入同一实时回查条件，补到真名即替换显示并顺手更正持久 n 字段；打开/切换榜单即自动回填，零新增发包、分榜判据/入账/风控零改动。②蚂蚁新村 16:58/17:05 已打「今日加速产币任务已全部完成（服务端无待办，其余3项需手动交互已跳过）」看板仍待跑——根因是跳过版保护 afAutoItemsAllDoneSkippedSummary75 正则只认「已完成 a/b 项，其余 c 项需手动交互已跳过」，不认「服务端无待办」写法，令 #full 不置位；快照新村 doneLogs 又漏登记这条终态短语。现扩展识别「服务端无待办」终态并补进 doneLogs，纯展示判定、零发包与成功判据改动。",
                 @"【森友榜昵称反查补齐】v6.9.17：真机 v6.9.16 森友榜 4 位随机森友仍只显示「好友·uid后4位」——根因是既有官方按 uid 批量反查昵称链路 queryExistingAccounts（ensureFriendProfilesLoaded，8s 防抖/50 个一批/走 safeFlushBridge）采集来源仅 friendsRank/waterFriendIds/energyRainGrantFriends/manorHireFriendIds/friendsName，自 v6.9.3 分榜判据收窄后随机森友进了森友榜却脱离了反查集合；而气泡收取回包里 userBaseInfo/userEnergy 是本人、气泡项只有 userId/bubbleId/collectedEnergy，被动补抓必然落空。现把森友榜与好友榜今日 uid、friendsBubbles.allKeys 并入「仅展示用」缺名反查集合，扩展回包补抓容器覆盖 contactsDicArray/accounts/accountList/userInfoMap 等，补到昵称即按账号落盘并 post AFRankNamesUpdated6917 通知让已打开的榜单即时重绘；严格只补空 friendsName，绝不写 afRealAlipayFriendUids，分榜判据/入账/风控/发包参数零改动。",
                 @"【调度自旋收敛+森友榜身份兜底】v6.9.16：①刷新预算按整轮计——原串行链每派发一步清零 sVitalityAutoRefreshRounds，令 8 轮上限形同虚设，2.5s 刷新反复回捞同一批任务刷屏；现只在全新一轮串行链开始时重置，上限真正生效。②同一任务跨场景去重——按 action+标题挡住队列与本轮已提交的同名浏览/完成/领取任务，杜绝领奖励/绿洲乐园/海洋重复入队，不写完成缓存、失败仍有重试机会。③串行链自带 25 分钟总时长熔断、单步等待 210s→90s、超时一并清在途队列与 vitalityTaskRunning——修中途退出/桥断后旧队列永久占锁导致保护地/新村排不到的问题，按超时安排 15 分钟后静默补漏。④右上角进度文案修正——等待态显示真实等待秒数(≤90s)，非等待态才显示整轮耗时，不再把整轮耗时误写成「等前序模块 2028s」。⑤森友榜身份兜底——显示名册补抓独立于 isCollectBubbleResp 门槛(分榜判据未动)、friendDisplayNameForUser 兼容 NSString/NSDictionary，真名仍缺失时榜单显示「好友·uid后4位」可区分不同森友。零新增发包、零风控/门禁/入账口径放宽。",
@@ -11136,7 +11137,9 @@ static NSDictionary<NSString *, id> *afRoutinePanelModel(void) {
                 ([s[@"waitName"] length] ? s[@"waitName"] : (([s[@"activeStep"] length] ? s[@"activeStep"] : @"中"))),
                 (long)[s[@"runElapsedSec"] integerValue]]
             : ([s[@"completedToday"] boolValue] ? @"今日已清空" : @"全部正常"),
-            [NSString stringWithFormat:@"%lu 项 · %ld 步", (unsigned long)total, (long)[s[@"stepTotal"] integerValue]],
+            [NSString stringWithFormat:@"%lu 项 · %ld 步%@", (unsigned long)total, (long)[s[@"stepTotal"] integerValue],
+                [s[@"serialQueuedManualCount"] integerValue] > 0
+                    ? [NSString stringWithFormat:@" · 排队 %ld 项", (long)[s[@"serialQueuedManualCount"] integerValue]] : @""],
             [s[@"running"] boolValue] ? 2 : 3, @"normal"),
         afRoutineRow(@"待跑 / 关闭", [NSString stringWithFormat:@"%ld / %ld", (long)pending, (long)closed], nil, 1, @"normal"),
     ];
