@@ -3803,6 +3803,25 @@ static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 = nil;
 
+// ===== v6.9.27: 确认重跑立即可达 + 链路「为什么没启动」节流可见 =====
+//   真机 12-31 12:47:46 点「确认重跑」后 3 分钟内无任何顺序标记/链路日志，12:51 导出仍只有领奖励旁路：
+//   根因 v6.9.20 ④ 的「相邻两轮 10 分钟硬下限」在 scheduleSerialRoutineModules 顶部静默 return，
+//   确认重跑清了今日完成/补漏/侦察却漏清 sLastAutoRoundEnd6920；而 App 重启后 sLastAutoRoundEnd6920
+//   虽归零，但今日已封板 → 命中「每 4 小时静默侦察」分支同样静默 return，于是两条路都无声无息。
+//   现：① 确认重跑清锚点并设一次性豁免（120 秒内有效，仅作用于确认重跑自己触发的这一次调度）；
+//       ② 所有静默 return 分支改为同原因 120 秒节流打一条「链路暂缓」说明（纯展示记账，零发包）。
+static NSTimeInterval sForceRerunAt6927 = 0;
+static NSTimeInterval sLastGateDeferLogAt6927 = 0;
+static NSString *sLastGateDeferTag6927 = nil;
+#define AF_GATE_DEFER_LOG6927(tag, ...) do { \
+    NSTimeInterval _gateNow6927 = [[NSDate date] timeIntervalSince1970]; \
+    if (![sLastGateDeferTag6927 isEqualToString:(tag)] || _gateNow6927 - sLastGateDeferLogAt6927 >= 120.0) { \
+        sLastGateDeferTag6927 = [(tag) copy]; \
+        sLastGateDeferLogAt6927 = _gateNow6927; \
+        [self recordStage:(__VA_ARGS__)]; \
+    } \
+} while (0)
+
 // ===== v6.9.23: 完成信号驱动（终态短语唯一开闸出口）+ 分级看门狗 + 后台挂起恢复自愈 =====
 //   ① 各模块自身收尾打出的终态短语（afSerialFinalPhrases6920）即完成信号；
 //      全链只在 runStepAtIndex 等待分支统一开闸，删掉 executeNextVitalityTask / 3s 稳定窗 /
@@ -18225,6 +18244,11 @@ static BOOL oceanPlanLoggedThisRound = NO;
     sSerialRoutineSilentScout = NO;
     sSerialRoutineRunToken++;
     afResetSerialGateState6920(); // v6.9.20: 确认重跑清旧闸门/排队动作，防旧状态挡新链
+    // v6.9.27 ①: 清相邻两轮 10 分钟硬下限锚点并设一次性豁免 + 清首轮断点，确保确认重跑立刻从第 1 步全量开跑
+    sLastAutoRoundEnd6920 = 0;
+    sForceRerunAt6927 = [[NSDate date] timeIntervalSince1970];
+    afClearResumeState6926();
+    [self recordStage:@"任务调度 · 确认重跑：已清轮次间隔与首轮断点，串行链将在扫描错峰后约 15 秒从第 1 步开始"];
     sSerialGapFillDay = today;
     sSerialGapFillPending = NO;
     sSerialGapFillCountToday = 0;
@@ -18542,9 +18566,26 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sVitalityRefreshPending = NO;
                 sSerialRoutineRunToken++;
             }
-            if (sSerialRoutineRunning) return;
+            if (sSerialRoutineRunning) {
+                if (!sSerialRoutineSilentScout) {
+                    AF_GATE_DEFER_LOG6927(@"running", [NSString stringWithFormat:@"任务调度 · 链路执行中（已派发 %ld 步），本轮结束后才会开下一轮", (long)sSerialStepOrder6920]);
+                }
+                return;
+            }
             // v6.9.20 ④: 相邻两轮自动链最小间隔硬下限 10 分钟（薛 815 口径，间隔越短越易异常；零风控放宽）
-            if (sLastAutoRoundEnd6920 > 0 && nowSec - sLastAutoRoundEnd6920 < 600.0) return;
+            // v6.9.27: 确认重跑 120 秒内一次性豁免，并清掉锚点；其余情况打「链路暂缓」节流日志，不再静默吞掉
+            if (sLastAutoRoundEnd6920 > 0 && nowSec - sLastAutoRoundEnd6920 < 600.0) {
+                BOOL forceBypass6927 = (sForceRerunAt6927 > 0 && nowSec - sForceRerunAt6927 < 120.0);
+                if (forceBypass6927) {
+                    sForceRerunAt6927 = 0;
+                    sLastAutoRoundEnd6920 = 0;
+                    [self recordStage:@"任务调度 · 确认重跑：已清相邻轮次间隔，本次立即启动新一轮"];
+                } else {
+                    NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sLastAutoRoundEnd6920));
+                    AF_GATE_DEFER_LOG6927(@"roundGap", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距上一轮结束不足 10 分钟（还需约 %ld 秒）自动开下一轮；急用可点「确认重跑」立即重跑", (long)left6927]);
+                    return;
+                }
+            }
             
             NSInteger runMode = 0; // 0=首轮全量, 1=静默补漏复核, 2=低频新任务静默侦察
             BOOL isNewActiveDay = ![sLastRoutineActiveDay isEqualToString:today];
@@ -18552,28 +18593,46 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 NSTimeInterval lastFinishAnchor = MAX(sLastSerialRoutineCompletedAt, sLastSerialScoutAt);
                 if (sSerialGapFillPending && sSerialGapFillCountToday < 2) {
                     if (lastFinishAnchor > 0 && (nowSec - lastFinishAnchor < sSerialGapFillMinWaitSec)) {
+                        NSInteger left6927 = (NSInteger)ceil(sSerialGapFillMinWaitSec - (nowSec - lastFinishAnchor));
+                        AF_GATE_DEFER_LOG6927(@"gapFillWait", [NSString stringWithFormat:@"任务调度 · 链路暂缓：补漏复核等待中（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
                     }
                     if (sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
+                        NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sSerialRoutineStartedAt));
+                        AF_GATE_DEFER_LOG6927(@"startedGap600", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距本轮启动不足 10 分钟（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
                     }
                     runMode = 1;
                 } else {
                     // 今日已全量清空：常规 10 分钟循环直接跳过！仅每隔 >= 4 小时（每日最多 2 次）静默侦察午后/晚间新刷出的限时任务
                     if (sSerialScoutCountToday >= 2) {
+                        AF_GATE_DEFER_LOG6927(@"scoutUsedUp", @"任务调度 · 链路暂缓：今日 2 次静默侦察已用完，明日活跃期自动开启新一轮；需要现在补跑请点「确认重跑」");
                         return;
                     }
                     if (lastFinishAnchor > 0 && (nowSec - lastFinishAnchor < 14400.0)) {
+                        NSInteger leftMin6927 = (NSInteger)ceil((14400.0 - (nowSec - lastFinishAnchor)) / 60.0);
+                        NSDateFormatter *df6927 = [[NSDateFormatter alloc] init];
+                        df6927.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                        df6927.dateFormat = @"HH:mm";
+                        NSString *finishStr6927 = [df6927 stringFromDate:[NSDate dateWithTimeIntervalSince1970:lastFinishAnchor]];
+                        AF_GATE_DEFER_LOG6927(@"scoutWait", [NSString stringWithFormat:@"任务调度 · 链路暂缓：今日首轮已封板（%@ 完成），静默侦察还需约 %ld 分钟（每 4 小时最多 2 次）；要现在重跑请点「确认重跑」",
+                            finishStr6927 ?: @"--:--", (long)leftMin6927]);
                         return;
                     }
                     if (sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
+                        NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sSerialRoutineStartedAt));
+                        AF_GATE_DEFER_LOG6927(@"startedGap600", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距本轮启动不足 10 分钟（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
                     }
                     runMode = 2;
                 }
             } else {
                 // 若今天首轮中途意外未跑完（如被风控/静默期/闪退打断），最少间隔 5 分钟后自动续跑补完今日这一轮
-                if (!isNewActiveDay && sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 300.0)) return;
+                if (!isNewActiveDay && sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 300.0)) {
+                    NSInteger left6927 = (NSInteger)ceil(300.0 - (nowSec - sSerialRoutineStartedAt));
+                    AF_GATE_DEFER_LOG6927(@"resumeGap300", [NSString stringWithFormat:@"任务调度 · 链路暂缓：今日首轮中断续跑间隔未到（还需约 %ld 秒）自动续跑", (long)left6927]);
+                    return;
+                }
                 runMode = 0;
             }
             
@@ -19145,7 +19204,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     schedulePostScanRoutines = nil;
                     return;
                 }
-                if ((strongSelf.isScanRunning || takeLookRunning) && waitScanAttempts < 25) {
+                // v6.9.27 ②: 确认重跑后 120 秒内进入快车道——扫描等待上限 25→12 次，静默 6s/5s→1s/1s，保证重跑尽快真的开跑
+                BOOL forceFast6927 = (sForceRerunAt6927 > 0 && [[NSDate date] timeIntervalSince1970] - sForceRerunAt6927 < 120.0);
+                NSInteger scanWaitCap6927 = forceFast6927 ? 12 : 25;
+                if ((strongSelf.isScanRunning || takeLookRunning) && waitScanAttempts < scanWaitCap6927) {
                     waitScanAttempts++;
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         if (schedulePostScanRoutines) schedulePostScanRoutines();
@@ -19153,7 +19215,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     return;
                 }
                 // 扫描结束后先静默 6 秒散热，再错峰触发后续低频模块
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((forceFast6927 ? 1.0 : 6.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     if (!strongSelf.enableDailyTasks || isEnergyPriorityQuietWindow() || isForestFriendRestricted()) return; // v6.4.5: 改任务总闸
                     // v6.9.19 ③: 统一串行总闸——自动链在跑时不再额外起庄园/海洋/复活旁路，杜绝并发插队
                     if (!sSerialRoutineRunning && strongSelf.enableAutoManor) {
@@ -19173,7 +19235,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             }
                         });
                     }
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((forceFast6927 ? 1.0 : 5.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         if (localSerial && !isForestFriendRestricted()) {
                             localSerial();
                         }
@@ -23253,7 +23315,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.26"
+#define AF_PLUGIN_VERSION @"6.9.27"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
