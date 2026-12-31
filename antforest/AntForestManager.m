@@ -870,18 +870,18 @@ static void afBackfillRoutineModuleDoneFromLogs(void) {
 //   覆盖全部 15 项（原仅 donePhrases 含「当前有效」的模块，漏掉保护地/领奖励/物种）；
 //   只清 #full、不动 #autoDone，保证调度跳过行为零回归；仅当存在真终态日志支撑时才保留 #full。
 //   按 UID+日期隔离仅执行一次，纯展示记账、零发包、零风控/入账改动。
-// v6.9.38: 跳过版汇总的「真完成」补标——与 v6.9.21 的纯文本反推不同，此函数由调用方在
-//   拿到任务列表上下文后确认「未完成项里没有任何失败项（只剩手动交互/条件不满足）」才调用；
-//   同时写 #fullVerified6938 标记，防止 afReconcileSkippedFull660 把这份有依据的 ✓ 误清掉。
+// v6.9.38/6.9.39: 跳过版汇总的「真完成」补标——与 v6.9.21 的纯文本反推不同，此函数由调用方在
+//   拿到任务列表上下文后确认「此刻没有任何可自动执行的任务在跑/排队（剩余项已全部跳过或今日熔断）」才调用；
+//   同时写 #fullVerified6939 标记，防止 afReconcileSkippedFull660 把这份有依据的 ✓ 误清掉。
 //   纯看板记账，零发包、不改任何调度/风控/入账判据。
-static void afMarkModuleFullVerified6938(NSString *kw) {
+static void afMarkModuleFullVerified6939(NSString *kw) {
     if (!kw.length) return;
     NSString *day = getCurrentDateString();
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     NSString *key = afDailyDoneKey6518(day);
     NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
     NSString *fk = [kw stringByAppendingString:@"#full"];
-    NSString *vk = [kw stringByAppendingString:@"#fullVerified6938"];
+    NSString *vk = [kw stringByAppendingString:@"#fullVerified6939"];
     if ([marks[fk] boolValue] && [marks[vk] boolValue]) return;
     marks[fk] = @(YES);
     marks[vk] = @(YES);
@@ -911,7 +911,7 @@ static void afReconcileSkippedFull660(NSString *day) {
         NSString *fk = [kw stringByAppendingString:@"#full"];
         if (![marks[fk] boolValue]) continue;
         // v6.9.38: 调用方已按任务列表确认「剩余全是手动/不可自动、无失败项」的 ✓，不再纠偏清除
-        if ([marks[[kw stringByAppendingString:@"#fullVerified6938"]] boolValue]) continue;
+        if ([marks[[kw stringByAppendingString:@"#fullVerified6939"]] boolValue]) continue;
         BOOL hasCleanFull = NO, hasSkippedSummary = NO;
         for (NSString *body in dayBodies) {
             if (![body containsString:kw]) continue;
@@ -10741,6 +10741,11 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             }
             newlyParsedTasks = deduped6916;
         }
+        // v6.9.39: 本次回包解析后「真正还要自动去做」的任务数（去重后入队候选 + 阶梯大奖）。
+        //   为 0 且队列为空/未在跑 → 该模块此刻已无可自动执行项（剩余全是手动/条件不满足/今日已熔断），
+        //   跳过版汇总才可视为「可自动项已全部完成」。不再用「失败项数=0」当门槛——跨端 Session 过期、
+        //   未下发令牌、小游戏进入失败等平台侧不可完成项也会进失败表，导致跑了 N 轮永远打不了勾。
+        NSInteger pendingAuto6939 = (NSInteger)(newlyParsedTasks.count + accTasks.count);
         
         BOOL shouldStartLoop = NO;
         NSUInteger totalQueuedCount = 0;
@@ -10850,7 +10855,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             for (NSUInteger pi = 0; pi < unfinishedTitles6938.count && skipPreview6938.count < 3; pi++) {
                 [skipPreview6938 addObject:unfinishedTitles6938[pi]];
             }
-            BOOL autoFullOK6938 = (failedRemain6938 == 0 && sceneDoneCount > 0);
+            BOOL autoFullOK6939 = (pendingAuto6939 == 0 && sceneDoneCount > 0);
+            NSInteger failedRemainSnap6939 = failedRemain6938;
             __weak typeof(self) weakSelf6926 = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (sPlanAnnounceSeq6926 != seq6926) return; // 1.5 秒内又收到新待办并规划，撤销过期的「已全部完成」
@@ -10893,14 +10899,19 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     }
                     // v6.9.38: 跳过版汇总的「真完成」判定——本次列表里未完成项全部不是失败项
                     //   （只剩手动交互/条件不满足），才给看板置 ✓；有失败项仍保持「部分 a/b」。
-                    if (autoFullOK6938) {
-                        NSString *fullKw6938 = nil;
-                        if ([modPrefix isEqualToString:@"领奖励"]) fullKw6938 = @"领奖励";
-                        else if ([modPrefix isEqualToString:@"AI摸鱼"]) fullKw6938 = @"摸鱼";
-                        else if ([modPrefix isEqualToString:@"神奇海洋"]) fullKw6938 = @"海洋";
-                        else if ([modPrefix isEqualToString:@"神奇物种"]) fullKw6938 = @"物种";
-                        else if ([modPrefix isEqualToString:@"新版保护地"]) fullKw6938 = @"保护地";
-                        if (fullKw6938.length) afMarkModuleFullVerified6938(fullKw6938);
+                    if (autoFullOK6939) {
+                        NSString *fullKw6939 = nil;
+                        if ([modPrefix isEqualToString:@"领奖励"]) fullKw6939 = @"领奖励";
+                        else if ([modPrefix isEqualToString:@"AI摸鱼"]) fullKw6939 = @"摸鱼";
+                        else if ([modPrefix isEqualToString:@"神奇海洋"]) fullKw6939 = @"海洋";
+                        else if ([modPrefix isEqualToString:@"神奇物种"]) fullKw6939 = @"物种";
+                        else if ([modPrefix isEqualToString:@"新版保护地"]) fullKw6939 = @"保护地";
+                        if (fullKw6939.length) {
+                            afMarkModuleFullVerified6939(fullKw6939);
+                            NSLog(@"[AntForestPort][看板] %@ 打勾：本次无可自动待办，已完成 %ld/%ld，其余 %ld 项已跳过（其中今日熔断 %ld 项）",
+                                  fullKw6939, (long)sceneDone6926, (long)sceneTotal6926,
+                                  (long)MAX((NSInteger)0, sceneTotal6926 - sceneDone6926), (long)failedRemainSnap6939);
+                        }
                     }
                     NSTimeInterval lastT = [sLastSceneSummaryLogAt[logKey] doubleValue];
                     if (!sSerialRoutineSilentScout && nowSum - lastT >= 60.0) {
@@ -11091,6 +11102,12 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         
         if (!self.enableAutoOceanTasks) return;
         if (!tasksToQueue.count) {
+            // v6.9.39: 本次列表无可排队海洋任务，且全局队列空闲 → 剩余项已全部跳过/熔断，可打勾
+            if (oceanDoneCount > 0) {
+                BOOL oceanIdle6939 = NO;
+                @synchronized(self) { oceanIdle6939 = (!vitalityTaskRunning && vitalityTaskQueue.count == 0); }
+                if (oceanIdle6939) afMarkModuleFullVerified6939(@"海洋");
+            }
             if (!sSerialRoutineSilentScout) {
                 NSUInteger oceanSkipped = oceanList.count > oceanDoneCount ? (oceanList.count - oceanDoneCount) : 0;
                 if (oceanSkipped > 0) {
@@ -12020,6 +12037,12 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             [self queryManorFarmTasksWithForce:YES];
         });
     } else if (manorClaimedCount == 0 && manorTotalCount > 0) {
+        // v6.9.39: 本次列表无可领取/无可触发浏览任务，且全局队列空闲 → 剩余项即手动/不可自动，可打勾
+        if (manorDoneCount > 0) {
+            BOOL manorIdle6939 = NO;
+            @synchronized(self) { manorIdle6939 = (!vitalityTaskRunning && vitalityTaskQueue.count == 0); }
+            if (manorIdle6939) afMarkModuleFullVerified6939(@"蚂蚁庄园");
+        }
         static NSTimeInterval sLastManorSummaryAt = 0;
         if (now - sLastManorSummaryAt >= 60.0) {
             sLastManorSummaryAt = now;
@@ -18190,6 +18213,12 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     sSerialRoutineHitRefreshCap = YES;
                 }
             } else if (allFoundTasks.count > 0) {
+                // v6.9.39: 本次列表无可排队/无可领取肥料任务，且全局队列空闲 → 剩余项即手动/小游戏/跨端/熔断，可打勾
+                if (doneCount > 0) {
+                    BOOL farmIdle6939 = NO;
+                    @synchronized(self) { farmIdle6939 = (!vitalityTaskRunning && vitalityTaskQueue.count == 0); }
+                    if (farmIdle6939) afMarkModuleFullVerified6939(@"芭芭农场");
+                }
                 static NSTimeInterval sLastFarmDoneLogAt = 0;
                 NSTimeInterval nowDone = [[NSDate date] timeIntervalSince1970];
                 if (!sSerialRoutineSilentScout && (nowDone - sLastFarmDoneLogAt >= 6.0)) {
@@ -23760,7 +23789,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.38"
+#define AF_PLUGIN_VERSION @"6.9.39"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
