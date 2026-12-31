@@ -2235,8 +2235,36 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
         if (shouldCollect) [self autoCollectBubbles];
         return;
     }
+    // v6.9.31: 首页进入浇水收紧为「每日仅首次触发一次」。此前只靠进程内 waterLaunchAttempted 去重，
+    //   每次重开支付宝/重进森林首页都会再走一遍：先发包查好友主页凭据、再查浇水限额，才发现今日已浇满 3 次再跳过，
+    //   于是 12-31 12:48/12:50/13:05/13:13/13:30 每次进首页都重复出现「浇水 · 蚂蚁森林自动浇水开始…」。
+    //   现按自然日持久化首触标记 launchWaterDate（账号作用域），当天已触发过则直接静默跳过（不再发任何请求）；
+    //   若目标好友今日已全部浇满 3 次，也只是当天首次进入时打一条日志后跳过，不重复发包。
+    NSString *today6931 = waterTodayKey();
+    NSUserDefaults *def6931 = NSUserDefaults.standardUserDefaults;
+    if ([today6931 isEqualToString:([def6931 stringForKey:afStatsScopedKey(@"launchWaterDate")] ?: @"")]) {
+        if (shouldCollect) [self autoCollectBubbles];
+        return;
+    }
+    NSDictionary *counts6931 = waterDailyCounts();
+    NSInteger pending6931 = 0;
+    for (NSString *uid6931 in self.waterFriendIds) {
+        if (![uid6931 isKindOfClass:NSString.class] || !uid6931.length) continue;
+        if ([uid6931 isEqualToString:(self.myUserId ?: @"")]) continue;
+        if ([self afIsFriendBlacklisted:uid6931]) continue;
+        if (3 - [counts6931[uid6931] integerValue] > 0) pending6931++;
+    }
+    if (pending6931 <= 0) {
+        [def6931 setObject:today6931 forKey:afStatsScopedKey(@"launchWaterDate")];
+        [self recordStage:@"浇水 · 今日目标好友已全部浇满 3 次，启动浇水跳过（每日仅首次触发，不再重复）"];
+        if (shouldCollect) [self autoCollectBubbles];
+        return;
+    }
     collectAfterLaunchWater = shouldCollect;
     [self startWateringSelectedFriendsWithReason:@"蚂蚁森林自动浇水"];
+    if (waterRunning) {
+        [def6931 setObject:today6931 forKey:afStatsScopedKey(@"launchWaterDate")];
+    }
 }
 
 - (void)handleWaterResponse:(id)args {
@@ -23376,7 +23404,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.30"
+#define AF_PLUGIN_VERSION @"6.9.31"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
