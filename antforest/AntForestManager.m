@@ -3843,6 +3843,14 @@ static NSInteger sSerialStepLogCount6920 = 0;
 static BOOL sSerialStepFinalLogHit6920 = NO;
 static NSInteger sSerialStepsWithoutLog6920 = 0;
 static NSInteger sSerialStepOrder6920 = 0;
+// v6.9.36: 零动作观察窗 + 未确认连续计数 + 快速补漏（真机 12-31 14:39 后台 WebView 挂起、回包全丢，
+//   领奖励/森林寻宝/绿洲乐园/阶梯大奖/物种 5 步各 5 秒被旧判据「0 条日志＝已完成」放行假完成，整轮提前收尾）
+static NSTimeInterval sSerialStepDispatchedAt6936 = 0;   // 当前步骤派发时刻
+static BOOL sSerialStepNoActionLogged6936 = NO;          // 本步已记过「未执行」判定
+static NSInteger sSerialNoConfirmStreak6936 = 0;         // 连续未确认（无动作/空闲兜底）步数
+static BOOL sSerialFastGapFill6936 = NO;                 // 提前收口 → 3 分钟快速补漏
+static NSInteger sSerialLastCountedStepIdx6936 = -1;     // 已做过「未留动作日志」统计的步骤下标
+static NSTimeInterval sMonopolyBatchSettledAt6936 = 0;   // 保护地批次执行完毕时刻（模块级收尾证据）
 static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 = nil;
@@ -3963,8 +3971,20 @@ static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
     }
     return NO;
 }
+// v6.9.36: query 类步骤（领奖励/寻宝/乐园/阶梯大奖/物种）派发时只发 RPC、本身不打日志，回包没来
+//   （后台 WebView 挂起）就会被旧判据「本步 0 条日志＝已完成」5 秒放行假完成。这里在 RPC 发出前补一条
+//   「正在拉取」动作日志，让"已派发"与"有动作"可区分；仅链内当前步骤生效、每步只补一条，不刷屏。
+static void afSerialStepKickoffLog6936(NSArray<NSString *> *stepKeys, NSString *msg) {
+    if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !msg.length) return;
+    if (![stepKeys containsObject:sSerialActiveStepKey6919]) return;
+    if (sSerialStepLogCount6920 > 0) return;
+    [[AntForestManager sharedInstance] recordStage:msg];
+}
 static void afRecordStageHook6920(NSString *cleanStage) {
     if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !cleanStage.length) return;
+    // v6.9.36: 调度自身日志（顺序标记/本轮汇总等）不是模块动作，不计入本步动作日志数，
+    //   否则「顺序标记」会被算到上一步头上，导致「未留动作日志」永远统计不到、0 日志判据也被污染
+    if ([cleanStage hasPrefix:@"任务调度 · "] || [cleanStage hasPrefix:@"日常任务："]) return;
     sSerialStepLogCount6920++;
     sSerialLastStepLogAt6930 = [[NSDate date] timeIntervalSince1970];
     // v6.9.24 ③ + v6.9.25 ①: 终态短语在队列仍有任务时也会反复打出，若终态命中后同一步骤
@@ -3981,6 +4001,7 @@ static void afRecordStageHook6920(NSString *cleanStage) {
     }
     if (!sSerialStepFinalLogHit6920 && afStepFinalPhraseHit6920(sSerialActiveStepKey6919, cleanStage)) {
         sSerialStepFinalLogHit6920 = YES;
+        sSerialNoConfirmStreak6936 = 0; // v6.9.36: 真实终态命中即「已确认」，清零未确认连击
         // v6.9.23: 终态命中即完成信号；开闸统一收归 runStepAtIndex 等待分支，不在此直接开闸
     }
 }
@@ -3994,6 +4015,12 @@ static void afResetSerialGateState6920(void) {
     sSerialStepFinalLogHit6920 = NO;
     sSerialStepsWithoutLog6920 = 0;
     sSerialStepOrder6920 = 0;
+    sSerialStepDispatchedAt6936 = 0;
+    sSerialStepNoActionLogged6936 = NO;
+    sSerialNoConfirmStreak6936 = 0;
+    sSerialFastGapFill6936 = NO;
+    sSerialLastCountedStepIdx6936 = -1;
+    sMonopolyBatchSettledAt6936 = 0;
     sSerialGateForced6920 = 0;
     sSerialWaitTick6923 = 0;
     sSerialWatchdogWarned6923 = NO;
@@ -5060,6 +5087,8 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
         return;
     }
     initDailyTaskCache();
+    // v6.9.36: 链内派发后补一条「正在拉取」动作日志，避免回包未到时被当成 0 动作假完成
+    afSerialStepKickoffLog6936(@[@"reward", @"rewardFinal"], @"领奖励：正在拉取活力值任务列表…");
     // 严禁在此处清空 gVitalityTaskRetryCounts！force=YES 会在每批任务完成 2.5 秒后自动刷新调用，
     // 若在此处清空会导致失败任务在 2.5 秒后重试计数归零，形成无限死循环重试。
     // gVitalityTaskRetryCounts 仅在每轮 15 分钟定时全量扫描（autoCollectBubbles）启动时重置。
@@ -5143,6 +5172,7 @@ static NSString *sActivityDrawActivityId = nil;
         return;
     }
     initDailyTaskCache();
+    afSerialStepKickoffLog6936(@[@"xunbao"], @"森林寻宝：正在拉取寻宝日常与活动任务列表…");
     
     static NSTimeInterval lastQueryLotteryTime = 0;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
@@ -5670,6 +5700,7 @@ static NSString *sDodoCollectDoneDate = nil;
     NSString *timeStamp = [NSString stringWithFormat:@"%ld",(long)[[NSDate date] timeIntervalSince1970]*1000];
     NSString *urlDodo = self.dodoH5Url ?: [self effectiveUrlForBridge:bridge] ?: [self effectiveUrlForSceneCode:@"ANTDODO_TASK"];
     
+    afSerialStepKickoffLog6936(@[@"dodo"], @"神奇物种：正在拉取物种日常任务与抽卡状态…");
     NSLog(@"[AntForestPort] 神奇物种：正在拉取物种日常任务、抽卡状态与道具奖励...");
     
     // 1. OpenGreen 通用任务网关拉取 ANTDODO_TASK
@@ -6389,6 +6420,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
     NSString *timeStamp = [NSString stringWithFormat:@"%ld", (long)(now * 1000)];
     NSString *urlHome = [self effectiveUrlForBridge:bridge] ?: @"https://render.alipay.com/p/yuyan/180020010001247580/home.html";
     
+    afSerialStepKickoffLog6936(@[@"leyuan"], @"绿洲乐园：正在拉取乐园日常任务与宝箱奖励…");
     NSLog(@"[AntForestPort] 绿洲乐园：正在拉取乐园日常任务与宝箱奖励...");
     // 1. 通过 OpenGreen 通用网关拉取 ANTFOREST_LEYUAN_DAILY_TASK（完整乐园日常任务）
     NSString *argLeyuanOg = [NSString stringWithFormat:@"[{\"handlerName\":\"rpc\",\"data\":{\"operationType\":\"com.alipay.antieptask.listTaskopengreen\",\"showError\":false,\"showLoading\":false,\"headers\":{\"source\":\"chInfo_ch_appcenter__chsub_9patch\",\"ags-source\":\"chInfo_ch_appcenter__chsub_9patch\"},\"requestData\":[{\"sceneCode\":\"ANTFOREST_LEYUAN_DAILY_TASK\",\"source\":\"ANTFOREST\",\"requestType\":\"RPC\"}],\"getResponse\":true},\"callbackId\":\"rpc_%@.%@\"}]", timeStamp, [AntForestManager getNumberRandom:15]];
@@ -8179,6 +8211,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                             });
                         }
                         if ([executedScenes containsObject:@"MONOPOLY"]) {
+                            sMonopolyBatchSettledAt6936 = [[NSDate date] timeIntervalSince1970];
                             [self recordStage:@"新版保护地：本批次任务已执行完毕，2.5秒后刷新保护地任务列表..."];
                             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                                 [self queryMonopolyTaskListWithForce:YES];
@@ -16222,6 +16255,12 @@ static BOOL afSerialModuleSettled6925(NSString *stepKey) {
     //   真机 12-31 13:15:46 抽抽乐早就跑完（日常池 114 次 + IP 池 79 次），却一直等到 13:20:21 的 330s 硬上限才安全收口放行，
     //   白等 4.5 分钟且带动后续金豆夺宝等 9 步整体推迟。现改为模块级收尾证据：
     //   抽抽乐子步认 sManorDrawRunning 释放（正常回包释放 / 140s 看门狗释放），其余两个子步在雇佣回包不在途时即视为收尾。
+    if ([stepKey isEqualToString:@"patrol"]) {
+        // v6.9.36: 保护地批次执行完（已打「本批次任务已执行完毕」）后 15 秒无新动作即视为收尾，
+        //   不再干等 240s 硬上限（运行锁是否空闲仍由 afLocksFree6920 把守，不并发放行）
+        if (sMonopolyBatchSettledAt6936 <= 0) return NO;
+        return ([[NSDate date] timeIntervalSince1970] - sMonopolyBatchSettledAt6936) >= 15.0;
+    }
     if ([stepKey isEqualToString:@"manor"]) {
         if (sManorDrawStepActive6929) return !sManorDrawRunning;
         NSTimeInterval nowM6929 = [[NSDate date] timeIntervalSince1970];
@@ -19014,6 +19053,12 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sSerialRoundStepCount6935 = (NSInteger)steps.count;
             sSerialRoundBudgetSec6935 = afSerialBudgetForSteps6935((NSInteger)steps.count);
             sSerialRoundExtCount6935 = 0;
+            sSerialNoConfirmStreak6936 = 0;
+            sSerialFastGapFill6936 = NO;
+            sSerialLastCountedStepIdx6936 = -1;
+            sSerialStepDispatchedAt6936 = 0;
+            sSerialStepNoActionLogged6936 = NO;
+            sMonopolyBatchSettledAt6936 = 0;
             
             __block void (^runStepAtIndex)(NSUInteger);
             __block NSUInteger sWaitingStepIdx = NSNotFound;
@@ -19112,6 +19157,22 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.30: 空闲收尾兜底——本步确实干过活（有动作日志），但模块没打终态短语（漏列/被节流/被静音），
                 //   四把锁全空且连续 12 次×1.5s（18 秒）无任何新动作日志，即按收尾放行；杜绝 240/330s 干等。
                 NSTimeInterval afNow6930 = [[NSDate date] timeIntervalSince1970];
+                // v6.9.36: 零动作观察窗——旧判据把「本步 0 条日志」直接当完成（afFinalSatisfied 第一项），
+                //   真机 12-31 14:39 后台 WebView 挂起、回包全丢时，5 个 query 步骤各 5 秒被放行假完成。
+                //   现改为：0 日志先给 12 秒观察窗等回包；满 12 秒仍 0 日志才判「未执行」（记日志、放开闸门，
+                //   但不写完成/不写 #full，留待补漏），并累加未确认连击。
+                BOOL afZeroActionPending6936 = (sSerialStepLogCount6920 == 0 && sSerialStepDispatchedAt6936 > 0 &&
+                                                (afNow6930 - sSerialStepDispatchedAt6936) < 12.0);
+                BOOL afZeroActionGaveUp6936 = (sSerialStepLogCount6920 == 0 && sSerialStepDispatchedAt6936 > 0 &&
+                                               sSerialStepDispatchedAt6936 > 0 &&
+                                               (afNow6930 - sSerialStepDispatchedAt6936) >= 12.0);
+                if (afZeroActionGaveUp6936 && !sSerialStepNoActionLogged6936) {
+                    sSerialStepNoActionLogged6936 = YES;
+                    sSerialNoConfirmStreak6936++;
+                    NSString *deadName6936 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                    sSerialStepFinalLogHit6920 = YES; // 判未执行但放行，避免整轮卡死
+                    [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 『%@』派发后 12 秒无任何动作日志，判定未执行（页面/桥可能无响应），不记完成、留待补漏", deadName6936]];
+                }
                 BOOL afIdleSettled6930 = (sSerialStepLogCount6920 > 0 &&
                                           sSerialIdleStreak6920 >= 12 &&
                                           sSerialLastStepLogAt6930 > 0 &&
@@ -19119,11 +19180,12 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                           afLocksFree6920);
                 if (afIdleSettled6930 && !sSerialStepFinalLogHit6920 && !afModuleSettled6925) {
                     sSerialStepFinalLogHit6920 = YES;
+                    sSerialNoConfirmStreak6936++; // v6.9.36: 空闲兜底放行 = 未拿到真实终态，计入未确认连击
                     NSString *idleName6930 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
                     [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』连续 18 秒无新动作且运行锁全空，按空闲收尾放行下一步", idleName6930]];
                 }
-                BOOL afFinalSatisfied6920 = (sSerialStepLogCount6920 == 0 ||
-                                             afSerialFinalPhrases6920(prevKey6920).count == 0 ||
+                BOOL afFinalSatisfied6920 = ((!afZeroActionPending6936 && (sSerialStepLogCount6920 == 0 ||
+                                             afSerialFinalPhrases6920(prevKey6920).count == 0)) ||
                                              sSerialStepFinalLogHit6920 ||
                                              afModuleSettled6925 ||
                                              afIdleSettled6930);
@@ -19201,6 +19263,23 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     return;
                 }
                 sSerialIdleStreak6920 = 0;
+                // v6.9.36: 连续 2 步都拿不到确认（0 动作 / 空闲兜底）说明页面或桥已无响应，
+                //   不再把剩下步骤逐个空转耗光：提前收口本轮，剩余步骤留待约 3 分钟后快速补漏
+                if (sSerialNoConfirmStreak6936 >= 2 && idx < steps.count) {
+                    sSerialNoConfirmStreak6936 = 0;
+                    sSerialFastGapFill6936 = YES;
+                    anyStepTimedOut = YES;
+                    clearStaleQueue6916();
+                    [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 连续 2 步未获确认（无动作或无回包，页面/桥可能不可用），提前收口本轮，剩余 %lu 步约 3 分钟后快速补漏",
+                                             (unsigned long)(steps.count - idx)]];
+                    sSerialStepFinalLogHit6920 = YES;
+                    sSerialIdleStreak6920 = 1;
+                    sSerialLastCountedStepIdx6936 = (NSInteger)(steps.count - 1); // 未派发的步骤不算「未留动作日志」
+                    sSerialActiveStepKey6919 = nil;
+                    sSerialNextStepKey6932 = nil;
+                    runStepAtIndex(steps.count);
+                    return;
+                }
                 if (idx >= steps.count) {
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
@@ -19215,7 +19294,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sLastAutoRoundEnd6920 = doneNow; // v6.9.20 ④: 相邻两轮最小间隔锚点
                         // v6.9.20 ③: 薛版「顺序标记」收尾汇总（纯展示，零新增发包）
                         if (sSerialStepOrder6920 > 0) {
-                            if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                            if (sSerialLastCountedStepIdx6936 != (NSInteger)(steps.count - 1)) {
+                                sSerialLastCountedStepIdx6936 = (NSInteger)(steps.count - 1);
+                                if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                            }
                             [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志（条件不满足、今日已做过或回调未写），完成信号看门狗 %ld 次（仅告警/安全收口，不并发强推）",
                                                      (long)sSerialStepOrder6920, (long)sSerialStepsWithoutLog6920, (long)sSerialGateForced6920]];
                         }
@@ -19238,6 +19320,16 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             sSerialGapFillPending = needGapFill;
                             sSerialGapFillCountToday = 0;
                             sSerialGapFillMinWaitSec = (anyStepTimedOut || sSerialRoutineHitRefreshCap) ? 900.0 : 1500.0;
+                            // v6.9.36: 无响应早停 → 不等 15 分钟，约 3 分钟后就地发起一次补漏复核
+                            if (sSerialFastGapFill6936) {
+                                sSerialFastGapFill6936 = NO;
+                                sSerialGapFillMinWaitSec = 180.0;
+                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(190.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                    if (!sSerialRoutineRunning && sSerialGapFillPending) {
+                                        [[AntForestManager sharedInstance] autoCollectBubblesWithRush:NO];
+                                    }
+                                });
+                            }
                             [ud setDouble:sLastSerialRoutineCompletedAt forKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
                             [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
                             [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineGapFillDay")];
@@ -19318,6 +19410,11 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sVitalityRefreshPending = NO;
                 // v6.9.20 ③: 薛版「顺序标记」——每步落一条带序号的顺序标记，链尾汇总未留动作日志的步骤，
                 //   纯展示记账，零新增发包、不参与任何判据。在设置 activeStepKey 前打，不计入本步动作日志数。
+                // v6.9.36: 累计「未留动作日志」步数——逐步统计（旧版只在链尾看最后一步，永远只能记 0 或 1 步）
+                if (idx > 0 && sSerialLastCountedStepIdx6936 != (NSInteger)(idx - 1)) {
+                    sSerialLastCountedStepIdx6936 = (NSInteger)(idx - 1);
+                    if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                }
                 sSerialStepOrder6920++;
                 NSString *stepName5656 = afSerialStepDisplayName6929(stepKeys, idx);
                 [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记 %ld/%ld「%@」已派发",
@@ -19331,6 +19428,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialStepFinalLogHit6920 = NO;
                 sSerialWatchdogWarned6923 = NO;
                 sSerialLastStepLogAt6930 = 0;
+                sSerialStepDispatchedAt6936 = [[NSDate date] timeIntervalSince1970];
+                sSerialStepNoActionLogged6936 = NO;
+                sMonopolyBatchSettledAt6936 = 0;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
                 afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
@@ -23532,7 +23632,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.35"
+#define AF_PLUGIN_VERSION @"6.9.36"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
