@@ -3871,6 +3871,9 @@ static BOOL sSerialStepNoActionLogged6936 = NO;          // 本步已记过「�
 static NSInteger sSerialNoConfirmStreak6936 = 0;         // 连续未确认（无动作/空闲兜底）步数
 static BOOL sSerialFastGapFill6936 = NO;                 // 提前收口 → 3 分钟快速补漏
 static NSInteger sSerialLastCountedStepIdx6936 = -1;     // 已做过「未留动作日志」统计的步骤下标
+// v6.9.40: 后台降级快速收口计数——App 在后台时 WebView 被系统挂起，派发出去的任务常只留一条
+//   「正在拉取…」就再无回包，在途任务占住四把锁，18 秒空闲兜底不成立，只能干等 150/240/330s 看门狗
+static NSInteger sSerialBgYieldCount6940 = 0;
 static NSTimeInterval sMonopolyBatchSettledAt6936 = 0;   // 保护地批次执行完毕时刻（模块级收尾证据）
 static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
@@ -4064,6 +4067,7 @@ static void afResetSerialGateState6920(void) {
     sSerialNoConfirmStreak6936 = 0;
     sSerialFastGapFill6936 = NO;
     sSerialLastCountedStepIdx6936 = -1;
+    sSerialBgYieldCount6940 = 0;
     sMonopolyBatchSettledAt6936 = 0;
     sSerialGateForced6920 = 0;
     sSerialWaitTick6923 = 0;
@@ -19285,6 +19289,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 //   真机 12-31 14:39 后台 WebView 挂起、回包全丢时，5 个 query 步骤各 5 秒被放行假完成。
                 //   现改为：0 日志先给 12 秒观察窗等回包；满 12 秒仍 0 日志才判「未执行」（记日志、放开闸门，
                 //   但不写完成/不写 #full，留待补漏），并累加未确认连击。
+                // v6.9.40: 后台标记——App 处于后台时 WKWebView 的 WebContent 进程被 iOS 挂起，
+                //   H5 页面任务（计时/埋点/领奖回包）基本全部停止；静音音频保活只能保住主进程与定时器。
+                BOOL afInBg6940 = ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground);
                 BOOL afZeroActionPending6936 = (sSerialStepLogCount6920 == 0 && sSerialStepDispatchedAt6936 > 0 &&
                                                 (afNow6930 - sSerialStepDispatchedAt6936) < 12.0);
                 BOOL afZeroActionGaveUp6936 = (sSerialStepLogCount6920 == 0 && sSerialStepDispatchedAt6936 > 0 &&
@@ -19292,7 +19299,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                                (afNow6930 - sSerialStepDispatchedAt6936) >= 12.0);
                 if (afZeroActionGaveUp6936 && !sSerialStepNoActionLogged6936) {
                     sSerialStepNoActionLogged6936 = YES;
-                    sSerialNoConfirmStreak6936++;
+                    if (!afInBg6940) sSerialNoConfirmStreak6936++; // v6.9.40: 后台收口不累计未确认连击（避免回前台残留触发早停）
                     NSString *deadName6936 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
                     sSerialStepFinalLogHit6920 = YES; // 判未执行但放行，避免整轮卡死
                     [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 『%@』派发后 12 秒无任何动作日志，判定未执行（页面/桥可能无响应），不记完成、留待补漏", deadName6936]];
@@ -19304,7 +19311,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                           afLocksFree6920);
                 if (afIdleSettled6930 && !sSerialStepFinalLogHit6920 && !afModuleSettled6925) {
                     sSerialStepFinalLogHit6920 = YES;
-                    sSerialNoConfirmStreak6936++; // v6.9.36: 空闲兜底放行 = 未拿到真实终态，计入未确认连击
+                    if (!afInBg6940) sSerialNoConfirmStreak6936++; // v6.9.36: 空闲兜底放行 = 未拿到真实终态，计入未确认连击（v6.9.40: 后台不累计）
                     NSString *idleName6930 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
                     [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』连续 18 秒无新动作且运行锁全空，按空闲收尾放行下一步", idleName6930]];
                 }
@@ -19346,6 +19353,27 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 //   2.5 秒后的刷新无回包（后台 WebView 节流），链只能干等 240s 看门狗与 330s 硬收口，看着像停住不跑。
                 //   现改为：只有四把锁被占才清零空闲连击；锁全空但未拿终态时允许累加，满 12 次且 18 秒无新动作即放行。
                 if (afBusy6920 || ((afNeedFinal6920 || sSerialIdleStreak6920 < 2) && !afIdleSettled6930)) {
+                    // v6.9.40（方案A·后台快速收口）：App 在后台时 WebView 被系统挂起，派发出去的任务常常只留
+                    //   一条「正在拉取…」动作日志就再没有回包，而在途任务把四把锁一直占着，v6.9.37 的 18 秒
+                    //   空闲兜底因「锁未空」不成立，只能干等 150/240s 看门狗与 330s 硬上限
+                    //   （真机 12-31 17:44~18:14：领奖励卡 330s、森林寻宝卡约 24 分钟、6 步补漏拖了 41 分钟）。
+                    //   现改为：后台且本步满 25 秒没有任何新动作日志时，清在途队列直接放行下一步；
+                    //   不判完成、不写 #full、不计看门狗次数、不累计未确认连击（后台禁用早停，避免 3 分钟快补漏空转），
+                    //   该步留给回前台后的补漏/断点续跑重捞。前台行为完全不变。
+                    NSTimeInterval afLastAct6940 = (sSerialLastStepLogAt6930 > 0) ? sSerialLastStepLogAt6930 : sSerialStepDispatchedAt6936;
+                    BOOL afBgStall6940 = (afInBg6940 && sSerialStepGateOpen6919 == NO &&
+                                          sSerialStepDispatchedAt6936 > 0 && afLastAct6940 > 0 &&
+                                          afNow6930 - afLastAct6940 >= 25.0);
+                    if (afBgStall6940) {
+                        clearStaleQueue6916();
+                        sSerialStepGateOpen6919 = YES;
+                        sSerialIdleStreak6920 = 0;
+                        sSerialBgYieldCount6940++;
+                        anyStepTimedOut = YES;
+                        NSString *bgName6940 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                        if (!bgName6940.length) bgName6940 = @"前序模块";
+                        [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』25 秒无新动作（WebView 被系统挂起），不判完成、直接放行下一步，留待回前台补漏", bgName6940]];
+                    }
                     if (afBusy6920) sSerialIdleStreak6920 = 0;
                     else sSerialIdleStreak6920++;
                     if (sWaitingStepIdx != idx) {
@@ -19394,7 +19422,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialIdleStreak6920 = 0;
                 // v6.9.36: 连续 2 步都拿不到确认（0 动作 / 空闲兜底）说明页面或桥已无响应，
                 //   不再把剩下步骤逐个空转耗光：提前收口本轮，剩余步骤留待约 3 分钟后快速补漏
-                if (sSerialNoConfirmStreak6936 >= 2 && idx < steps.count) {
+                if (!afInBg6940 && sSerialNoConfirmStreak6936 >= 2 && idx < steps.count) {
                     sSerialNoConfirmStreak6936 = 0;
                     sSerialFastGapFill6936 = YES;
                     anyStepTimedOut = YES;
@@ -19444,6 +19472,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialStepOrder6920 = 0;
                         sSerialStepsWithoutLog6920 = 0;
                         sSerialNoLogStepNames6938 = nil;
+                        if (sSerialBgYieldCount6940 > 0) {
+                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 本轮有 %ld 步因 App 在后台被放行跳过（WebView 挂起），不判完成、留待回前台补漏", (long)sSerialBgYieldCount6940]];
+                        }
+                        sSerialBgYieldCount6940 = 0;
                         sSerialGateForced6920 = 0;
                         sSerialStepLogCount6920 = 0;
                         sSerialStepFinalLogHit6920 = NO;
@@ -23789,7 +23821,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.39"
+#define AF_PLUGIN_VERSION @"6.9.40"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
