@@ -86,6 +86,22 @@ static BOOL afStepIsRewardGroupKey6926(NSString *key) {
     return [key isEqualToString:@"reward"] || [key isEqualToString:@"xunbao"] ||
            [key isEqualToString:@"leyuan"] || [key isEqualToString:@"rewardFinal"];
 }
+// v6.9.29: 蚂蚁庄园三个子步共用 manor 键，顺序标记/看门狗按其在步列中的第几次出现显示为
+//   「蚂蚁庄园 → 小鸡睡觉 → 庄园抽抽乐」，消除真机 13:14:39~49 连打三条「蚂蚁庄园」的误解；纯展示，零调度改动。
+static NSString *afSerialStepDisplayName6929(NSArray<NSString *> *stepKeys, NSUInteger idx) {
+    if (!stepKeys || idx >= stepKeys.count) return @"收尾";
+    NSString *k = stepKeys[idx];
+    NSString *base = afTaskOrderShortName6538(k);
+    if ([k isEqualToString:@"manor"]) {
+        NSUInteger n = 0;
+        for (NSUInteger i = 0; i < idx && i < stepKeys.count; i++) {
+            if ([stepKeys[i] isEqualToString:@"manor"]) n++;
+        }
+        if (n == 1) return @"小鸡睡觉";
+        if (n >= 2) return @"庄园抽抽乐";
+    }
+    return base;
+}
 static NSString *afTaskOrderGroupKey6926(NSString *key) {
     return afStepIsRewardGroupKey6926(key) ? @"reward" : key;
 }
@@ -3802,6 +3818,9 @@ static NSInteger sSerialStepOrder6920 = 0;
 static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
 static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 = nil;
+// v6.9.29: 当前派发的 manor 步骤是否为「装扮抽抽乐」子步（喂食/雇佣、小鸡睡觉、抽抽乐三步共用 manor 键，
+//   只有抽抽乐没有终态短语，靠 sManorDrawRunning 释放作为模块级收尾证据）
+static BOOL sManorDrawStepActive6929 = NO;
 
 // ===== v6.9.27: 确认重跑立即可达 + 链路「为什么没启动」节流可见 =====
 //   真机 12-31 12:47:46 点「确认重跑」后 3 分钟内无任何顺序标记/链路日志，12:51 导出仍只有领奖励旁路：
@@ -3937,6 +3956,7 @@ static void afResetSerialGateState6920(void) {
     sSerialRecoverLogBaseline6925 = 0;
     sSerialOrderDirty6919 = NO;
     sSerialDrainingManualActions6919 = NO;
+    sManorDrawStepActive6929 = NO;
     [sSerialQueuedManualActions6919 removeAllObjects];
 }
 // v6.9.20 ⑥: 跨模块同名奖励标题归一化——真机 18:47:31 AI摸鱼领「玩一玩森林解压王」、
@@ -16125,6 +16145,17 @@ static BOOL afSerialModuleSettled6925(NSString *stepKey) {
     if ([stepKey isEqualToString:@"golden"]) {
         return !sGbRunning && !sGbTaskQueueRunning && sGbTaskQueue.count == 0;
     }
+    // v6.9.29: 蚂蚁庄园三个子步共用 manor 键，但只有「喂食/雇佣」会打终态短语「蚂蚁庄园：当前有效饲料任务已全部完成」，
+    //   「装扮抽抽乐」子步跑完只打「日常/ IP 装扮抽抽乐任务已完成，当前累计 N 次抽奖机会」，链上永远等不到终态短语：
+    //   真机 12-31 13:15:46 抽抽乐早就跑完（日常池 114 次 + IP 池 79 次），却一直等到 13:20:21 的 330s 硬上限才安全收口放行，
+    //   白等 4.5 分钟且带动后续金豆夺宝等 9 步整体推迟。现改为模块级收尾证据：
+    //   抽抽乐子步认 sManorDrawRunning 释放（正常回包释放 / 140s 看门狗释放），其余两个子步在雇佣回包不在途时即视为收尾。
+    if ([stepKey isEqualToString:@"manor"]) {
+        if (sManorDrawStepActive6929) return !sManorDrawRunning;
+        NSTimeInterval nowM6929 = [[NSDate date] timeIntervalSince1970];
+        if (sManorHirePending && nowM6929 - sManorHirePendingAt < 25.0) return NO;
+        return YES;
+    }
     return NO;
 }
 
@@ -18691,7 +18722,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [steps addObject:^{ [self afChickenSleepTick61]; }];
                     [stepKeys addObject:@"manor"];
                     // 蚂蚁庄园装扮抽抽乐作为紧随其后的独立串行步骤：先日常池（含新解锁任务复刷），彻底结束后再 IP 池，绝不与其他模块交错
-                    [steps addObject:^{ [self runManorDrawMachineBackground]; }];
+                    [steps addObject:^{ sManorDrawStepActive6929 = YES; [self runManorDrawMachineBackground]; }];
                     [stepKeys addObject:@"manor"];
                 }
             } else if (runMode == 1 && self.enableAutoManor && sManorSkippedInRound1 && !isManorRiskRestricted()) {
@@ -18699,7 +18730,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sManorSkippedInRound1 = NO;
                 [steps addObject:^{ [self checkAndRunManorAutomations]; }];
                 [stepKeys addObject:@"manor"];
-                [steps addObject:^{ [self runManorDrawMachineBackground]; }];
+                [steps addObject:^{ sManorDrawStepActive6929 = YES; [self runManorDrawMachineBackground]; }];
                 [stepKeys addObject:@"manor"];
             }
             // 金豆夺宝安排在芭芭农场之前：零消耗先攒支金豆，紧接着芭芭农场直接解锁抽抽乐攒豆档位与抽奖闭环
@@ -18987,7 +19018,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     NSTimeInterval waitElapsed6923 = nowW - sWaitingStepSince;
                     NSTimeInterval warnAt6923 = afSerialStepWatchdogSec6923(prevKey6920);
                     NSTimeInterval hardCap6923 = afSerialStepHardCap6923(prevKey6920);
-                    NSString *prevName6923 = (idx > 0 && idx - 1 < stepKeys.count) ? afTaskOrderShortName6538(prevKey6920) : @"";
+                    NSString *prevName6923 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"";
                     if (!prevName6923.length) prevName6923 = @"前序模块";
                     if (waitElapsed6923 >= warnAt6923 && !sSerialWatchdogWarned6923) {
                         sSerialWatchdogWarned6923 = YES;
@@ -19129,7 +19160,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.20 ③: 薛版「顺序标记」——每步落一条带序号的顺序标记，链尾汇总未留动作日志的步骤，
                 //   纯展示记账，零新增发包、不参与任何判据。在设置 activeStepKey 前打，不计入本步动作日志数。
                 sSerialStepOrder6920++;
-                NSString *stepName5656 = idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"收尾";
+                NSString *stepName5656 = afSerialStepDisplayName6929(stepKeys, idx);
                 [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记 %ld/%ld「%@」已派发",
                                          (long)sSerialStepOrder6920, (long)steps.count, stepName5656]];
                 // v6.9.19 ①: 记录当前步骤并关闭完成闸门，下一步必须等本步确认后才派发
@@ -19145,6 +19176,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
                 // v6.9.26 ③: 记录当日首轮已派发步骤断点（仅 runMode==0；planSig 一致才在重启后续跑）
                 afSaveResumeDispatched6926(getCurrentDateString(), (NSInteger)runMode, idx, stepKeys);
+                sManorDrawStepActive6929 = NO; // v6.9.29: 每步派发前复位，由抽抽乐步骤块自行置位
                 dispatch_block_t stepBlock = steps[idx];
                 if (stepBlock) stepBlock();
                 // v6.9.23: 删掉原 3s 稳定窗直接开闸路径——等待分支每 1.5s 轮询、连续 2 次全空即等价 3s 稳定窗，
@@ -23319,7 +23351,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.28"
+#define AF_PLUGIN_VERSION @"6.9.29"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
