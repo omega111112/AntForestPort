@@ -3821,6 +3821,9 @@ static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 =
 // v6.9.29: 当前派发的 manor 步骤是否为「装扮抽抽乐」子步（喂食/雇佣、小鸡睡觉、抽抽乐三步共用 manor 键，
 //   只有抽抽乐没有终态短语，靠 sManorDrawRunning 释放作为模块级收尾证据）
 static BOOL sManorDrawStepActive6929 = NO;
+// v6.9.30: 本步最后一条动作日志时间（空闲收尾兜底用）；模块干完活却没打终态短语时，
+//   四把锁全空 + 连续 18 秒无任何新动作日志即视为收尾证据，不再干等 240/330s 硬上限
+static NSTimeInterval sSerialLastStepLogAt6930 = 0;
 
 // ===== v6.9.27: 确认重跑立即可达 + 链路「为什么没启动」节流可见 =====
 //   真机 12-31 12:47:46 点「确认重跑」后 3 分钟内无任何顺序标记/链路日志，12:51 导出仍只有领奖励旁路：
@@ -3897,19 +3900,19 @@ static NSArray<NSString *> *afSerialModuleLogPrefixes6925(NSString *stepKey) {
 // Ran 4.2.4「清单已确认 + 无未完成项才切站」口径：每步终态短语按真机实际文案列齐，
 // 仅用于串行闸门完成确认，不改 afDailyFullPhrases6543 / #full 看板判据，零风控放宽。
 static NSArray<NSString *> *afSerialFinalPhrases6920(NSString *stepKey) {
-    if ([stepKey isEqualToString:@"rain"]) return @[@"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态", @"能量雨：赠送好友机会未成功"];
-    if ([stepKey isEqualToString:@"mole"]) return @[@"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功"];
+    if ([stepKey isEqualToString:@"rain"]) return @[@"能量雨：今日场次已完成", @"能量雨：已检查今日能量雨状态", @"能量雨：赠送好友机会未成功", @"能量雨：首页状态查询未成功", @"能量雨：指定赠送名单中暂无今日可赠送的好友", @"能量雨：本局开局未成功"];
+    if ([stepKey isEqualToString:@"mole"]) return @[@"打地鼠：今日暂无可用场次", @"打地鼠：后台 6 秒拼手速结算成功", @"打地鼠：后台 6 秒拼手速本轮已结束"];
     if ([stepKey isEqualToString:@"manor"]) return @[@"蚂蚁庄园：当前有效饲料任务已全部完成"];
     if ([stepKey isEqualToString:@"golden"]) return @[@"金豆夺宝：当前有效支金豆任务已全部完成"];
     if ([stepKey isEqualToString:@"farm"]) return @[@"芭芭农场：当前有效肥料任务已全部完成", @"芭芭农场：当前所有任务奖励已全部领取完毕"];
-    if ([stepKey isEqualToString:@"village"]) return @[@"蚂蚁新村 · 今日加速产币任务已全部完成", @"蚂蚁新村 · 今日罚单已全部贴完"];
+    if ([stepKey isEqualToString:@"village"]) return @[@"蚂蚁新村 · 今日加速产币任务已全部完成", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 当前账号未开通蚂蚁新村，今日不再检查"];
     if ([stepKey isEqualToString:@"reward"]) return @[@"领奖励：当前有效活力值任务已全部完成", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"];
     if ([stepKey isEqualToString:@"xunbao"]) return @[@"森林寻宝：当前有效寻宝任务已全部完成", @"森林寻宝：当前所有任务奖励已全部领取完毕"];
     if ([stepKey isEqualToString:@"leyuan"]) return @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"];
     if ([stepKey isEqualToString:@"rewardFinal"]) return @[@"领奖励：当前有效活力值任务已全部完成", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"];
     if ([stepKey isEqualToString:@"patrol"]) return @[@"新版保护地：当前有效巡护任务已全部完成", @"新版保护地：当前所有任务奖励已全部领取完毕"];
     if ([stepKey isEqualToString:@"oceanTasks"]) return @[@"神奇海洋：当前有效海洋任务已全部完成", @"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"];
-    if ([stepKey isEqualToString:@"aifish"]) return @[@"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：连续 4 次摸鱼无奖励回包"];
+    if ([stepKey isEqualToString:@"aifish"]) return @[@"AI摸鱼：今日可用摸鱼次数已全部摸完", @"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：连续 4 次摸鱼无奖励回包", @"AI摸鱼：已检查摸鱼状态，今日暂无可用摸鱼次数"];
     if ([stepKey isEqualToString:@"dodo"]) return @[@"神奇物种：今日免费抽卡机会已全部用完"];
     return @[];
 }
@@ -3923,6 +3926,7 @@ static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
 static void afRecordStageHook6920(NSString *cleanStage) {
     if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !cleanStage.length) return;
     sSerialStepLogCount6920++;
+    sSerialLastStepLogAt6930 = [[NSDate date] timeIntervalSince1970];
     // v6.9.24 ③ + v6.9.25 ①: 终态短语在队列仍有任务时也会反复打出，若终态命中后同一步骤
     //   又出现本模块的新规划或新动作日志，说明终态早打、队列仍在推进，撤销终态命中；
     //   v6.9.25 限定只认当前模块场景前缀，共享队列里别的模块日志不再误撤销本模块完成信号。
@@ -3957,6 +3961,7 @@ static void afResetSerialGateState6920(void) {
     sSerialOrderDirty6919 = NO;
     sSerialDrainingManualActions6919 = NO;
     sManorDrawStepActive6929 = NO;
+    sSerialLastStepLogAt6930 = 0;
     [sSerialQueuedManualActions6919 removeAllObjects];
 }
 // v6.9.20 ⑥: 跨模块同名奖励标题归一化——真机 18:47:31 AI摸鱼领「玩一玩森林解压王」、
@@ -5735,6 +5740,8 @@ static NSString *sPendingEnergyRainGrantName = nil;
         NSArray *bubbleEnergyList = [diffInfo[@"bubbleEnergyList"] isKindOfClass:NSArray.class] ? diffInfo[@"bubbleEnergyList"] : nil;
         if (!isOk || !token.length || !bubbleEnergyList.count) {
             sEnergyRainInProgress = NO;
+            // v6.9.30: 开局未成功原先静默 return，链上本步既无终态短语也无后续动作日志，只能干等 330s 硬上限
+            [self recordStage:@"能量雨：本局开局未成功，本步跳过（下次扫描重试）"];
             return;
         }
         NSInteger sum = 0;
@@ -5745,6 +5752,7 @@ static NSString *sPendingEnergyRainGrantName = nil;
         }
         if (sum <= 0) {
             sEnergyRainInProgress = NO;
+            [self recordStage:@"能量雨：本局开局未成功，本步跳过（下次扫描重试）"];
             return;
         }
         sPendingEnergyRainSum = sum;
@@ -18678,7 +18686,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sVitalityAutoRefreshRounds = 0;
             sFarmAutoRefreshRounds = 0;
             [sVitalityQueuedKeys6916 removeAllObjects];
-            sSerialRoutineSilentScout = (runMode != 0);
+            // v6.9.30: 静默标志只给「低频静默侦察」(runMode==2)；补漏轮(runMode==1)要真实干活，
+            //   此前一并静音会把各模块终态短语吞掉，链上等不到完成信号只能干等 240/330s 硬上限
+            sSerialRoutineSilentScout = (runMode == 2);
             sSerialRoutineHadWork = NO;
             sSerialRoutineHitRefreshCap = NO;
             NSUInteger myRunToken = ++sSerialRoutineRunToken;
@@ -18966,10 +18976,24 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 NSString *prevKey6920 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
                 BOOL afLocksFree6920 = !vitalityTaskRunning && !sVitalityRefreshPending && !sManorDrawRunning && !sGbRunning;
                 BOOL afModuleSettled6925 = afSerialModuleSettled6925(prevKey6920);
+                // v6.9.30: 空闲收尾兜底——本步确实干过活（有动作日志），但模块没打终态短语（漏列/被节流/被静音），
+                //   四把锁全空且连续 12 次×1.5s（18 秒）无任何新动作日志，即按收尾放行；杜绝 240/330s 干等。
+                NSTimeInterval afNow6930 = [[NSDate date] timeIntervalSince1970];
+                BOOL afIdleSettled6930 = (sSerialStepLogCount6920 > 0 &&
+                                          sSerialIdleStreak6920 >= 12 &&
+                                          sSerialLastStepLogAt6930 > 0 &&
+                                          afNow6930 - sSerialLastStepLogAt6930 >= 18.0 &&
+                                          afLocksFree6920);
+                if (afIdleSettled6930 && !sSerialStepFinalLogHit6920 && !afModuleSettled6925) {
+                    sSerialStepFinalLogHit6920 = YES;
+                    NSString *idleName6930 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                    [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』连续 18 秒无新动作且运行锁全空，按空闲收尾放行下一步", idleName6930]];
+                }
                 BOOL afFinalSatisfied6920 = (sSerialStepLogCount6920 == 0 ||
                                              afSerialFinalPhrases6920(prevKey6920).count == 0 ||
                                              sSerialStepFinalLogHit6920 ||
-                                             afModuleSettled6925);
+                                             afModuleSettled6925 ||
+                                             afIdleSettled6930);
                 BOOL afRefreshCap6920 = (sSerialStepRefreshRounds6919 >= afSerialStepRefreshCap6926(prevKey6920));
                 if (afLocksFree6920 && (afFinalSatisfied6920 || afRefreshCap6920)) {
                     // 全链唯一开闸出口：模块级完成信号到齐才开闸，杜绝绕过终态的第二条开闸路径
@@ -19171,6 +19195,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialStepLogCount6920 = 0;
                 sSerialStepFinalLogHit6920 = NO;
                 sSerialWatchdogWarned6923 = NO;
+                sSerialLastStepLogAt6930 = 0;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
                 afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
@@ -23351,7 +23376,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.29"
+#define AF_PLUGIN_VERSION @"6.9.30"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
