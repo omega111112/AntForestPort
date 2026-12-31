@@ -3874,6 +3874,13 @@ static NSInteger sSerialLastCountedStepIdx6936 = -1;     // 已做过「未留�
 // v6.9.40: 后台降级快速收口计数——App 在后台时 WebView 被系统挂起，派发出去的任务常只留一条
 //   「正在拉取…」就再无回包，在途任务占住四把锁，18 秒空闲兜底不成立，只能干等 150/240/330s 看门狗
 static NSInteger sSerialBgYieldCount6940 = 0;
+// v6.9.41: 后台放行时被放弃的步骤键集合——这些模块在 WebView 恢复后仍会补打迟到日志，
+//   当前步骤已不是它时不得计入当前步动作日志数/终态判定（只显示、不参与判据）；该步重新派发时移除。
+static NSMutableSet<NSString *> *sSerialBgAbandonedKeys6941 = nil;
+// v6.9.41: 浏览倒计时代际号——浏览 N 秒是原生 dispatch_after(N+1) 静默等待（N=30 时 33 秒 > 后台 25 秒阈值），
+//   后台放行会把步骤提前放弃；放行时把代际号 +1，旧倒计时到点比对不一致即直接 return，
+//   不再写「浏览…完成」日志、不再提交领奖，避免串到下一步
+static NSUInteger sSerialBrowseGen6941 = 0;
 static NSTimeInterval sMonopolyBatchSettledAt6936 = 0;   // 保护地批次执行完毕时刻（模块级收尾证据）
 static NSInteger sSerialGateForced6920 = 0;
 static NSTimeInterval sLastAutoRoundEnd6920 = 0;
@@ -4031,6 +4038,17 @@ static void afRecordStageHook6920(NSString *cleanStage) {
     // v6.9.36: 调度自身日志（顺序标记/本轮汇总等）不是模块动作，不计入本步动作日志数，
     //   否则「顺序标记」会被算到上一步头上，导致「未留动作日志」永远统计不到、0 日志判据也被污染
     if ([cleanStage hasPrefix:@"任务调度 · "] || [cleanStage hasPrefix:@"日常任务："]) return;
+    // v6.9.41: 后台被放弃步骤的迟到日志——模块在 WebView 恢复后仍会补打（真机 18:13:50 那条「领奖励：已全部完成」
+    //   就是 17:44 派发的领奖励回包 29 分钟后才回来、落到了「森林寻宝」步骤上）。当前步骤已不是该模块时
+    //   只显示、不计入当前步动作日志数、不参与终态判定，避免污染下一步判据与「未留动作日志」统计。
+    if (sSerialBgAbandonedKeys6941.count > 0) {
+        for (NSString *abKey6941 in sSerialBgAbandonedKeys6941) {
+            if ([abKey6941 isEqualToString:sSerialActiveStepKey6919]) continue;
+            for (NSString *abPfx6941 in afSerialModuleLogPrefixes6925(abKey6941)) {
+                if ([cleanStage hasPrefix:abPfx6941]) return;
+            }
+        }
+    }
     sSerialStepLogCount6920++;
     sSerialLastStepLogAt6930 = [[NSDate date] timeIntervalSince1970];
     // v6.9.24 ③ + v6.9.25 ①: 终态短语在队列仍有任务时也会反复打出，若终态命中后同一步骤
@@ -4068,6 +4086,8 @@ static void afResetSerialGateState6920(void) {
     sSerialFastGapFill6936 = NO;
     sSerialLastCountedStepIdx6936 = -1;
     sSerialBgYieldCount6940 = 0;
+    [sSerialBgAbandonedKeys6941 removeAllObjects];
+    sSerialBrowseGen6941++;
     sMonopolyBatchSettledAt6936 = 0;
     sSerialGateForced6920 = 0;
     sSerialWaitTick6923 = 0;
@@ -8647,12 +8667,16 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                 BOOL isMulti = [item[@"isMultiStage"] boolValue];
                 
                 // 停留指定时长后完成任务，并等待 finishTask 写入后再提交领奖
+                // v6.9.41: 捕获浏览代际号——若等待期间该步被后台放行放弃，倒计时到点直接 return（不写日志、不提交领奖）
+                NSUInteger capturedBrowseGen6941 = sSerialBrowseGen6941;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((seconds + 1.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (capturedBrowseGen6941 != sSerialBrowseGen6941) return;
                     @try {
                         [self finishVitalityTask:capturedTaskType sceneCode:capturedSceneCode taskTitle:capturedTitle];
                     } @catch (NSException *e) {}
                     
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (capturedBrowseGen6941 != sSerialBrowseGen6941) return;
                         // 浏览/导流类任务已后台预取 jumpUrl 并完成倒计时停留，农场常规任务直接走 triggerTbTask 闭环领肥，其余走 receiveVitalityTaskAward
                         @try {
                             if (isFarmScene && capturedPlantType.length > 0) {
@@ -8660,6 +8684,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                                 if ([capturedPlantType isEqualToString:@"ANTIEP"]) {
                                     // 对 orchardListTask 的 ANTIEP 常规任务（含浮球小游戏/浏览任务）同步补发双通道领奖，兼顾 triggerTbTask 与 OpenGreen V2
                                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                        if (capturedBrowseGen6941 != sSerialBrowseGen6941) return;
                                         [self receiveVitalityTaskAward:capturedTaskType sceneCode:capturedSceneCode taskTitle:capturedTitle awardName:capturedAwardName];
                                     });
                                 }
@@ -19187,6 +19212,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sSerialStepDispatchedAt6936 = 0;
             sSerialStepNoActionLogged6936 = NO;
             sMonopolyBatchSettledAt6936 = 0;
+            sSerialBgYieldCount6940 = 0;
+            [sSerialBgAbandonedKeys6941 removeAllObjects];
             
             __block void (^runStepAtIndex)(NSUInteger);
             __block NSUInteger sWaitingStepIdx = NSNotFound;
@@ -19361,7 +19388,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     //   不判完成、不写 #full、不计看门狗次数、不累计未确认连击（后台禁用早停，避免 3 分钟快补漏空转），
                     //   该步留给回前台后的补漏/断点续跑重捞。前台行为完全不变。
                     NSTimeInterval afLastAct6940 = (sSerialLastStepLogAt6930 > 0) ? sSerialLastStepLogAt6930 : sSerialStepDispatchedAt6936;
-                    BOOL afBgStall6940 = (afInBg6940 && sSerialStepGateOpen6919 == NO &&
+                    // v6.9.41: 去掉「闸门未开」前置条件——进入本等待分支时 afBusy6920 本就为真（闸门关或锁未空）；
+                    //   旧条件漏掉「终态已命中、但运行锁被后台冻结的回包占住」这条路径，那种情况仍会干等 150/240/330s。
+                    BOOL afBgStall6940 = (afInBg6940 &&
                                           sSerialStepDispatchedAt6936 > 0 && afLastAct6940 > 0 &&
                                           afNow6930 - afLastAct6940 >= 25.0);
                     if (afBgStall6940) {
@@ -19370,6 +19399,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialIdleStreak6920 = 0;
                         sSerialBgYieldCount6940++;
                         anyStepTimedOut = YES;
+                        // v6.9.41: 被放弃的步骤登记 + 浏览倒计时失效，防止迟到日志/迟到领奖串到下一步
+                        NSString *bgKey6941 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
+                        if (bgKey6941.length) {
+                            if (!sSerialBgAbandonedKeys6941) sSerialBgAbandonedKeys6941 = [NSMutableSet set];
+                            if (sSerialBgAbandonedKeys6941.count > 24) [sSerialBgAbandonedKeys6941 removeAllObjects];
+                            [sSerialBgAbandonedKeys6941 addObject:bgKey6941];
+                        }
+                        sSerialBrowseGen6941++;
                         NSString *bgName6940 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
                         if (!bgName6940.length) bgName6940 = @"前序模块";
                         [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』25 秒无新动作（WebView 被系统挂起），不判完成、直接放行下一步，留待回前台补漏", bgName6940]];
@@ -19611,6 +19648,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.19 ①: 记录当前步骤并关闭完成闸门，下一步必须等本步确认后才派发
                 NSString *activeStepKey6919 = idx < stepKeys.count ? stepKeys[idx] : nil;
                 sSerialActiveStepKey6919 = activeStepKey6919;
+                if (activeStepKey6919.length) [sSerialBgAbandonedKeys6941 removeObject:activeStepKey6919];
                 sSerialStepGateOpen6919 = NO;
                 sSerialStepRefreshRounds6919 = 0;
                 sSerialStepLogCount6920 = 0;
@@ -23821,7 +23859,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.40"
+#define AF_PLUGIN_VERSION @"6.9.41"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
