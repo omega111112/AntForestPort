@@ -1247,7 +1247,7 @@ dispatch_queue_t globalSerialQueueTest;
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 [afm notifyActiveH5PageToRefresh];
-                if (afm.enableAutoFarmTasks && afm.farmBridge) {
+                if (afm.enableAutoFarmTasks && afm.farmBridge && !sSerialRoutineRunning) { // v6.9.32: 串行链运行中让位，避免切回前台抢跑农场
                     [afm queryFarmTaskListWithForce:YES];
                     [afm claimAllVisibleFarmRewardsOnWebView];
                 }
@@ -3849,6 +3849,8 @@ static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 =
 // v6.9.29: 当前派发的 manor 步骤是否为「装扮抽抽乐」子步（喂食/雇佣、小鸡睡觉、抽抽乐三步共用 manor 键，
 //   只有抽抽乐没有终态短语，靠 sManorDrawRunning 释放作为模块级收尾证据）
 static BOOL sManorDrawStepActive6929 = NO;
+// v6.9.32: 当前已派发步骤的「下一步 key」（仅 runStepAtIndex 派发时写入，供模块收尾判断是否该把刷新交给链的下一步）
+static NSString *sSerialNextStepKey6932 = nil;
 // v6.9.30: 本步最后一条动作日志时间（空闲收尾兜底用）；模块干完活却没打终态短语时，
 //   四把锁全空 + 连续 18 秒无任何新动作日志即视为收尾证据，不再干等 240/330s 硬上限
 static NSTimeInterval sSerialLastStepLogAt6930 = 0;
@@ -4852,6 +4854,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
             self.monopolyH5Url = effectiveUrl;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 if (stationCooling) return; // 站点闸门冷却中：只绑定桥接，不触发自动领奖
+                if (sSerialRoutineRunning) { return; } // v6.9.32: 串行链运行中同样只绑桥、不让旁路抢领
                 [self claimAllVisibleMonopolyRewardsOnWebView];
             });
         } else if ([lowerUrl containsString:@"180020010001290531"] || [lowerUrl containsString:@"aifish"] || [lowerUrl containsString:@"antaifish"]) {
@@ -4859,6 +4862,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
             self.aiFishH5Url = effectiveUrl;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 if (stationCooling) return; // 站点闸门冷却中：只绑定桥接，不触发自动领奖
+                if (sSerialRoutineRunning) { return; } // v6.9.32: 串行链运行中同样只绑桥、不让旁路抢领
                 [self claimAllVisibleAIFishRewardsOnWebView];
             });
         } else if ([lowerUrl containsString:@"180020010001263018"] || [lowerUrl containsString:@"orchard"] || [lowerUrl containsString:@"babafarm"] || [lowerUrl containsString:@"tmfarm"]) {
@@ -4866,6 +4870,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
             self.farmH5Url = effectiveUrl;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 if (stationCooling) return; // 站点闸门冷却中：只绑定桥接，不触发自动领奖
+                if (sSerialRoutineRunning) { return; } // v6.9.32: 串行链运行中同样只绑桥、不让旁路抢领
                 [self claimAllVisibleFarmRewardsOnWebView];
             });
         } else if ([lowerUrl containsString:@"2021003115672468"] || [lowerUrl containsString:@"ocean"]) {
@@ -4882,6 +4887,7 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
             self.rewardTaskH5Url = effectiveUrl;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 if (stationCooling) return; // 站点闸门冷却中：只绑定桥接，不触发自动领奖
+                if (sSerialRoutineRunning) { return; } // v6.9.32: 串行链运行中同样只绑桥、不让旁路抢领
                 [self claimAllVisibleRewardTaskRewardsOnWebView];
             });
         } else {
@@ -4904,6 +4910,10 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
         self.lastPkInteractionTime = [[NSDate date] timeIntervalSince1970];
         return;
     }
+    // v6.9.32: 串行链运行中，页面跳转（含任务内跨端跳转如「逛一逛芭芭农场」）触发的旁路模块一律让位，
+    //   否则链在等上一步收尾时旁路已把下一步或别的模块拉起来跑（真机 13:33 链等金豆夺宝、农场已在跑，状态条对不上）；
+    //   各步骤块派发时会自行调模块入口，不依赖本旁路，顺序与门禁不变。PK 页交互时间戳仍在上面照常记录。
+    if (sSerialRoutineRunning) { return; }
     
     if ([lowerUrl containsString:@"180020010001293606"] || [lowerUrl containsString:@"monopoly"] || [lowerUrl containsString:@"hsdwy"] || [lowerUrl containsString:@"patrol"] || [lowerUrl containsString:@"guardian"]) {
         if (self.enableAutoPatrolNew) {
@@ -16317,6 +16327,11 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
         });
     }
     if (!self.enableAutoFarmTasks) return;
+    // v6.9.32: 串行链里「下一步就是芭芭农场」时不在这里联动刷新——收尾即抢跑会把农场任务塞进共享队列占住锁，
+    //   让链上的金豆步骤一直等锁（真机 13:33 农场已在跑、实时条仍显示「芭芭农场 · 等金豆夺宝 81s」）；
+    //   下一步农场派发时会自己调 queryFarmTaskListWithForce:YES（含主列表/抽抽乐/签到全套刷新），不会漏。
+    //   若农场已排在金豆之前或未入链（下一步不是农场），照常联动刷新，避免漏掉金豆攒豆解锁的抽抽乐档位。
+    if (sSerialRoutineRunning && [sSerialNextStepKey6932 isEqualToString:@"farm"]) return;
     PSDJsBridge *bridge = self.jsBridge ?: self.farmBridge;
     if (!bridge) return;
     // 联动闭环：产豆后自动刷新抽抽乐任务列表（攒 3000/8000/2.5万/3.5万 支金豆档位）与主农场列表（去金豆夺宝攒3000豆），4.5 秒后触发自动抽奖
@@ -19101,6 +19116,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialRoutineRunning = NO;
                         sSerialRoutineSilentScout = NO;
                         sSerialActiveStepKey6919 = nil;
+                        sSerialNextStepKey6932 = nil;
                         sSerialStepGateOpen6919 = YES;
                         // v6.5.56 B档只读轨迹：本轮结束，清当前步骤（供右上角进度显示「闲」）
                         afPersistRoutineLiveTraceStep(@"", (NSInteger)steps.count, (NSInteger)steps.count, (NSInteger)runMode, nil);
@@ -19230,6 +19246,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.26 ③: 记录当日首轮已派发步骤断点（仅 runMode==0；planSig 一致才在重启后续跑）
                 afSaveResumeDispatched6926(getCurrentDateString(), (NSInteger)runMode, idx, stepKeys);
                 sManorDrawStepActive6929 = NO; // v6.9.29: 每步派发前复位，由抽抽乐步骤块自行置位
+                sSerialNextStepKey6932 = (idx + 1 < stepKeys.count) ? stepKeys[idx + 1] : nil; // v6.9.32
                 dispatch_block_t stepBlock = steps[idx];
                 if (stepBlock) stepBlock();
                 // v6.9.23: 删掉原 3s 稳定窗直接开闸路径——等待分支每 1.5s 轮询、连续 2 次全空即等价 3s 稳定窗，
@@ -21742,6 +21759,11 @@ static NSString *sAFLogLoadedScope6545 = nil;
 // ===== v6.5.56: 日常任务状态一比一还原薛宇航 3.3.2 beta1 —— 只读快照出口（纯展示，不发包、不改判据）=====
 //   汇总现有只读调度状态 + 三件套门禁 + 完成态单一集合 + B档轨迹，供 AFRoutineStatusPanel 重度面板
 //   与 AntForestLogPanel 右上角 routineProgressLabel 共用同一份数据源。
+// v6.9.32: 只读查询串行链是否在跑（供页面/系统事件旁路让位，纯守卫，不发包/不改判据）
+- (BOOL)afIsSerialRouteRunning6932 {
+    return sSerialRoutineRunning;
+}
+
 - (NSDictionary<NSString *, id> *)afRoutineStatusSnapshot {
     afBackfillRoutineModuleDoneFromLogs();
     NSString *day = getCurrentDateString();
@@ -23404,7 +23426,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.31"
+#define AF_PLUGIN_VERSION @"6.9.32"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

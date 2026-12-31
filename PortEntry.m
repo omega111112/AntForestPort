@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.31"
+#define AF_VERSION_TAG  @"v6.9.32"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -859,6 +859,8 @@ static void startSilentRewardContext(id forestController) {
         manager.rewardTaskBridge = bridge;
         [manager recordStage:@"诊断 · 首页后台：后台会话奖励桥接已就绪"];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            // v6.9.32: 串行链运行中让位，避免首页探针在链等待时抢先启动领奖励（纯旁路让位，bridge 绑定仍保留）
+            if ([manager afIsSerialRouteRunning6932]) return;
             [manager queryVitalityTaskList];
         });
     }
@@ -5337,6 +5339,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【串行链运行中旁路一律让位（修链还在等金豆、农场已被抢先跑）】v6.9.32：①真机 12-31 13:32:43 派发 4/12「金豆夺宝」，13:33:10 起日志已在跑芭芭农场（探测到 10 个任务、规划/领取），13:33:35 导出时实时条仍是「日常任务 芭芭农场 · 等金豆夺宝 81s」，两边对不上。根因两层：串行链的完成闸门要求「四把锁全空」才放行上一步，而金豆收尾 finishGoldenBeanRoundAndSyncOrchard 会自动联动刷新农场（2.2 秒后发 orchardListTask + 抽抽乐列表、4.5 秒后 runFarmOrchardDrawCheckForce），把农场任务塞进共享队列并占住 vitalityTaskRunning → 4/12 金豆步骤一直等锁，实时条一直显示「等金豆夺宝」；同时页面/系统事件旁路（任务内跨端跳转触发 viewDidAppear、bridge 首绑、切回前台 didBecomeActive、URL 钩子）也能在链运行中直接拉起别的模块。现统一让位：新增只读查询 afIsSerialRouteRunning6932；串行链运行中 ①checkAndTriggerPageActionsForUrl 直接让位不再旁路启动；②didBecomeActive 农场刷新加 !running；③registerBridge 首绑 4 处自动领奖改为只绑桥不领取；④PortEntry viewDidAppear/桥首绑共 17 处页面触发块加 guard（仅跳过自动化触发，bridge 绑定一律保留不受影响）；⑤金豆收尾联动改为按「链上下一步骤是否就是农场」精确让位（新增 sSerialNextStepKey6932）：下一步是农场则交给链派发，若农场已排在金豆之前或未入链则照常联动，不漏金豆攒豆解锁的抽抽乐档位。②让位后链按顺序派发农场并打「顺序标记 5/12 芭芭农场已派发」，实时条与日志一致，不再出现「链在等上一步、下一步模块却在跑」。③零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑/薛版实时文案格式改动。\n",
                 @"【首页浇水收紧为每日仅首次触发】v6.9.31：①真机 12-31 12:48/12:50/13:05/13:13/13:30 每次重新打开支付宝进森林首页都重复出现「浇水 · 蚂蚁森林自动浇水开始：2 位好友，66 g，每人补足至每日 3 次」→「周。ZL：今日已浇满 3 次，已跳过」→「自己：无效好友，已跳过」，实为每次都重新发包查好友主页凭据与浇水限额，发现已满再跳过。根因 首页自动浇水只靠进程内布尔 waterLaunchAttempted 去重，App 每次重开进程即重置，当天反复重进就反复触发。现按自然日持久化首触标记 launchWaterDate（账号作用域，走 afStatsScopedKey），当天已触发过则再次进首页直接静默跳过、零发包；若目标好友今日已全部浇满 3 次，仅当天首次进入打一条「今日目标好友已全部浇满 3 次，启动浇水跳过（每日仅首次触发，不再重复）」后跳过，同样不再发包；只有真正启动浇水后才写标记（未选好友/风控冷却跳过不写，下次仍可补做），跨天自动失效恢复首次触发。②零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑改动。\n",
                 @"【全模块逐一核查：空闲收尾兜底+补漏轮恢复终态日志+补齐漏列终态短语】v6.9.30：逐个模块核完 13 个串行步骤，查出三类同源隐患并一并修掉，杜绝任何模块再干等 240/330s 硬上限——①空闲收尾兜底：模块确实干了活（有动作日志）却因漏列终态、60s 汇总节流或静默抑制没打出可识别完成文案时，此前只能干等看门狗；现加最后一道兜底：四把锁全空 + 连续 12 次×1.5s（18 秒）无任何新动作日志即认定收尾，打一条「日常任务：『X』连续 18 秒无新动作且运行锁全空，按空闲收尾放行下一步」后放行，不并发（锁全空+长静默才触发）。②补漏轮恢复终态日志：v6.9.30 前 runMode==1 补漏轮也挂着 sSerialRoutineSilentScout，把芭芭农场/金豆/海洋任务/神奇物种/领奖励与寻宝/乐园/保护地的终态汇总全吞掉（farm、dodo、oceanTasks、aifish 等多处终态包在 if(!silentScout) 里），补漏轮每步只能等硬上限；现静默标志只留给 runMode==2 低频侦察，补漏轮正常打终态。③补齐漏列终态短语：能量雨「首页状态查询未成功」「指定赠送名单中暂无今日可赠送的好友」「本局开局未成功」（开局失败原先还静默 return，现补日志）、打地鼠「后台 6 秒拼手速本轮已结束」、蚂蚁新村「当前账号未开通蚂蚁新村，今日不再检查」、AI摸鱼「已检查摸鱼状态，今日暂无可用摸鱼次数」。④零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/乐园三阶段指纹判重/自定义顺序/断点续跑改动。\n",
                 @"【庄园抽抽乐提前收尾+三子步日志可辨】v6.9.29：①真机 12-31 13:13:59~13:21:11：确认重跑快车道生效（15 秒内从第 1 步开跑，14 步依次派发），但 13:14:49 派发的「蚂蚁庄园」第 5/14 步从抽抽乐跑完（13:15:46 已打「IP装扮抽抽乐任务已完成，当前累计 79 次抽奖机会」）一直等到 13:20:21 撞 330s 硬上限才安全收口放行，金豆夺宝等后续 9 步全程被拖住。根因 蚂蚁庄园拆成三个子步（喂食/雇佣、小鸡睡觉、装扮抽抽乐）却共用 manor 这一个 stepKey，而终态短语表只列「蚂蚁庄园：当前有效饲料任务已全部完成」——只有喂食子步会打；抽抽乐子步跑完只打「日常/ IP 装扮抽抽乐任务已完成」，每隔 5 秒换一条池子文案，链上永远等不到终态短语，只能靠硬上限兜底。现按 v6.9.25 金豆同款「模块级收尾证据」处理：抽抽乐子步认 sManorDrawRunning 释放（正常回包释放 / 140s 看门狗释放）即算完成，其余两个子步在雇佣回包不在途时即算完成，抽抽乐跑完约 3 秒即开闸进入下一步，13:15:49 左右即可进金豆夺宝，不再白等 4.5 分钟。②日志可辨：三个子步共用 manor 键导致连续三条「顺序标记 3/14、4/14、5/14 蚂蚁庄园」看着像重复派发，现按出现次序显示为「蚂蚁庄园 → 小鸡睡觉 → 庄园抽抽乐」（纯日志展示，自定义顺序/断点续跑/过滤判据/看门狗阈值全部不变）。③纯完成信号与展示修复，零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/乐园三阶段指纹判重改动。\n",
@@ -11781,6 +11784,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             [manager recordStage:@"新版保护地：进入保护地界面，已绑定 Bridge"];
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中由链按顺序派发，页面旁路让位（bridge 绑定已在上方完成）
             [manager queryMonopolyTaskListWithForce:YES];
             if (!manager.monopolyDrawerOpened) {
                 [manager openMonopolyTaskPanelOnWebView];
@@ -11791,6 +11795,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([d integerValue] * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 NSURL *cur = urlFromController(self);
                 if (isPatrolURL(cur, self)) {
+                    if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位，避免轮询里反复拉起保护地
                     id b = rewardBridgeFromController(self) ?: forestBridgeFromController(self);
                     if (b && [b respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
                         if (manager.monopolyBridge != b) {
@@ -11825,7 +11830,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         for (NSNumber *d in delays) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)([d integerValue] * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
                 NSURL *cur = urlFromController(self);
-                if (isLotteryURL(cur)) {
+                if (isLotteryURL(cur) && ![manager afIsSerialRouteRunning6932]) { // v6.9.32: 串行链运行中让位
                     id b = rewardBridgeFromController(self) ?: forestBridgeFromController(self);
                     if (b && [b respondsToSelector:@selector(_doFlushMessageQueue:url:)]) {
                         manager.lotteryBridge = b;
@@ -11842,9 +11847,11 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             manager.rewardTaskBridge = bridge;
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(400 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
             [manager queryVitalityTaskListWithForce:YES];
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1200 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
             [manager queryVitalityTaskListWithForce:YES];
         });
     }
@@ -11856,11 +11863,13 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         }
         if (manager.enableAutoOceanTasks) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager queryOceanTaskListWithForce:YES];
             });
         }
         if (manager.enableCleanOcean) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager cleanMyOceanThoroughly];
                 [manager queryOceanFriendList];
             });
@@ -11874,6 +11883,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         }
         if (manager.enableAutoAIFish) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager queryAIFishTaskListWithForce:YES];
             });
         }
@@ -11892,6 +11902,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
                 [manager recordStage:@"神奇物种：进入神奇物种，已就绪 Bridge，开始拉取与调度物种任务..."];
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager queryDodoTaskListWithForce:YES];
             });
         }
@@ -11923,6 +11934,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
                 [manager recordStage:@"金豆夺宝：进入金豆夺宝，已就绪 Bridge，开始自动攒豆与挖矿..."];
             }
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager runGoldenBeanAutomationWithForce:YES];
             });
         }
@@ -11937,6 +11949,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             NSLog(@"[AntForestPort] 🌾 进入芭芭农场，已就绪 Bridge: %@", bridge);
             [manager recordStage:@"芭芭农场：进入农场，已就绪 Bridge，开始监听与调度任务/肥料..."];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(800 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager queryFarmTaskListWithForce:YES];
                 [manager openFarmTaskPanelOnWebView];
                 [manager claimAllVisibleFarmRewardsOnWebView];
@@ -11944,6 +11957,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
         }
         if (manager.enableAutoGoldenBean) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                 [manager runGoldenBeanAutomationWithForce:NO];
             });
         }
@@ -11958,6 +11972,7 @@ static void portViewDidAppear(id self, SEL _cmd, BOOL animated) {
             }
         }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+            if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
             [manager checkAndRunManorAutomations];
         });
     }
@@ -12515,6 +12530,7 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 [manager recordStage:@"芭芭农场 · 已绑定农场 H5 Bridge"];
                 if (manager.enableAutoFarmTasks) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1000 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                        if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                         [manager queryFarmTaskList];
                         [manager openFarmTaskPanelOnWebView];
                         [manager claimAllVisibleFarmRewardsOnWebView];
@@ -12522,6 +12538,7 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 }
                 if (manager.enableAutoGoldenBean) {
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3000 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                        if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                         [manager runGoldenBeanAutomationWithForce:NO];
                     });
                 }
@@ -12562,6 +12579,7 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 manager.manorBridge = self;
                 [manager recordStage:@"蚂蚁庄园 · 已绑定庄园 H5 Bridge"];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                     [manager checkAndRunManorAutomations];
                 });
             }
@@ -12604,6 +12622,7 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                     sLastVillageBindLogAt = nowBind;
                     [manager recordStage:@"蚂蚁新村 · 已绑定新村 H5 Bridge"];
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                        if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                         [manager runAntVillageAutomationWithForce:YES];
                     });
                 }
@@ -12637,6 +12656,7 @@ static id portTransformResponseData(id self, SEL _cmd, id value) {
                 manager.monopolyBridge = self;
                 [manager recordStage:@"新版保护地 · 已绑定大富翁 H5 Bridge (RPC响应)"];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(300 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+                    if ([manager afIsSerialRouteRunning6932]) return; // v6.9.32: 串行链运行中让位
                     [manager queryMonopolyTaskListWithForce:YES];
                     if (!manager.monopolyDrawerOpened) {
                         [manager openMonopolyTaskPanelOnWebView];
