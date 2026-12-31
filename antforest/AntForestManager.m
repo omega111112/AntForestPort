@@ -3977,6 +3977,7 @@ static void afRecordStageHook6920(NSString *cleanStage) {
 static void afResetSerialGateState6920(void) {
     sSerialStepGateOpen6919 = YES;
     sSerialActiveStepKey6919 = nil;
+    sSerialNextStepKey6932 = nil; // v6.9.33: 重置时一并清「下一步骤」键，防异常收尾残留脏值
     sSerialStepRefreshRounds6919 = 0;
     sSerialIdleStreak6920 = 0;
     sSerialStepLogCount6920 = 0;
@@ -16331,7 +16332,19 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
     //   让链上的金豆步骤一直等锁（真机 13:33 农场已在跑、实时条仍显示「芭芭农场 · 等金豆夺宝 81s」）；
     //   下一步农场派发时会自己调 queryFarmTaskListWithForce:YES（含主列表/抽抽乐/签到全套刷新），不会漏。
     //   若农场已排在金豆之前或未入链（下一步不是农场），照常联动刷新，避免漏掉金豆攒豆解锁的抽抽乐档位。
-    if (sSerialRoutineRunning && [sSerialNextStepKey6932 isEqualToString:@"farm"]) return;
+    // v6.9.33: 判据补「农场已是当前步骤」——finishGoldenBeanRoundAndSyncOrchard 存在晚到回调，
+    //   若金豆收尾晚于链推进到农场步骤，sSerialNextStepKey6932 已变成下一步（如 village），只看 next 会漏挡而再次抢跑占锁。
+    BOOL afFarmNextOrActive6933 = ([sSerialNextStepKey6932 isEqualToString:@"farm"] ||
+                                   [sSerialActiveStepKey6919 isEqualToString:@"farm"]);
+    if (sSerialRoutineRunning && afFarmNextOrActive6933) {
+        // 主列表/抽抽乐列表交由农场步骤自己拉；这里仅保留金豆产豆后那一次强制抽奖检查（直接走 bridge，不占共享队列锁）
+        if (sGbEarnedAnyBeans) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [self runFarmOrchardDrawCheckForce:YES];
+            });
+        }
+        return;
+    }
     PSDJsBridge *bridge = self.jsBridge ?: self.farmBridge;
     if (!bridge) return;
     // 联动闭环：产豆后自动刷新抽抽乐任务列表（攒 3000/8000/2.5万/3.5万 支金豆档位）与主农场列表（去金豆夺宝攒3000豆），4.5 秒后触发自动抽奖
@@ -18646,6 +18659,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialRoutineRunning = NO;
                 sSerialRoutineSilentScout = NO;
                 sVitalityRefreshPending = NO;
+                sSerialActiveStepKey6919 = nil;
+                sSerialNextStepKey6932 = nil; // v6.9.33: 超时兜底终止同步清活跃/下一步骤键
                 sSerialRoutineRunToken++;
             }
             if (sSerialRoutineRunning) {
@@ -18960,6 +18975,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
             if (!steps.count) {
                 sSerialRoutineRunning = NO;
                 sSerialRoutineSilentScout = NO;
+                sSerialActiveStepKey6919 = nil;
+                sSerialNextStepKey6932 = nil; // v6.9.33: 无可跑步骤同步清活跃/下一步骤键
                 afClearResumeState6926(); // v6.9.26 ③: 无可跑步骤，清断点
                 return;
             }
@@ -18977,6 +18994,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (myRunToken == sSerialRoutineRunToken) {
                         sSerialRoutineRunning = NO;
                         sSerialRoutineSilentScout = NO;
+                        sSerialActiveStepKey6919 = nil;
+                        sSerialNextStepKey6932 = nil; // v6.9.33: 门禁退出同步清活跃/下一步骤键
                     }
                     runStepAtIndex = nil;
                     return;
@@ -19006,6 +19025,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     clearStaleQueue6916();
                     sSerialStepGateOpen6919 = YES;
                     sSerialActiveStepKey6919 = nil;
+                    sSerialNextStepKey6932 = nil; // v6.9.33: 异常收口同步清下一步骤键
                     [strongSelf recordStage:@"日常任务：本轮串行链已达 25 分钟总时长上限，提前收口（15 分钟后静默补漏未跑模块）"];
                     runStepAtIndex(steps.count);
                     return;
@@ -23426,7 +23446,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.32"
+#define AF_PLUGIN_VERSION @"6.9.33"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
