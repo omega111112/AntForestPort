@@ -870,6 +870,23 @@ static void afBackfillRoutineModuleDoneFromLogs(void) {
 //   覆盖全部 15 项（原仅 donePhrases 含「当前有效」的模块，漏掉保护地/领奖励/物种）；
 //   只清 #full、不动 #autoDone，保证调度跳过行为零回归；仅当存在真终态日志支撑时才保留 #full。
 //   按 UID+日期隔离仅执行一次，纯展示记账、零发包、零风控/入账改动。
+// v6.9.38: 跳过版汇总的「真完成」补标——与 v6.9.21 的纯文本反推不同，此函数由调用方在
+//   拿到任务列表上下文后确认「未完成项里没有任何失败项（只剩手动交互/条件不满足）」才调用；
+//   同时写 #fullVerified6938 标记，防止 afReconcileSkippedFull660 把这份有依据的 ✓ 误清掉。
+//   纯看板记账，零发包、不改任何调度/风控/入账判据。
+static void afMarkModuleFullVerified6938(NSString *kw) {
+    if (!kw.length) return;
+    NSString *day = getCurrentDateString();
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = afDailyDoneKey6518(day);
+    NSMutableDictionary *marks = [[d dictionaryForKey:key] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSString *fk = [kw stringByAppendingString:@"#full"];
+    NSString *vk = [kw stringByAppendingString:@"#fullVerified6938"];
+    if ([marks[fk] boolValue] && [marks[vk] boolValue]) return;
+    marks[fk] = @(YES);
+    marks[vk] = @(YES);
+    [d setObject:marks forKey:key];
+}
 static void afReconcileSkippedFull660(NSString *day) {
     if (!day.length) return;
     NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
@@ -893,6 +910,8 @@ static void afReconcileSkippedFull660(NSString *day) {
     for (NSString *kw in afDailyDoneKeywords6518()) {
         NSString *fk = [kw stringByAppendingString:@"#full"];
         if (![marks[fk] boolValue]) continue;
+        // v6.9.38: 调用方已按任务列表确认「剩余全是手动/不可自动、无失败项」的 ✓，不再纠偏清除
+        if ([marks[[kw stringByAppendingString:@"#fullVerified6938"]] boolValue]) continue;
         BOOL hasCleanFull = NO, hasSkippedSummary = NO;
         for (NSString *body in dayBodies) {
             if (![body containsString:kw]) continue;
@@ -3842,6 +3861,8 @@ static NSInteger sSerialIdleStreak6920 = 0;
 static NSInteger sSerialStepLogCount6920 = 0;
 static BOOL sSerialStepFinalLogHit6920 = NO;
 static NSInteger sSerialStepsWithoutLog6920 = 0;
+// v6.9.38: 未留动作日志的步骤名（收尾直接列出具体模块名，不再只报数字让人猜）
+static NSMutableArray<NSString *> *sSerialNoLogStepNames6938 = nil;
 static NSInteger sSerialStepOrder6920 = 0;
 // v6.9.36: 零动作观察窗 + 未确认连续计数 + 快速补漏（真机 12-31 14:39 后台 WebView 挂起、回包全丢，
 //   领奖励/森林寻宝/绿洲乐园/阶梯大奖/物种 5 步各 5 秒被旧判据「0 条日志＝已完成」放行假完成，整轮提前收尾）
@@ -4036,6 +4057,7 @@ static void afResetSerialGateState6920(void) {
     sSerialStepLogCount6920 = 0;
     sSerialStepFinalLogHit6920 = NO;
     sSerialStepsWithoutLog6920 = 0;
+    sSerialNoLogStepNames6938 = nil;
     sSerialStepOrder6920 = 0;
     sSerialStepDispatchedAt6936 = 0;
     sSerialStepNoActionLogged6936 = NO;
@@ -8523,6 +8545,10 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                 scenePrefix = @"森林寻宝";
             } else if (isAcc || [taskType hasPrefix:@"acc_task_energy_"]) {
                 scenePrefix = @"阶梯大奖";
+            } else if (isDodoScene) {
+                // v6.9.38: 物种场景没有独立分支时落到默认值「领奖励」，物种限时浏览任务在日志里
+                //   全部冒充「领奖励：正在执行…」，让用户误以为领奖励反复重跑；补齐正确前缀。
+                scenePrefix = @"神奇物种";
             }
             
             sHasPerformedWorkInCurrentVitalityRound = YES;
@@ -10128,6 +10154,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         NSInteger leyuanSkippedCount = 0;
         NSInteger sceneTotalCount = 0;
         NSInteger sceneDoneCount = 0;
+        // v6.9.38: 收集「其余 N 项需手动交互已跳过」具体是哪几项（最多记 16 个，日志展示前 3 个），
+        //   同时统计其中命中失败列表的项数：失败项=本可自动但没做成，此时看板不得打 ✓。
+        NSMutableArray<NSString *> *unfinishedTitles6938 = [NSMutableArray array];
+        NSInteger failedRemain6938 = 0;
         // v6.5.51: 按每个任务自身 sceneCode 分别累计模块进度(done/total)，一次回包可同时刷新多个模块，
         //   避免全部归到 respSceneCode 单个模块、以及农场被 sceneTotalCount 排除导致永不显示进度。纯展示记账。
         NSMutableDictionary<NSString *, NSNumber *> *moduleTotal6551 = [NSMutableDictionary dictionary];
@@ -10291,6 +10321,16 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     leyuanDoneCount++;
                 }
                 continue;
+            }
+            // v6.9.38: 未完成项登记（口径与 sceneTotalCount/sceneDoneCount 一致：排除 acc/parent/农场）
+            if (!isAccOrParentStat && !isFarmIgnoredScene) {
+                if (unfinishedTitles6938.count < 16) {
+                    NSString *dispName6938 = taskTitle.length ? taskTitle : taskType;
+                    if (dispName6938.length) [unfinishedTitles6938 addObject:dispName6938];
+                }
+                @synchronized(self) {
+                    if ([gDailyFailedTasks containsObject:taskKey]) failedRemain6938++;
+                }
             }
             
             // 如果存在待领奖且之前在失败列表中，仅在重试未超限时给予机会，绝不无限制抹除重试计数
@@ -10784,6 +10824,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 planningPrefix = @"森林寻宝";
             } else if ([targetScene containsString:@"LEYUAN"]) {
                 planningPrefix = @"绿洲乐园";
+            } else if ([targetScene containsString:@"ANTDODO"] || [targetScene containsString:@"DODO"]) {
+                // v6.9.38: 物种场景规划日志此前固定写「领奖励与森林寻宝」，与物种限时任务串台
+                planningPrefix = @"神奇物种";
             }
             [self recordStage:[NSString stringWithFormat:@"%@：规划 %lu 项待完成与领奖操作", planningPrefix, (unsigned long)totalQueuedCount]];
             [self executeNextVitalityTask];
@@ -10802,6 +10845,12 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             NSInteger sceneTotal6926 = sceneTotalCount;
             NSInteger sceneDone6926 = sceneDoneCount;
             NSString *sceneCode6926 = [respSceneCode copy];
+            // v6.9.38: 未完成名单预览（最多 3 个）+ 「剩余全是手动/不可自动、无失败项」判定快照
+            NSMutableArray<NSString *> *skipPreview6938 = [NSMutableArray array];
+            for (NSUInteger pi = 0; pi < unfinishedTitles6938.count && skipPreview6938.count < 3; pi++) {
+                [skipPreview6938 addObject:unfinishedTitles6938[pi]];
+            }
+            BOOL autoFullOK6938 = (failedRemain6938 == 0 && sceneDoneCount > 0);
             __weak typeof(self) weakSelf6926 = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (sPlanAnnounceSeq6926 != seq6926) return; // 1.5 秒内又收到新待办并规划，撤销过期的「已全部完成」
@@ -10842,12 +10891,27 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     } else if ([sceneCode6926 containsString:@"LEYUAN"]) {
                         modPrefix = @"绿洲乐园"; taskLabel = @"乐园"; logKey = @"LEYUAN";
                     }
+                    // v6.9.38: 跳过版汇总的「真完成」判定——本次列表里未完成项全部不是失败项
+                    //   （只剩手动交互/条件不满足），才给看板置 ✓；有失败项仍保持「部分 a/b」。
+                    if (autoFullOK6938) {
+                        NSString *fullKw6938 = nil;
+                        if ([modPrefix isEqualToString:@"领奖励"]) fullKw6938 = @"领奖励";
+                        else if ([modPrefix isEqualToString:@"AI摸鱼"]) fullKw6938 = @"摸鱼";
+                        else if ([modPrefix isEqualToString:@"神奇海洋"]) fullKw6938 = @"海洋";
+                        else if ([modPrefix isEqualToString:@"神奇物种"]) fullKw6938 = @"物种";
+                        else if ([modPrefix isEqualToString:@"新版保护地"]) fullKw6938 = @"保护地";
+                        if (fullKw6938.length) afMarkModuleFullVerified6938(fullKw6938);
+                    }
                     NSTimeInterval lastT = [sLastSceneSummaryLogAt[logKey] doubleValue];
                     if (!sSerialRoutineSilentScout && nowSum - lastT >= 60.0) {
                         sLastSceneSummaryLogAt[logKey] = @(nowSum);
                         NSInteger skippedCnt = MAX((NSInteger)0, sceneTotal6926 - sceneDone6926);
                         if (skippedCnt > 0) {
-                            [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项，其余 %ld 项需手动交互已跳过）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926, (long)skippedCnt]];
+                            NSString *hint6938 = @"";
+                            if (skipPreview6938.count > 0) {
+                                hint6938 = [NSString stringWithFormat:@"，如：%@%@", [skipPreview6938 componentsJoinedByString:@"、"], (skippedCnt > (NSInteger)skipPreview6938.count ? @" 等" : @"")];
+                            }
+                            [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项，其余 %ld 项需手动交互已跳过%@）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926, (long)skippedCnt, hint6938]];
                         } else {
                             [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926]];
                         }
@@ -19332,13 +19396,25 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         if (sSerialStepOrder6920 > 0) {
                             if (sSerialLastCountedStepIdx6936 != (NSInteger)(steps.count - 1)) {
                                 sSerialLastCountedStepIdx6936 = (NSInteger)(steps.count - 1);
-                                if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                                if (sSerialStepLogCount6920 == 0) {
+                                    sSerialStepsWithoutLog6920++;
+                                    NSString *lastNoLogName6938 = (steps.count > 0) ? afSerialStepDisplayName6929(stepKeys, (NSUInteger)(steps.count - 1)) : @"";
+                                    if (lastNoLogName6938.length) {
+                                        if (!sSerialNoLogStepNames6938) sSerialNoLogStepNames6938 = [NSMutableArray array];
+                                        [sSerialNoLogStepNames6938 addObject:lastNoLogName6938];
+                                    }
+                                }
                             }
-                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志（条件不满足、今日已做过或回调未写），完成信号看门狗 %ld 次（仅告警/安全收口，不并发强推）",
-                                                     (long)sSerialStepOrder6920, (long)sSerialStepsWithoutLog6920, (long)sSerialGateForced6920]];
+                            NSString *noLogDetail6938 = @"";
+                            if (sSerialStepsWithoutLog6920 > 0 && sSerialNoLogStepNames6938.count > 0) {
+                                noLogDetail6938 = [NSString stringWithFormat:@"（%@）", [sSerialNoLogStepNames6938 componentsJoinedByString:@"、"]];
+                            }
+                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 顺序标记收尾：%ld 步已派发，%ld 步未留动作日志%@（条件不满足、今日已做过或回调未写），完成信号看门狗 %ld 次（仅告警/安全收口，不并发强推）",
+                                                     (long)sSerialStepOrder6920, (long)sSerialStepsWithoutLog6920, noLogDetail6938, (long)sSerialGateForced6920]];
                         }
                         sSerialStepOrder6920 = 0;
                         sSerialStepsWithoutLog6920 = 0;
+                        sSerialNoLogStepNames6938 = nil;
                         sSerialGateForced6920 = 0;
                         sSerialStepLogCount6920 = 0;
                         sSerialStepFinalLogHit6920 = NO;
@@ -19458,7 +19534,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.36: 累计「未留动作日志」步数——逐步统计（旧版只在链尾看最后一步，永远只能记 0 或 1 步）
                 if (idx > 0 && sSerialLastCountedStepIdx6936 != (NSInteger)(idx - 1)) {
                     sSerialLastCountedStepIdx6936 = (NSInteger)(idx - 1);
-                    if (sSerialStepLogCount6920 == 0) sSerialStepsWithoutLog6920++;
+                    if (sSerialStepLogCount6920 == 0) {
+                        sSerialStepsWithoutLog6920++;
+                        NSString *prevNoLogName6938 = afSerialStepDisplayName6929(stepKeys, idx - 1);
+                        if (prevNoLogName6938.length) {
+                            if (!sSerialNoLogStepNames6938) sSerialNoLogStepNames6938 = [NSMutableArray array];
+                            [sSerialNoLogStepNames6938 addObject:prevNoLogName6938];
+                        }
+                    }
                 }
                 sSerialStepOrder6920++;
                 NSString *stepName5656 = afSerialStepDisplayName6929(stepKeys, idx);
@@ -23677,7 +23760,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.37"
+#define AF_PLUGIN_VERSION @"6.9.38"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
