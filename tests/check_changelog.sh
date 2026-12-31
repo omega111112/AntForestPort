@@ -7,7 +7,7 @@ workflow="$root/.github/workflows/build.yml"
 
 echo "[1/3] Checking the in-app changelog lists v3.4.0 and merged upstream v3.3.2 features..."
 grep -Fq '#define AF_BRAND_NAME   @"ZL专属版"' "$entry_file"
-grep -Fq '#define AF_VERSION_TAG  @"v6.9.27"' "$entry_file"
+grep -Fq '#define AF_VERSION_TAG  @"v6.9.28"' "$entry_file"
 grep -Fq '【庄园V781回包特征兜底路由+全链诊断日志】v6.8.1' "$entry_file"
 grep -Fq '【庄园V781完整扩展链：首页兜底+回包逐级推进+集市/限定/AI厨房做任务领奖】v6.8.0' "$entry_file"
 grep -Fq '【补漏只补残留+末次确认轻量化】v6.7.0' "$entry_file"

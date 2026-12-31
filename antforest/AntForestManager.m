@@ -18886,7 +18886,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
             __block BOOL anyStepTimedOut = NO;
             __weak typeof(self) weakSelf = self;
             runStepAtIndex = ^(NSUInteger idx) {
-                void (^keepStepAlive)(NSUInteger) = runStepAtIndex;
+                __attribute__((objc_precise_lifetime)) void (^keepStepAlive)(NSUInteger) = runStepAtIndex;
                 (void)keepStepAlive;
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf || myRunToken != sSerialRoutineRunToken || ![strongSelf afAutomationBaseGateOpen] || isForestFriendRestricted()) { // v6.5.8 P1: 三件套门禁单一出口
@@ -19158,6 +19158,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
             __block NSUInteger startIdle6920 = 0;
             __block void (^startChain6920)(void) = nil;
             startChain6920 = ^{
+                // v6.9.28: 自引用 block 执行期间强持有自身（精确生命周期），
+                //   否则下面 startChain6920 = nil 会把正在执行的 block 释放掉，后续再读捕获的 stepKeys 即悬垂崩溃
+                __attribute__((objc_precise_lifetime)) void (^selfHold6928)(void) = startChain6920;
+                (void)selfHold6928;
                 if (myRunToken != sSerialRoutineRunToken) { startChain6920 = nil; return; }
                 BOOL busy6920 = vitalityTaskRunning || sVitalityRefreshPending || sManorDrawRunning || sGbRunning;
                 if (busy6920 && startIdle6920 < 60) {
@@ -23315,7 +23319,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.27"
+#define AF_PLUGIN_VERSION @"6.9.28"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
@@ -23624,7 +23628,7 @@ static NSDictionary *afParseReleaseInfo684(NSData *data, NSURLResponse *response
     __block NSUInteger idx6919 = 0;
     __block void (^step6919)(void) = nil;
     step6919 = ^{
-        void (^keepAlive6919)(void) = step6919;
+        __attribute__((objc_precise_lifetime)) void (^keepAlive6919)(void) = step6919;
         (void)keepAlive6919;
         __strong typeof(weakSelf6919) strongSelf6919 = weakSelf6919;
         if (!strongSelf6919) { sSerialDrainingManualActions6919 = NO; return; }
