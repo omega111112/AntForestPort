@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.33"
+#define AF_VERSION_TAG  @"v6.9.34"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -1795,11 +1795,26 @@ static NSString *afSportsNewDetail691(NSDictionary *jo) {
 //   拿到 fin:1 / stop:1 立即收尾。零发包参数/成功判据/门禁/去重/风控/入账改动。
 static void afSportsNewReadProgress691(id webView, SEL evalSel, NSString *mid, BOOL manual) {
     if (!webView || ![webView respondsToSelector:evalSel]) return;
+    // v6.9.34: 同一 mid 只允许一个回读器在跑，避免轮询叠加重复记日志
+    static NSMutableSet<NSString *> *sSportsPollingMids6934 = nil;
+    static dispatch_once_t oncePoll6934;
+    dispatch_once(&oncePoll6934, ^{ sSportsPollingMids6934 = [NSMutableSet set]; });
+    @synchronized(sSportsPollingMids6934) {
+        if (mid.length && [sSportsPollingMids6934 containsObject:mid]) return;
+        if (mid.length) [sSportsPollingMids6934 addObject:mid];
+    }
     __weak id weakWV = webView;
     NSString *readJsFmt = @"(function(){try{return localStorage.getItem('__afextActions_%@')||window.__afextActions_%@||'NONE';}catch(e){return 'ERR';}})()";
     __block NSInteger lastAct = -1, lastQ = -1, stagnant = 0, round = 0;
-    __block void (^ __weak weakTick)(void) = nil;
+    __block BOOL finished6934 = NO;
+    __block void (^tick691)(void) = nil; // v6.9.34: 强自引用（结束置 nil 断开），修复 v6.9.11 用 __weak 导致第一轮后 weakTick 变 nil、轮询断链、永久无回包日志
     void (^finish691)(NSDictionary *jo) = ^(NSDictionary *jo) {
+        if (finished6934) return;
+        finished6934 = YES;
+        tick691 = nil; // 断开自引用
+        @synchronized(sSportsPollingMids6934) {
+            if (mid.length) [sSportsPollingMids6934 removeObject:mid];
+        }
         NSString *memo = @""; NSString *got = @""; NSInteger claim = 0; BOOL stopped = NO, finished = NO;
         if ([jo isKindOfClass:NSDictionary.class]) {
             claim = [jo[@"claim"] integerValue];
@@ -1821,12 +1836,20 @@ static void afSportsNewReadProgress691(id webView, SEL evalSel, NSString *mid, B
             manual ? @"手动·" : @"", label691 ?: [NSString stringWithFormat:@"运动商家·%@", mid],
             (long)claim, label691 ? afSportsNewDetail691(jo) : detail, tail691]];
     };
-    void (^tick691)(void) = ^{
+    tick691 = ^{
+        // v6.9.28 同款：自引用 block 执行期间精确保活，防中途自释
+        __attribute__((objc_precise_lifetime)) void (^selfHold6934)(void) = tick691;
+        (void)selfHold6934;
         id wv = weakWV;
-        if (!wv || ![wv respondsToSelector:evalSel]) return;
+        if (!wv || ![wv respondsToSelector:evalSel]) {
+            // v6.9.34: 页面切换/WebView 释放导致回读中断，按「未跑完」收口（写短冷却+留日志），不再静默消失
+            finish691(nil);
+            return;
+        }
         NSString *readJs = [NSString stringWithFormat:readJsFmt, mid, mid];
         @try {
             ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, readJs, ^(id result, NSError *error) {
+                if (finished6934) return;
                 NSString *raw = (error || !result) ? @"NONE" : [NSString stringWithFormat:@"%@", result];
                 NSDictionary *jo = nil;
                 if ([raw hasPrefix:@"{"]) jo = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
@@ -1849,12 +1872,16 @@ static void afSportsNewReadProgress691(id webView, SEL evalSel, NSString *mid, B
                 }
                 round++;
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    if (weakTick) weakTick();
+                    void (^nextTick6934)(void) = tick691; // v6.9.34: 强持有再调，杜绝弱引用变 nil 断链
+                    if (nextTick6934) nextTick6934();
                 });
             });
         } @catch (NSException *e) {}
     };
-    weakTick = tick691;
+    // v6.9.34: 绝对兜底——evaluateJavaScript 回调永不到时也按「未跑完」收口并释放自引用
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(310.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!finished6934) finish691(nil);
+    });
     tick691();
 }
 static void afRunSportsBundle630(void) {
@@ -1890,12 +1917,14 @@ static void afRunSportsBundle630(void) {
             if (!wv || ![wv respondsToSelector:evalSel]) return;
             NSString *js = AFDonateScript61(mid, uid, app);
             if (!js.length) return;
-            @try {
-                ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, js, nil);
-            } @catch (NSException *e) {}
+            // v6.9.34: 先清上一轮进度残留，再注入脚本；旧顺序「先注入后清」会把脚本刚写的 run:1 快照也清掉，
+            //   首轮回读恒为 NONE，空转一轮还多耗 15 秒（脚本快速 done() 时更会把 fin:1 一起清掉）
             @try {
                 NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
                 ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, clr, nil);
+            } @catch (NSException *e) {}
+            @try {
+                ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(wv, evalSel, js, nil);
             } @catch (NSException *e) {}
             // v6.9.11: 弹性回读单一出口（按 tq 动态算窗口、act/q 增长即续等），替代旧固定 14/40/75s 一刀切。
             afSportsNewReadProgress691(wv, evalSel, mid, NO);
@@ -1917,12 +1946,13 @@ static void afRunSportsNewModule690Force(NSString *mid) {
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
     NSString *js = AFDonateScript61(mid, uid, @"sportshealth");
     if (!js.length) return;
-    @try {
-        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
-    } @catch (NSException *e) {}
+    // v6.9.34: 先清残留再注入（同自动路径，防把脚本刚写的快照清掉）
     @try {
         NSString *clr = [NSString stringWithFormat:@"(function(){try{localStorage.removeItem('__afextActions_%@');delete window.__afextActions_%@;}catch(e){}})()", mid, mid];
         ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, clr, nil);
+    } @catch (NSException *e) {}
+    @try {
+        ((void (*)(id, SEL, NSString *, void (^)(id, NSError *)))objc_msgSend)(webView, evalSel, js, nil);
     } @catch (NSException *e) {}
     // v6.9.11: 与自动调度共用弹性回读单一出口，删掉固定 14/40/75s 窗口。
     afSportsNewReadProgress691(webView, evalSel, mid, YES);
@@ -5339,6 +5369,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【运动/商家回读断链修复+日志降噪】v6.9.34：①真机 12-31 13:31:10 / 13:35:50 / 13:54:50 三次只有「运动/商家+运动路线/步数复活 · 已串行注入自闭环脚本」，之后再无任何「领奖N」结果日志，模块既不写完成标记也不记补跑冷却，5 分钟定时器反复重新注入。根因 v6.9.11 把两处固定回读合并成弹性轮询时，轮询 block 只由 __weak weakTick 引用，函数返回后局部强引用释放，第一轮回读后 weakTick 变 nil，15 秒后的续调直接落空——永久断链、静默无日志；叠加「先注入再清残留」的旧顺序会把脚本刚写的 run:1/fin:1 快照一并清掉，首轮回读恒为 NONE。现 ①改为 __block 强自引用 + 精确生命周期保活 + 收尾置 nil 断环，另加同 mid 防重与 310 秒绝对兜底；WebView 切走/释放时不再静默 return，而是按「未跑完」收口写日志（连续未跑完自动升 3 分钟→20 分钟补跑冷却）。②自动与手动两条注入路径都改为先清残留再注入。③日志降噪：面板与「复制日志」隐藏 8 类低价值过程日志（两类注入声明、Bridge 就绪、已跳过本人能量、步数模拟、后台循环已启动、单任务「需手动交互完成，已自动跳过」），调度判据/终态短语/每日完成标记/文件日志全部保留不动。④零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑改动。\n",
                 @"【让位收口复核加固（金豆晚到回调+异常终止清状态+抽抽乐不丢）】v6.9.33：对 v6.9.32 旁路让位逐条复核后补三处边角，全部零新增发包、不动调度/风控/入账判据。①金豆收尾让位判据补「农场已是当前步骤」：finishGoldenBeanRoundAndSyncOrchard 存在晚到回调，若在链已把农场步骤派发出去之后才回调，此时 sSerialNextStepKey6932 已变成下一步（如 village），原判据只看 next 会漏挡，联动又会发 orchardListTask+抽抽乐并把农场任务塞回共享队列占锁（退回 v6.9.32 修的那个现象）；现改为「下一步是 farm 或当前步骤已是 farm」都让位，晚到回调也挡得住。②让位分支保留金豆产豆后那一次强制抽奖检查：原来跳过整个联动时把 4.5 秒后的 runFarmOrchardDrawCheckForce 也一起丢了，而农场步骤里的抽抽乐自动抽只在 15 分钟节流窗外才排（4.8 秒），若回包未走 FARM_DRAW_TASK 分支可能延后抽奖；现在让位分支里单独延后 8 秒补一次强制抽奖检查（直走 bridge，不经共享队列、不占运行锁，30 秒自身的节流照旧）。③异常终止统一清活跃/下一步骤键：sSerialNextStepKey6932 此前只在正常链尾清空，25 分钟总时长收口、1500 秒看门狗重置、三件套门禁退出、无可跑步骤、afResetSerialGateState6920 重置（确认重跑/切号/熔断）都会留脏值；现这些终止路径统一清 sSerialActiveStepKey6919 与 sSerialNextStepKey6932，杜绝下一轮误让位。④零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑/薛版实时文案格式改动。\n",
                 @"【串行链运行中旁路一律让位（修链还在等金豆、农场已被抢先跑）】v6.9.32：①真机 12-31 13:32:43 派发 4/12「金豆夺宝」，13:33:10 起日志已在跑芭芭农场（探测到 10 个任务、规划/领取），13:33:35 导出时实时条仍是「日常任务 芭芭农场 · 等金豆夺宝 81s」，两边对不上。根因两层：串行链的完成闸门要求「四把锁全空」才放行上一步，而金豆收尾 finishGoldenBeanRoundAndSyncOrchard 会自动联动刷新农场（2.2 秒后发 orchardListTask + 抽抽乐列表、4.5 秒后 runFarmOrchardDrawCheckForce），把农场任务塞进共享队列并占住 vitalityTaskRunning → 4/12 金豆步骤一直等锁，实时条一直显示「等金豆夺宝」；同时页面/系统事件旁路（任务内跨端跳转触发 viewDidAppear、bridge 首绑、切回前台 didBecomeActive、URL 钩子）也能在链运行中直接拉起别的模块。现统一让位：新增只读查询 afIsSerialRouteRunning6932；串行链运行中 ①checkAndTriggerPageActionsForUrl 直接让位不再旁路启动；②didBecomeActive 农场刷新加 !running；③registerBridge 首绑 4 处自动领奖改为只绑桥不领取；④PortEntry viewDidAppear/桥首绑共 17 处页面触发块加 guard（仅跳过自动化触发，bridge 绑定一律保留不受影响）；⑤金豆收尾联动改为按「链上下一步骤是否就是农场」精确让位（新增 sSerialNextStepKey6932）：下一步是农场则交给链派发，若农场已排在金豆之前或未入链则照常联动，不漏金豆攒豆解锁的抽抽乐档位。②让位后链按顺序派发农场并打「顺序标记 5/12 芭芭农场已派发」，实时条与日志一致，不再出现「链在等上一步、下一步模块却在跑」。③零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑/薛版实时文案格式改动。\n",
                 @"【首页浇水收紧为每日仅首次触发】v6.9.31：①真机 12-31 12:48/12:50/13:05/13:13/13:30 每次重新打开支付宝进森林首页都重复出现「浇水 · 蚂蚁森林自动浇水开始：2 位好友，66 g，每人补足至每日 3 次」→「周。ZL：今日已浇满 3 次，已跳过」→「自己：无效好友，已跳过」，实为每次都重新发包查好友主页凭据与浇水限额，发现已满再跳过。根因 首页自动浇水只靠进程内布尔 waterLaunchAttempted 去重，App 每次重开进程即重置，当天反复重进就反复触发。现按自然日持久化首触标记 launchWaterDate（账号作用域，走 afStatsScopedKey），当天已触发过则再次进首页直接静默跳过、零发包；若目标好友今日已全部浇满 3 次，仅当天首次进入打一条「今日目标好友已全部浇满 3 次，启动浇水跳过（每日仅首次触发，不再重复）」后跳过，同样不再发包；只有真正启动浇水后才写标记（未选好友/风控冷却跳过不写，下次仍可补做），跨天自动失效恢复首次触发。②零新增发包，零风控/门禁/分榜判据/今日入账口径/主题/广告跳过/自定义顺序/断点续跑改动。\n",
@@ -8108,12 +8139,37 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [self triggerRerunConfirm697:g.view];
 }
 
+// v6.9.34: 低价值过程日志只在内存里留底（文件日志/逻辑判定/终态短语完全不受影响），
+//   面板与「复制日志」不再展示，避免刷屏把顺序标记/领奖结果/异常这类关键信息淹没。
+static BOOL afIsQuietDisplayLog6934(NSString *raw) {
+    if (!raw.length) return NO;
+    static NSArray<NSString *> *quiet = nil;
+    static dispatch_once_t onceQ;
+    dispatch_once(&onceQ, ^{
+        quiet = @[
+            @"已串行注入自闭环脚本",          // 运动/商家、蚂蚁保障/芝麻会员 注入声明（结果另有「领奖N」日志）
+            @"已注入自闭环脚本（前端发包",      // 小鸡大厨增量式注入声明
+            @"森林首页 H5 Bridge 已就绪",      // 桥接就绪过程日志
+            @"首页 H5 Bridge 已就绪",
+            @"已跳过本人能量",                // 每次扫描都打
+            @"步数模拟 ·",                    // 每次步数注入都打
+            @"后台循环已启动",                // 启动声明
+            @"需手动交互完成，已自动跳过"       // 单任务级噪声，尾部已有「其余 N 项需手动交互已跳过」汇总
+        ];
+    });
+    for (NSString *q in quiet) {
+        if ([raw containsString:q]) return YES;
+    }
+    return NO;
+}
+
 - (void)rebuildFilteredEntries {
     NSArray *logs = ((AntForestManager *)[AntForestManager sharedInstance]).logRecord;
     NSMutableArray<NSArray *> *result = [NSMutableArray array];
     NSInteger total = (NSInteger)logs.count;
     for (NSInteger i = total - 1; i >= 0; i--) {
         NSString *raw = [logs[i] isKindOfClass:NSString.class] ? logs[i] : [logs[i] description];
+        if (afIsQuietDisplayLog6934(raw)) continue; // v6.9.34: 低价值过程日志不占面板
         if (self.selectedCategory != 0 && afLogCategoryForText(raw) != self.selectedCategory) {
             continue;
         }
@@ -8427,7 +8483,7 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     [manager checkAndResetTodayEnergyIfNeeded];
     NSArray *logs = manager.logRecord.reverseObjectEnumerator.allObjects;
     NSPredicate *predicate = [NSPredicate predicateWithBlock:^BOOL(NSString *log, __unused NSDictionary *bindings) {
-        return log.length > 0 && ![log containsString:@"[Diag]"] && ![log containsString:@"诊断 ·"];
+        return log.length > 0 && ![log containsString:@"[Diag]"] && ![log containsString:@"诊断 ·"] && !afIsQuietDisplayLog6934(log);
     }];
     NSArray *records = [logs filteredArrayUsingPredicate:predicate];
     NSString *rewardDesc = manager.enableAutoRewardTasks ? [NSString stringWithFormat:@"开（每日 %@）", manager.rewardTaskStartTime ?: @"07:00"] : @"关";
