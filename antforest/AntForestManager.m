@@ -3799,14 +3799,34 @@ static NSMutableDictionary<NSString *, NSNumber *> *sFarmRepeatClaimCounts6920 =
 static NSTimeInterval sSerialWaitTick6923 = 0;
 static BOOL sSerialWatchdogWarned6923 = NO;
 static NSInteger sSerialSafeRecoverCount6923 = 0;
+static NSInteger sSerialRecoverLogBaseline6925 = 0;
+// v6.9.25 ②: 看门狗回稳——大模块 240s、其余 150s 告警，硬上限告警 +90s（最多 330s）。
+//   v6.9.23 的 420s/600s 让单步最坏等 10 分钟，8 步全链需 40~70 分钟，后排模块长期轮不到；
+//   现单步最坏 3~5 分钟必放行一步，且安全收口仍须四把锁空 + 连续 2 次×1.5s 无新动作日志，不并发强推。
 static NSTimeInterval afSerialStepWatchdogSec6923(NSString *stepKey) {
     if ([stepKey isEqualToString:@"golden"] || [stepKey isEqualToString:@"farm"] ||
         [stepKey isEqualToString:@"oceanTasks"] || [stepKey isEqualToString:@"reward"] ||
-        [stepKey isEqualToString:@"manor"]) return 420.0;
-    return 240.0;
+        [stepKey isEqualToString:@"manor"]) return 240.0;
+    return 150.0;
 }
 static NSTimeInterval afSerialStepHardCap6923(NSString *stepKey) {
-    return afSerialStepWatchdogSec6923(stepKey) + 180.0;
+    return afSerialStepWatchdogSec6923(stepKey) + 90.0;
+}
+// v6.9.25 ①: 终态撤销只认当前模块场景前缀——共享 vitalityTaskQueue 下别的模块打「正在完成/领取/规划」
+//   不得撤销本模块终态命中，否则 v6.9.24 的撤销会与 v6.9.23 的严格终态叠加成死等。
+static NSArray<NSString *> *afSerialModuleLogPrefixes6925(NSString *stepKey) {
+    if ([stepKey isEqualToString:@"rain"]) return @[@"能量雨："];
+    if ([stepKey isEqualToString:@"mole"]) return @[@"打地鼠："];
+    if ([stepKey isEqualToString:@"manor"]) return @[@"蚂蚁庄园：", @"小鸡睡觉："];
+    if ([stepKey isEqualToString:@"golden"]) return @[@"金豆夺宝："];
+    if ([stepKey isEqualToString:@"farm"]) return @[@"芭芭农场："];
+    if ([stepKey isEqualToString:@"village"]) return @[@"蚂蚁新村 ·"];
+    if ([stepKey isEqualToString:@"reward"]) return @[@"领奖励：", @"领奖励与森林寻宝：", @"绿洲乐园：", @"森林寻宝："];
+    if ([stepKey isEqualToString:@"patrol"]) return @[@"新版保护地："];
+    if ([stepKey isEqualToString:@"oceanTasks"]) return @[@"神奇海洋："];
+    if ([stepKey isEqualToString:@"aifish"]) return @[@"AI摸鱼："];
+    if ([stepKey isEqualToString:@"dodo"]) return @[@"神奇物种："];
+    return @[];
 }
 // Ran 4.2.4「清单已确认 + 无未完成项才切站」口径：每步终态短语按真机实际文案列齐，
 // 仅用于串行闸门完成确认，不改 afDailyFullPhrases6543 / #full 看板判据，零风控放宽。
@@ -3834,13 +3854,17 @@ static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
 static void afRecordStageHook6920(NSString *cleanStage) {
     if (!sSerialRoutineRunning || !sSerialActiveStepKey6919.length || !cleanStage.length) return;
     sSerialStepLogCount6920++;
-    // v6.9.24 ③: 真机 12-31 00:49~00:51 海洋/领奖励终态短语在队列仍有任务时也会反复打出，
-    //   若终态命中后同一步骤又出现新规划或新动作日志，说明终态早打、队列仍在推进，撤销终态命中，
-    //   继续等待直到连续 2 次×1.5s 四把锁全空且无后续动作，杜绝 v6.9.23 提前开闸并发。
+    // v6.9.24 ③ + v6.9.25 ①: 终态短语在队列仍有任务时也会反复打出，若终态命中后同一步骤
+    //   又出现本模块的新规划或新动作日志，说明终态早打、队列仍在推进，撤销终态命中；
+    //   v6.9.25 限定只认当前模块场景前缀，共享队列里别的模块日志不再误撤销本模块完成信号。
     if (sSerialStepFinalLogHit6920 &&
         ([cleanStage containsString:@"：规划 "] || [cleanStage containsString:@"：正在完成"] ||
          [cleanStage containsString:@"：正在领取"] || [cleanStage containsString:@"：正在执行"])) {
-        sSerialStepFinalLogHit6920 = NO;
+        BOOL afOwnModuleLog6925 = NO;
+        for (NSString *pfx6925 in afSerialModuleLogPrefixes6925(sSerialActiveStepKey6919)) {
+            if ([cleanStage hasPrefix:pfx6925]) { afOwnModuleLog6925 = YES; break; }
+        }
+        if (afOwnModuleLog6925) sSerialStepFinalLogHit6920 = NO;
     }
     if (!sSerialStepFinalLogHit6920 && afStepFinalPhraseHit6920(sSerialActiveStepKey6919, cleanStage)) {
         sSerialStepFinalLogHit6920 = YES;
@@ -3860,6 +3884,7 @@ static void afResetSerialGateState6920(void) {
     sSerialWaitTick6923 = 0;
     sSerialWatchdogWarned6923 = NO;
     sSerialSafeRecoverCount6923 = 0;
+    sSerialRecoverLogBaseline6925 = 0;
     sSerialOrderDirty6919 = NO;
     sSerialDrainingManualActions6919 = NO;
     [sSerialQueuedManualActions6919 removeAllObjects];
@@ -15830,6 +15855,8 @@ static BOOL afIsOrchardRpcOk(NSDictionary *resData, NSDictionary *dict) {
 
 static NSString *sGbDay = nil;
 static NSMutableSet<NSString *> *sGbDoneFlags = nil;
+// v6.9.25 ③: 金豆 tp_jump/game_link 跨端跳转与小游戏入口当日规划判重键（taskId|归一化标题）
+static NSMutableSet<NSString *> *sGbJumpPlannedKeys6925 = nil;
 static BOOL sGbRunning = NO;
 static NSTimeInterval sGbLastRunAt = 0;
 static NSTimeInterval sGbPendingIndexAt = 0;
@@ -15952,11 +15979,24 @@ static void afGbEnsureDayState(void) {
     if (![sGbDay isEqualToString:today]) {
         sGbDay = [today copy];
         sGbDoneFlags = [NSMutableSet set];
+        sGbJumpPlannedKeys6925 = [NSMutableSet set];
         sGbMinerRefillCountToday = 0;
     }
     if (!sGbDoneFlags) sGbDoneFlags = [NSMutableSet set];
+    if (!sGbJumpPlannedKeys6925) sGbJumpPlannedKeys6925 = [NSMutableSet set];
     if (!sGbTaskQueue) sGbTaskQueue = [NSMutableArray array];
     if (!sGbMinerUsedIds) sGbMinerUsedIds = [NSMutableSet set];
+}
+
+// v6.9.25 ①: 模块级收尾证据——金豆夺宝终态短语「当前有效支金豆任务已全部完成」只在
+//   parsed.count==0 && !isRefreshOnly 分支打出，而收尾补查首页设置 isRefreshOnly=YES 直接 return，
+//   严格串行链内此终态几乎永不出现。改为认金豆自身运行锁与任务队列真实收尾（或 180s 看门狗释放），
+//   其余模块继续由终态短语 / 链内 2 轮刷新上限判定，零新增发包、零风控放宽。
+static BOOL afSerialModuleSettled6925(NSString *stepKey) {
+    if ([stepKey isEqualToString:@"golden"]) {
+        return !sGbRunning && !sGbTaskQueueRunning && sGbTaskQueue.count == 0;
+    }
+    return NO;
 }
 
 static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString *title, NSString *desc) {
@@ -17076,11 +17116,20 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     NSString *tryFlag = [NSString stringWithFormat:@"task_%@_%ld", taskId, (long)rTimes];
                     if ([sGbDoneFlags containsObject:tryFlag]) continue;
                     
+                    // v6.9.25 ③: 跨端跳转/小游戏入口按 taskId+归一化标题当日判重——
+                    //   tryFlag 含 rightsTimes，服务端每次尝试后 rTimes 递增即绕过，令 10:15:46 与
+                    //   10:20:49 规划出同样的 7 项并重跑；这两类入口无分阶段领奖语义，只挡重复规划，
+                    //   finish_claim 真多阶段分支完全不动，跨天由 afGbEnsureDayState 清零。
+                    NSString *gbJumpKey6925 = [NSString stringWithFormat:@"%@|%@", taskId, afNormalizedDedupTitle6920(title)];
                     if (isTpJump) {
+                        if ([sGbJumpPlannedKeys6925 containsObject:gbJumpKey6925]) continue;
+                        [sGbJumpPlannedKeys6925 addObject:gbJumpKey6925];
                         [sGbDoneFlags addObject:tryFlag];
-                        [parsed addObject:@{@"action": @"tp_jump", @"sceneCode": sceneCode, @"taskId": parsedTaskType, @"title": title, @"unit": unit, @"jumpUrl": targetUrl}];
+                        [parsed addObject:@{@"action": @"tp_jump", @"sceneCode": sceneCode, @"taskId": parsedTaskType, @"title": title, @"unit": unit, @"jumpUrl": targetUrl }];
                     } else if (isGameLink) {
                         if ([title containsString:@"农场上车车"] || [title containsString:@"金豆乐园"]) continue;
+                        if ([sGbJumpPlannedKeys6925 containsObject:gbJumpKey6925]) continue;
+                        [sGbJumpPlannedKeys6925 addObject:gbJumpKey6925];
                         [sGbDoneFlags addObject:tryFlag];
                         [parsed addObject:@{@"action": @"game_link", @"sceneCode": sceneCode, @"taskId": parsedTaskType, @"title": title, @"unit": unit, @"jumpUrl": targetUrl}];
                     } else if (isXlight || !isGameZh || !targetUrl.length) {
@@ -18691,6 +18740,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sVitalityRefreshPending = NO;
                     sManorDrawRunning = NO;
                     sGbRunning = NO;
+                    // v6.9.25 ①: 金豆任务队列一并清干净，安全收口后模块级收尾证据方能成立，杜绝残留队列污染下一轮
+                    if (sGbTaskQueue) [sGbTaskQueue removeAllObjects];
+                    sGbTaskQueueRunning = NO;
                 };
                 // v6.9.16 ③: 串行链自带 25 分钟总时长熔断——原先总看门狗只在 autoCollectBubblesWithRush 检查，
                 //   自动收取=关且后台循环=3600s 时最长 1 小时才救一次，保护地/新村被前序卡死轮不到派发。
@@ -18712,16 +18764,18 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 //   90s 强推降级为分级看门狗只告警不并发放行，超硬上限每轮最多 1 次安全收口。
                 NSString *prevKey6920 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
                 BOOL afLocksFree6920 = !vitalityTaskRunning && !sVitalityRefreshPending && !sManorDrawRunning && !sGbRunning;
+                BOOL afModuleSettled6925 = afSerialModuleSettled6925(prevKey6920);
                 BOOL afFinalSatisfied6920 = (sSerialStepLogCount6920 == 0 ||
                                              afSerialFinalPhrases6920(prevKey6920).count == 0 ||
-                                             sSerialStepFinalLogHit6920);
+                                             sSerialStepFinalLogHit6920 ||
+                                             afModuleSettled6925);
                 BOOL afRefreshCap6920 = (sSerialStepRefreshRounds6919 >= 2);
                 if (afLocksFree6920 && (afFinalSatisfied6920 || afRefreshCap6920)) {
-                    // 全链唯一开闸出口：完成信号到齐才开闸，杜绝绕过终态的第二条开闸路径
+                    // 全链唯一开闸出口：模块级完成信号到齐才开闸，杜绝绕过终态的第二条开闸路径
                     sSerialStepGateOpen6919 = YES;
                 }
                 BOOL afBusy6920 = !sSerialStepGateOpen6919 || !afLocksFree6920;
-                BOOL afNeedFinal6920 = !afFinalSatisfied6920 && !afRefreshCap6920;
+                BOOL afNeedFinal6920 = !afFinalSatisfied6920 && !afRefreshCap6920 && sSerialSafeRecoverCount6923 == 0;
                 NSTimeInterval nowW = [[NSDate date] timeIntervalSince1970];
                 // v6.9.23 ③: 后台挂起恢复自愈——挂起期间 dispatch_after 与等待计时冻结，
                 //   恢复瞬间若把挂起时长算成模块超时会连续强推多步；重置等待起点、补偿整轮起始时间、
@@ -18736,6 +18790,12 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [strongSelf recordStage:@"日常任务：检测到后台挂起恢复，已重置等待计时并按完成信号继续"];
                 }
                 sSerialWaitTick6923 = nowW;
+                // v6.9.25 ②: 安全收口后仍须「四把锁空 + 连续 2 次×1.5s 无新动作日志」；
+                //   若前序在途异步回包继续写动作日志，立刻重置空闲连击，绝不并发放行。
+                if (sSerialSafeRecoverCount6923 > 0 && sSerialStepLogCount6920 > sSerialRecoverLogBaseline6925) {
+                    sSerialRecoverLogBaseline6925 = sSerialStepLogCount6920;
+                    sSerialIdleStreak6920 = 0;
+                }
                 if (afBusy6920 || afNeedFinal6920 || sSerialIdleStreak6920 < 2) {
                     if (afBusy6920 || afNeedFinal6920) sSerialIdleStreak6920 = 0;
                     else sSerialIdleStreak6920++;
@@ -18765,21 +18825,22 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』等待完成信号已 %.0fs（仍在途），继续等待，不并发放行", prevName6923, warnAt6923]];
                     }
                     if (waitElapsed6923 >= hardCap6923 && sSerialSafeRecoverCount6923 < 1) {
-                        // 每轮至多 1 次安全收口：真卡死时清在途队列并登记遗留由补漏轮重捞，不连续强推
+                        // 每轮至多 1 次安全收口：真卡死时清在途队列并登记遗留由补漏轮重捞；
+                        // v6.9.25 ②: 收口后不直接放行，仍须连续 2 次×1.5s 四把锁空且无新动作日志
                         sSerialSafeRecoverCount6923++;
                         sSerialGateForced6920++;
                         anyStepTimedOut = YES;
                         sSerialRoutineWaitSince6916 = 0;
                         clearStaleQueue6916();
                         sSerialStepGateOpen6919 = YES;
-                        sSerialIdleStreak6920 = 2;
+                        sSerialRecoverLogBaseline6925 = sSerialStepLogCount6920;
+                        sSerialIdleStreak6920 = 0;
                         [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』超 %.0fs 硬上限仍未到完成信号，本轮安全收口清在途队列，遗留任务交补漏轮重捞", prevName6923, hardCap6923]];
-                    } else {
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                            if (runStepAtIndex) runStepAtIndex(idx);
-                        });
-                        return;
                     }
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (runStepAtIndex) runStepAtIndex(idx);
+                    });
+                    return;
                 }
                 sSerialIdleStreak6920 = 0;
                 if (idx >= steps.count) {
@@ -23070,7 +23131,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.24"
+#define AF_PLUGIN_VERSION @"6.9.25"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
