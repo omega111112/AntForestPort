@@ -3887,6 +3887,16 @@ static NSTimeInterval sSerialWaitTick6923 = 0;
 static BOOL sSerialWatchdogWarned6923 = NO;
 static NSInteger sSerialSafeRecoverCount6923 = 0;
 static NSInteger sSerialRecoverLogBaseline6925 = 0;
+// v6.9.35 ③④: 本轮总时长预算改为按步数动态给（不再固定 1500s 一刀切）；
+//   到点且还有未派发步骤时，收口当前步骤、保留剩余步骤，2 分钟后原地接续继续跑，不丢步骤。
+static NSInteger sSerialRoundStepCount6935 = 0;
+static NSTimeInterval sSerialRoundBudgetSec6935 = 1500.0;
+static NSInteger sSerialRoundExtCount6935 = 0;
+static NSTimeInterval afSerialBudgetForSteps6935(NSInteger steps) {
+    if (steps < 1) steps = 1;
+    NSTimeInterval b = 900.0 + (NSTimeInterval)steps * 150.0;
+    return b < 1500.0 ? 1500.0 : b;
+}
 // v6.9.25 ②: 看门狗回稳——大模块 240s、其余 150s 告警，硬上限告警 +90s（最多 330s）。
 //   v6.9.23 的 420s/600s 让单步最坏等 10 分钟，8 步全链需 40~70 分钟，后排模块长期轮不到；
 //   现单步最坏 3~5 分钟必放行一步，且安全收口仍须四把锁空 + 连续 2 次×1.5s 无新动作日志，不并发强推。
@@ -3993,6 +4003,9 @@ static void afResetSerialGateState6920(void) {
     sSerialDrainingManualActions6919 = NO;
     sManorDrawStepActive6929 = NO;
     sSerialLastStepLogAt6930 = 0;
+    sSerialRoundStepCount6935 = 0;
+    sSerialRoundBudgetSec6935 = 1500.0;
+    sSerialRoundExtCount6935 = 0;
     [sSerialQueuedManualActions6919 removeAllObjects];
 }
 // v6.9.20 ⑥: 跨模块同名奖励标题归一化——真机 18:47:31 AI摸鱼领「玩一玩森林解压王」、
@@ -4123,12 +4136,18 @@ static void afSaveResumeDispatched6926(NSString *day, NSInteger runMode, NSUInte
     NSString *planSig = [keys componentsJoinedByString:@","];
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
     NSMutableArray<NSString *> *dispatched = [NSMutableArray array];
+    NSMutableDictionary<NSString *, NSNumber *> *attempts = [NSMutableDictionary dictionary];
     NSDictionary *old = [ud dictionaryForKey:afResumeRoundStateKey6926()];
-    if ([old[@"day"] isEqualToString:day] && [old[@"planSig"] isEqualToString:planSig] && [old[@"dispatched"] isKindOfClass:NSArray.class]) {
-        [dispatched addObjectsFromArray:old[@"dispatched"]];
+    if ([old[@"day"] isEqualToString:day] && [old[@"planSig"] isEqualToString:planSig]) {
+        if ([old[@"dispatched"] isKindOfClass:NSArray.class]) [dispatched addObjectsFromArray:old[@"dispatched"]];
+        if ([old[@"attempts"] isKindOfClass:NSDictionary.class]) [attempts addEntriesFromDictionary:old[@"attempts"]];
     }
     if (![dispatched containsObject:stepId]) [dispatched addObject:stepId];
-    [ud setObject:@{@"day": day, @"planSig": planSig, @"dispatched": dispatched,
+    // v6.9.35 ⑤: 同一步跨重启反复被派发计数——同一步连续 3 次被派发还没越过（多为该模块反复崩溃/秒退），
+    //   续跑时跳过它让后续模块先跑，本步留给补漏轮（#full 残留）再试，杜绝整条链永远卡死在第 N 步
+    NSInteger att6935 = [attempts[stepId] integerValue] + 1;
+    attempts[stepId] = @(att6935);
+    [ud setObject:@{@"day": day, @"planSig": planSig, @"dispatched": dispatched, @"attempts": attempts,
                     @"at": @([[NSDate date] timeIntervalSince1970])} forKey:afResumeRoundStateKey6926()];
 }
 static void afClearResumeState6926(void) {
@@ -4143,9 +4162,15 @@ static NSUInteger afResumeIdxForCurrentPlan6926(NSString *day, NSArray<NSString 
     NSArray<NSString *> *dispatched = [st[@"dispatched"] isKindOfClass:NSArray.class] ? st[@"dispatched"] : nil;
     if (!dispatched.count) return 0;
     NSArray<NSString *> *ids = afSerialStepIds6926(keys);
+    NSDictionary *attempts6935 = [st[@"attempts"] isKindOfClass:NSDictionary.class] ? st[@"attempts"] : @{};
     for (NSInteger i = (NSInteger)dispatched.count - 1; i >= 0; i--) {
         NSUInteger hit = [ids indexOfObject:dispatched[(NSUInteger)i]];
-        if (hit != NSNotFound) return hit;
+        if (hit == NSNotFound) continue;
+        // v6.9.35 ⑤: 该步已连续派发 >=3 次仍未越过 → 跳过它（返回下一步），后续模块不再被拖死
+        if ([attempts6935[ids[hit]] integerValue] >= 3) {
+            return (hit + 1 < ids.count) ? (hit + 1) : ids.count;
+        }
+        return hit;
     }
     return 0;
 }
@@ -16332,11 +16357,11 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
     //   让链上的金豆步骤一直等锁（真机 13:33 农场已在跑、实时条仍显示「芭芭农场 · 等金豆夺宝 81s」）；
     //   下一步农场派发时会自己调 queryFarmTaskListWithForce:YES（含主列表/抽抽乐/签到全套刷新），不会漏。
     //   若农场已排在金豆之前或未入链（下一步不是农场），照常联动刷新，避免漏掉金豆攒豆解锁的抽抽乐档位。
-    // v6.9.33: 判据补「农场已是当前步骤」——finishGoldenBeanRoundAndSyncOrchard 存在晚到回调，
-    //   若金豆收尾晚于链推进到农场步骤，sSerialNextStepKey6932 已变成下一步（如 village），只看 next 会漏挡而再次抢跑占锁。
-    BOOL afFarmNextOrActive6933 = ([sSerialNextStepKey6932 isEqualToString:@"farm"] ||
-                                   [sSerialActiveStepKey6919 isEqualToString:@"farm"]);
-    if (sSerialRoutineRunning && afFarmNextOrActive6933) {
+    // v6.9.35 ①: 串行链运行期间一律让位，不再只看「下一步/当前步是否农场」——
+    //   真机 12-31 14:13 该轮链里根本没有农场（已被 #autoDone 跳过），金豆收尾联动照样把农场拉了起来，
+    //   农场任务占住共享队列锁 → 金豆等不到闸门 → 链停在第 4 步直到总上限，后面的摸鱼/保护地/物种全被丢。
+    //   农场步骤自己会拉主列表+抽抽乐+签到，链外（未运行）时联动照常生效，不会漏掉攒豆解锁的档位。
+    if (sSerialRoutineRunning) {
         // 主列表/抽抽乐列表交由农场步骤自己拉；这里仅保留金豆产豆后那一次强制抽奖检查（直接走 bridge，不占共享队列锁）
         if (sGbEarnedAnyBeans) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -18654,13 +18679,18 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sLastSerialScoutAt = 0;
             }
             
-            // 长时间真后台看门狗：单轮全量 12 模块（单步最宽 3.5 分钟）总看门狗设为 25 分钟（1500 秒），绝不把仍在运行的上一轮强行重置导致重叠狂刷
-            if (sSerialRoutineRunning && (nowSec - sSerialRoutineStartedAt > 1500.0)) {
+            // 长时间真后台看门狗：总看门狗自 v6.9.35 起按本轮步数动态给（12 步≈45 分钟，下限 25 分钟），
+            //   绝不把仍在运行的上一轮强行重置导致重叠狂刷；链内到点会先走「保留剩余步骤 + 2 分钟接续」而不是直接砍掉
+            NSTimeInterval budget6935 = (sSerialRoundBudgetSec6935 > 0) ? sSerialRoundBudgetSec6935 : 1500.0;
+            if (sSerialRoutineRunning && (nowSec - sSerialRoutineStartedAt > budget6935)) {
                 sSerialRoutineRunning = NO;
                 sSerialRoutineSilentScout = NO;
                 sVitalityRefreshPending = NO;
                 sSerialActiveStepKey6919 = nil;
                 sSerialNextStepKey6932 = nil; // v6.9.33: 超时兜底终止同步清活跃/下一步骤键
+                sSerialRoundStepCount6935 = 0;
+                sSerialRoundBudgetSec6935 = 1500.0;
+                sSerialRoundExtCount6935 = 0;
                 sSerialRoutineRunToken++;
             }
             if (sSerialRoutineRunning) {
@@ -18980,6 +19010,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 afClearResumeState6926(); // v6.9.26 ③: 无可跑步骤，清断点
                 return;
             }
+            // v6.9.35 ③: 本轮总时长预算按实际步数动态给（12 步≈45 分钟；下限 25 分钟），不再 25 分钟一刀切
+            sSerialRoundStepCount6935 = (NSInteger)steps.count;
+            sSerialRoundBudgetSec6935 = afSerialBudgetForSteps6935((NSInteger)steps.count);
+            sSerialRoundExtCount6935 = 0;
             
             __block void (^runStepAtIndex)(NSUInteger);
             __block NSUInteger sWaitingStepIdx = NSNotFound;
@@ -19017,16 +19051,52 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (sGbTaskQueue) [sGbTaskQueue removeAllObjects];
                     sGbTaskQueueRunning = NO;
                 };
-                // v6.9.16 ③: 串行链自带 25 分钟总时长熔断——原先总看门狗只在 autoCollectBubblesWithRush 检查，
+                // v6.9.16 ③: 串行链自带总时长熔断——原先总看门狗只在 autoCollectBubblesWithRush 检查，
                 //   自动收取=关且后台循环=3600s 时最长 1 小时才救一次，保护地/新村被前序卡死轮不到派发。
-                //   现每步都检查整轮耗时，超时直接走收尾并按超时安排 15 分钟后补漏，零风控放宽。
-                if (sSerialRoutineStartedAt > 0 && [[NSDate date] timeIntervalSince1970] - sSerialRoutineStartedAt > 1500.0) {
+                // v6.9.35 ③④: 总时长改为按步数动态给（afSerialBudgetForSteps6935）；
+                //   到点且还有未派发步骤时**不再把剩余步骤整批丢掉**：只收口当前这一步（清在途队列/放闸门），
+                //   保留 steps/stepKeys 与当前 idx，2 分钟后原地接续继续派发（每轮最多接续 2 次），
+                //   接续段按剩余步数重算预算并重新给 1 次安全收口额度；
+                //   只有没有剩余步骤或接续次数用尽时才按总上限收尾。
+                if (idx < steps.count && sSerialRoutineStartedAt > 0 &&
+                    [[NSDate date] timeIntervalSince1970] - sSerialRoutineStartedAt > sSerialRoundBudgetSec6935) {
+                    NSUInteger remain6935 = steps.count - idx;
+                    if (remain6935 > 0 && sSerialRoundExtCount6935 < 2 && myRunToken == sSerialRoutineRunToken) {
+                        sSerialRoundExtCount6935++;
+                        anyStepTimedOut = YES;
+                        clearStaleQueue6916();
+                        sSerialStepGateOpen6919 = YES;
+                        sSerialStepFinalLogHit6920 = YES;   // 接续不再等上一步终态信号
+                        sSerialActiveStepKey6919 = nil;
+                        sSerialNextStepKey6932 = nil;       // v6.9.35: 收口段清活跃/下一步骤键
+                        sSerialStepLogCount6920 = 0;
+                        sSerialStepRefreshRounds6919 = 0;
+                        sSerialWatchdogWarned6923 = NO;
+                        sSerialSafeRecoverCount6923 = 0;    // 接续段重新给 1 次安全收口额度
+                        sSerialIdleStreak6920 = 1;          // 接续回来先过 1 次 1.5s 稳定确认再派发
+                        sWaitingStepIdx = NSNotFound;
+                        sWaitingStepSince = 0;
+                        sSerialRoutineWaitSince6916 = 0;
+                        sSerialWaitTick6923 = 0;
+                        sSerialLastStepLogAt6930 = 0;
+                        sSerialRoutineStartedAt = [[NSDate date] timeIntervalSince1970];
+                        sSerialRoundBudgetSec6935 = MAX(600.0, 240.0 + (NSTimeInterval)remain6935 * 120.0);
+                        [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：本轮已达总时长预算，收口当前步骤并保留剩余 %lu 步，约 2 分钟后自动接续（第 %ld/2 次接续）",
+                            (unsigned long)remain6935, (long)sSerialRoundExtCount6935]];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                            if (myRunToken == sSerialRoutineRunToken && runStepAtIndex) runStepAtIndex(idx);
+                        });
+                        return;
+                    }
                     anyStepTimedOut = YES;
                     clearStaleQueue6916();
                     sSerialStepGateOpen6919 = YES;
+                    sSerialStepFinalLogHit6920 = YES;
+                    sSerialIdleStreak6920 = 1;
                     sSerialActiveStepKey6919 = nil;
                     sSerialNextStepKey6932 = nil; // v6.9.33: 异常收口同步清下一步骤键
-                    [strongSelf recordStage:@"日常任务：本轮串行链已达 25 分钟总时长上限，提前收口（15 分钟后静默补漏未跑模块）"];
+                    sSerialRoundExtCount6935 = 0;
+                    [strongSelf recordStage:@"日常任务：本轮串行链已达总时长上限，提前收口（剩余未派发步骤交补漏轮处理）"];
                     runStepAtIndex(steps.count);
                     return;
                 }
@@ -19157,6 +19227,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialWaitTick6923 = 0;
                         sSerialWatchdogWarned6923 = NO;
                         sSerialSafeRecoverCount6923 = 0;
+                        sSerialRoundExtCount6935 = 0;
                         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
                         afClearResumeState6926(); // v6.9.26 ③: 本轮正常收尾，清断点避免下次误续跑
                         if (runMode == 0) {
@@ -19297,10 +19368,25 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.26 ③: 首轮(0)若当日断点 planSig 与当前过滤后步骤完全一致，从最后派发那一步就地续跑，
                 //   不再每次 App 重进都从第 1 步重派；planSig 不一致（跳过项变化/换顺序/换日）自动回退从 0 开始。
                 NSUInteger startIdx6926 = (runMode == 0) ? afResumeIdxForCurrentPlan6926(getCurrentDateString(), stepKeys) : 0;
+                // v6.9.35 ⑤: 续跑起点自动越过今日已 #full 完成的模块组（中断前已跑完的模块不再重派），
+                //   借上游「重跑靠 #full 跳过已完成模块」的思路补上步骤级断点缺的一环
+                NSUInteger skipDone6935 = 0;
                 if (startIdx6926 > 0 && startIdx6926 < steps.count) {
-                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"日常任务：检测到今日首轮断点，从第 %lu/%lu 步「%@」继续执行（已派发前序不重跑）",
+                    NSDictionary *doneMap6935 = [[AntForestManager sharedInstance] afDailyDoneMap6518ForDay:getCurrentDateString()];
+                    while (startIdx6926 < steps.count &&
+                           !afStepIsRewardGroupKey6926(stepKeys[startIdx6926]) &&
+                           afStepIsFullDone670(stepKeys[startIdx6926], doneMap6935)) {
+                        startIdx6926++;
+                        skipDone6935++;
+                    }
+                }
+                if (startIdx6926 > 0 && startIdx6926 < steps.count) {
+                    sSerialStepOrder6920 = (NSInteger)startIdx6926; // v6.9.35: 顺序编号接着已派发步数，不再从 1 重数
+                    NSString *resumeMsg6935 = [NSString stringWithFormat:@"日常任务：检测到今日首轮断点，从第 %lu/%lu 步「%@」继续执行（已派发前序不重跑%@）",
                                              (unsigned long)(startIdx6926 + 1), (unsigned long)steps.count,
-                                             afTaskOrderShortName6538(stepKeys[startIdx6926])]];
+                                             afTaskOrderShortName6538(stepKeys[startIdx6926]),
+                                             skipDone6935 > 0 ? [NSString stringWithFormat:@"，跳过 %lu 个已 #full 完成步", (unsigned long)skipDone6935] : @""];
+                    [[AntForestManager sharedInstance] recordStage:resumeMsg6935];
                 }
                 runStepAtIndex(startIdx6926);
             };
@@ -23446,7 +23532,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.34"
+#define AF_PLUGIN_VERSION @"6.9.35"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
