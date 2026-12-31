@@ -3971,6 +3971,28 @@ static BOOL afStepFinalPhraseHit6920(NSString *stepKey, NSString *body) {
     }
     return NO;
 }
+// v6.9.37: 补漏到点自动唤醒——旧版「15 分钟静默补漏 / 20 分钟最后确认」只在下一轮
+//   autoCollectBubbles 扫描时才会检查到期，而自动收取关闭、后台循环间隔 3600 秒时，
+//   要等 1 小时的循环才补漏（真机 12-31 14:39 首轮收尾后 26 分钟没动静、15:05 手动重跑）。
+//   现由收尾处按 sSerialGapFillMinWaitSec 预约一次定时唤醒：到点若补漏仍挂起、今日未满 2 次、
+//   且当前空闲，就走原 autoCollectBubblesWithRush:NO 进入补漏轮（门禁/判据/发包全部沿用原逻辑，零新增发包）。
+static void afTryGapFillAuto6937(NSUInteger expectToken, NSInteger attempt) {
+    if (expectToken != sSerialRoutineRunToken) return;
+    if (!sSerialGapFillPending || sSerialGapFillCountToday >= 2) return;
+    if (![sLastRoutineCompletedDay isEqualToString:getCurrentDateString()]) return;
+    AntForestManager *mgr = [AntForestManager sharedInstance];
+    if (!mgr.enableGlobalAutomation) return;
+    if (sSerialRoutineRunning || mgr.isScanRunning) {
+        if (attempt < 10) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                afTryGapFillAuto6937(expectToken, attempt + 1);
+            });
+        }
+        return;
+    }
+    [mgr recordStage:@"任务调度 · 补漏到点：自动发起静默补漏复核（不等后台循环间隔）"];
+    [mgr autoCollectBubblesWithRush:NO];
+}
 // v6.9.36: query 类步骤（领奖励/寻宝/乐园/阶梯大奖/物种）派发时只发 RPC、本身不打日志，回包没来
 //   （后台 WebView 挂起）就会被旧判据「本步 0 条日志＝已完成」5 秒放行假完成。这里在 RPC 发出前补一条
 //   「正在拉取」动作日志，让"已派发"与"有动作"可区分；仅链内当前步骤生效、每步只补一条，不刷屏。
@@ -18717,6 +18739,12 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sSerialScoutCountToday = 0;
                 sLastSerialScoutAt = 0;
             }
+            // v6.9.37: 补漏到期豁免——定时唤醒命中时可能距上轮结束不足 10 分钟（如 3 分钟快速补漏），
+            //   仅当补漏仍挂起且已过补漏等待门槛才放行；其余情况仍保留相邻轮次 10 分钟下限与启动 10 分钟门槛。
+            BOOL gapFillDue6937 = (sSerialGapFillPending && sSerialGapFillCountToday < 2 &&
+                                   [sLastRoutineCompletedDay isEqualToString:today] &&
+                                   sLastSerialRoutineCompletedAt > 0 &&
+                                   (nowSec - sLastSerialRoutineCompletedAt) >= sSerialGapFillMinWaitSec);
             
             // 长时间真后台看门狗：总看门狗自 v6.9.35 起按本轮步数动态给（12 步≈45 分钟，下限 25 分钟），
             //   绝不把仍在运行的上一轮强行重置导致重叠狂刷；链内到点会先走「保留剩余步骤 + 2 分钟接续」而不是直接砍掉
@@ -18746,6 +18774,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sForceRerunAt6927 = 0;
                     sLastAutoRoundEnd6920 = 0;
                     [self recordStage:@"任务调度 · 确认重跑：已清相邻轮次间隔，本次立即启动新一轮"];
+                } else if (gapFillDue6937) {
+                    sLastAutoRoundEnd6920 = 0;
+                    [self recordStage:@"任务调度 · 补漏到点：跳过相邻轮次 10 分钟间隔，直接进入补漏复核"];
                 } else {
                     NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sLastAutoRoundEnd6920));
                     AF_GATE_DEFER_LOG6927(@"roundGap", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距上一轮结束不足 10 分钟（还需约 %ld 秒）自动开下一轮；急用可点「确认重跑」立即重跑", (long)left6927]);
@@ -18763,7 +18794,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         AF_GATE_DEFER_LOG6927(@"gapFillWait", [NSString stringWithFormat:@"任务调度 · 链路暂缓：补漏复核等待中（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
                     }
-                    if (sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
+                    if (!gapFillDue6937 && sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
                         NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sSerialRoutineStartedAt));
                         AF_GATE_DEFER_LOG6927(@"startedGap600", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距本轮启动不足 10 分钟（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
@@ -18785,7 +18816,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             finishStr6927 ?: @"--:--", (long)leftMin6927]);
                         return;
                     }
-                    if (sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
+                    if (!gapFillDue6937 && sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {
                         NSInteger left6927 = (NSInteger)ceil(600.0 - (nowSec - sSerialRoutineStartedAt));
                         AF_GATE_DEFER_LOG6927(@"startedGap600", [NSString stringWithFormat:@"任务调度 · 链路暂缓：距本轮启动不足 10 分钟（还需约 %ld 秒），到点自动启动", (long)left6927]);
                         return;
@@ -19216,8 +19247,13 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sSerialRecoverLogBaseline6925 = sSerialStepLogCount6920;
                     sSerialIdleStreak6920 = 0;
                 }
-                if (afBusy6920 || afNeedFinal6920 || sSerialIdleStreak6920 < 2) {
-                    if (afBusy6920 || afNeedFinal6920) sSerialIdleStreak6920 = 0;
+                // v6.9.37: 空闲收尾兜底死锁修复——旧条件「afNeedFinal6920 时把 sSerialIdleStreak6920 清零」，
+                //   而 afIdleSettled6930 又要求 streak>=12 才会让 afFinalSatisfied 成立（进而令 afNeedFinal 变 false），
+                //   自指死循环导致 v6.9.30 的 18 秒空闲放行从未生效：真机 12-31 15:10:55 绿洲乐园批次完毕、
+                //   2.5 秒后的刷新无回包（后台 WebView 节流），链只能干等 240s 看门狗与 330s 硬收口，看着像停住不跑。
+                //   现改为：只有四把锁被占才清零空闲连击；锁全空但未拿终态时允许累加，满 12 次且 18 秒无新动作即放行。
+                if (afBusy6920 || ((afNeedFinal6920 || sSerialIdleStreak6920 < 2) && !afIdleSettled6930)) {
+                    if (afBusy6920) sSerialIdleStreak6920 = 0;
                     else sSerialIdleStreak6920++;
                     if (sWaitingStepIdx != idx) {
                         sWaitingStepIdx = idx;
@@ -19321,14 +19357,19 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             sSerialGapFillCountToday = 0;
                             sSerialGapFillMinWaitSec = (anyStepTimedOut || sSerialRoutineHitRefreshCap) ? 900.0 : 1500.0;
                             // v6.9.36: 无响应早停 → 不等 15 分钟，约 3 分钟后就地发起一次补漏复核
-                            if (sSerialFastGapFill6936) {
-                                sSerialFastGapFill6936 = NO;
-                                sSerialGapFillMinWaitSec = 180.0;
-                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(190.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                                    if (!sSerialRoutineRunning && sSerialGapFillPending) {
-                                        [[AntForestManager sharedInstance] autoCollectBubblesWithRush:NO];
-                                    }
+                            // v6.9.37: 所有补漏都改为到点自动唤醒（原来只在下一轮扫描时才检查到期，
+                            //   自动收取关 + 后台循环 3600 秒时等于要等 1 小时；3 分钟快速补漏也会被 10 分钟间隔挡住）
+                            if (needGapFill) {
+                                if (sSerialFastGapFill6936) {
+                                    sSerialFastGapFill6936 = NO;
+                                    sSerialGapFillMinWaitSec = 180.0;
+                                }
+                                NSTimeInterval gapDelay6937 = sSerialGapFillMinWaitSec + 10.0;
+                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(gapDelay6937 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                    afTryGapFillAuto6937(myRunToken, 0);
                                 });
+                            } else {
+                                sSerialFastGapFill6936 = NO;
                             }
                             [ud setDouble:sLastSerialRoutineCompletedAt forKey:afStatsScopedKey(@"serialRoutineLastCompletedAt")];
                             [ud setObject:doneDay forKey:afStatsScopedKey(@"serialRoutineCompletedDay")];
@@ -19351,6 +19392,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                 sSerialGapFillPending = YES;
                                 sSerialGapFillMinWaitSec = 1200.0;
                                 [strongSelf recordStage:@"日常任务：静默补漏已补做残留/新解锁任务，20 分钟后将做最后 1 次确认"];
+                                // v6.9.37: 20 分钟后到点自动唤醒做最后 1 次确认（不等后台循环间隔）
+                                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((sSerialGapFillMinWaitSec + 10.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                                    afTryGapFillAuto6937(myRunToken, 0);
+                                });
                             } else {
                                 sSerialGapFillPending = NO;
                                 if (sSerialRoutineHadWork) {
@@ -23632,7 +23677,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.36"
+#define AF_PLUGIN_VERSION @"6.9.37"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

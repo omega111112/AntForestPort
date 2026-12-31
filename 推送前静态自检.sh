@@ -575,12 +575,12 @@ if 'if (!mgr.enableDailyTasks) [mgr stopAutoCollectTimer];' not in s:
 if '【偷取能量开关解耦】v6.4.5' not in s:
     print('  ❌ 缺 v6.4.5 偷取能量开关解耦 changelog 条目'); bad+=1
 # v6.5.7：版本号 + 无纸化阅读对齐上游节奏+清理探测日志
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.7+ 版本号未递增'); bad+=1
 if '【无纸化阅读·对齐上游节奏+清理探测日志】v6.5.7' not in s:
     print('  ❌ 缺 v6.5.7 对齐上游节奏 changelog 条目'); bad+=1
 # v6.5.8 P0/P1: 版本号 + changelog + 统一门禁 + 业务key隔离
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.8+ 版本号未递增'); bad+=1
 if '【P0 业务去重按账号隔离】v6.5.8' not in s or '【P1 门禁单一出口】v6.5.8' not in s:
     print('  ❌ 缺 v6.5.8 P0/P1 changelog 条目'); bad+=1
@@ -589,7 +589,7 @@ if 'afStatsScopedKey(@"oceanLimitReachedToday")' not in m:
 if 'afPortStatsScopedKey([NSString stringWithFormat:@"afChickenSleep518_%@", day518])' not in s:
     print('  ❌ v6.5.8 P0 小鸡睡觉去重key未挂UID'); bad+=1
 # v6.5.9/10: 今日统计分项修复（日期戳 + 读真实分项 + 调平 + species独立）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.9+ 版本号未递增'); bad+=1
 if '【今日统计分项修复】v6.5.10' not in s:
     print('  ❌ 缺 v6.5.10 changelog 条目'); bad+=1
@@ -604,12 +604,12 @@ if 'double scale6510 = (double)todayTotal / (double)sumBreakdown;' not in s:
 if 'afAddEnergyBreakdown61(energyGram, @"species")' not in m:
     print('  ❌ 刮卡未改记 species'); bad+=1
 # v6.5.11: 切号统计串号根治 + 分项按需显示
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.11+ 版本号'); bad+=1
 if '【切号统计串号根治】v6.5.11' not in s:
     print('  ❌ 缺 v6.5.11 changelog 条目'); bad+=1
 # v6.5.13: 庄园睡眠暂停投喂修复（按真实进食状态 SLEEPY 才暂停）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.13+ 版本号'); bad+=1
 if '【庄园睡眠暂停投喂修复】v6.5.13' not in s:
     print('  ❌ 缺 v6.5.13 changelog 条目'); bad+=1
@@ -624,7 +624,7 @@ if 'afDiagManorSleepFields6512' in m or '🔍[诊断6512]' in m:
 if '【庄园回包真值临时诊断】v6.5.12' in s:
     print('  ❌ v6.5.12 临时诊断 changelog 未清理'); bad+=1
 # v6.5.14: 日常任务状态看板美化（chip 网格 + 15 项含无纸化阅读/捐蛋/捐步）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.14+ 版本号'); bad+=1
 if '【日常任务状态看板美化】v6.5.14' not in s:
     print('  ❌ 缺 v6.5.14 changelog 条目'); bad+=1
@@ -636,7 +636,7 @@ if '@[@"无纸化阅读", @"无纸化阅读"]' not in s and '@[@"无纸化阅读
 if not all((k in s) for k in ('@"捐蛋",       @"捐蛋"', '@"捐步",       @"捐步"', '@"afEnableDonate61"')):
     print('  ❌ 看板缺捐蛋/捐步项'); bad+=1
 # v6.5.15: 睡觉前判在家（实现保留）+ P0 实时进度条（changelog 保留，实现 v6.5.19 已删）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.15 版本号'); bad+=1
 if '【睡觉前判在家】v6.5.15' not in s:
     print('  ❌ 缺 v6.5.15 睡觉判在家 changelog'); bad+=1
@@ -655,7 +655,7 @@ if 'didReorder6516' in s:
 if 'boolForKey:@"afEnableGlobalAutomation"]' in m:
     print('  ❌ 进度条旧错误 key 读取未清理'); bad+=1
 # v6.5.17: 拖拽换位根因修复（历史 changelog 保留）+ 三模块只读诊断（v6.5.18 已删代码）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.17+ 版本号'); bad+=1
 if '【拖拽换位根因修复】v6.5.17' not in s or '【三模块发包只读诊断】v6.5.17' not in s:
     print('  ❌ 缺 v6.5.17 changelog 条目'); bad+=1
@@ -671,7 +671,7 @@ for _dead in ('afRoutineProgressText6515','routineProgressLabel6515','routinePro
     if _dead in _s6538:
         print(f'  ❌ v6.5.19 未删净实时进度/拖拽残留(旧符号): {_dead}'); bad+=1
 # v6.5.18: 诊断删除 + 看板旁路标记隔离（进度条惰性重载随标签一并删除、exchange 换位一并删除）
-if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.36"' in s):
+if not (any(f'#define AF_VERSION_TAG  @"v6.5.{v}"' in s for v in (18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101)) or '#define AF_VERSION_TAG  @"v6.9.37"' in s):
     print('  ❌ v6.5.18+ 版本号'); bad+=1
 if '【四项最优修复】v6.5.18' not in s:
     print('  ❌ 缺 v6.5.18 changelog 条目'); bad+=1
@@ -1743,11 +1743,11 @@ bad=0
 for tok in ['famfeed745','famtreat745','chickpark745','afRunFamilyBundle745','afFamilyInSleepWindow745','afTryFamilyWake745','afFamilySleepNow745','famSleepTimeRow745','chickParkRow745']:
     if tok in pe:
         print('  ❌ 三项未清干净，仍残留', tok); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【收口移除三项无效功能 + 1:1 移植知遥 v3.4.5 检查更新】v6.5.77' not in pe:
     print('  ❌ 缺 v6.5.77 changelog 条目'); bad+=1
-for tok in ['AF_PLUGIN_VERSION @"6.9.36"','AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"','afIsVersionNewer','currentPluginVersion','checkForUpdatesManual:(BOOL)manual']:
+for tok in ['AF_PLUGIN_VERSION @"6.9.37"','AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"','afIsVersionNewer','currentPluginVersion','checkForUpdatesManual:(BOOL)manual']:
     if tok not in mm:
         print('  ❌ Manager.m 缺检查更新内核', tok); bad+=1
 if '21600.0' not in mm:
@@ -1768,7 +1768,7 @@ import re
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【修复检查更新闪退+偷取关时好友能量误导日志】v6.5.78' not in pe:
     print('  ❌ 缺 v6.5.78 changelog 条目'); bad+=1
@@ -1793,7 +1793,7 @@ pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 zy=open('/tmp/zhiyao_main_Manager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【日常任务状态判定逐字对齐知遥 v3.5.1】v6.5.79' not in pe:
     print('  ❌ 缺 v6.5.79 changelog 条目'); bad+=1
@@ -1832,7 +1832,7 @@ python3 - <<'PY80'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【修复任务已完成却显示进度x/y】v6.5.80' not in pe:
     print('  ❌ 缺 v6.5.80 changelog 条目'); bad+=1
@@ -1852,7 +1852,7 @@ say "===== 7.14 v6.5.81 参照知遥：右上角实时进度点击即进日常�
 python3 - <<'PY81'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【日常任务状态面板点击即进（参照知遥）】v6.5.81' not in pe:
     print('  ❌ 缺 v6.5.81 changelog 条目'); bad+=1
@@ -1874,7 +1874,7 @@ python3 - <<'PY82'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【新村问答题库+检查更新改指自有仓库+两处日志收敛】v6.5.82' not in pe:
     print('  ❌ 缺 v6.5.82 changelog 条目'); bad+=1
@@ -1885,7 +1885,7 @@ for tok in ['static NSDictionary<NSString *, NSString *> *afVillageQABank(void)'
             '（题库匹配）']:
     if tok not in mm:
         print('  ❌ 缺新村题库要素',tok); bad+=1
-for tok in ['#define AF_PLUGIN_VERSION @"6.9.36"',
+for tok in ['#define AF_PLUGIN_VERSION @"6.9.37"',
             'https://api.github.com/repos/omega111112/AntForestPort/releases/latest',
             'https://github.com/omega111112/AntForestPort/releases/latest']:
     if tok not in mm:
@@ -1906,11 +1906,11 @@ pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 mh=open('/tmp/ant1_work/antforest/AntForestManager.h').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ 版本号未升到 v6.5.98'); bad+=1
 if '【关开关队列即时停+小鸡睡觉回退+手动面板全覆盖+检查更新双仓库】v6.5.84' not in pe:
     print('  ❌ 缺 v6.5.84 changelog 条目'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mm:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mm:
     print('  ❌ Manager.m 插件版本未升到 6.5.98'); bad+=1
 # 发包判据/门禁/时段/桥/参数不变（锚点）
 for tok in ['afSleepOn61()', '20 * 60 && hm518 >= 8 * 60',
@@ -2008,9 +2008,9 @@ python3 - <<'PY85'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mm:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mm:
     print('  ❌ Manager.m 插件版本未升到 6.5.98'); bad+=1
 if '【日常任务状态#full补查全覆盖+金豆完成短语补齐】v6.5.85' not in pe:
     print('  ❌ 缺 v6.5.85 changelog 条目'); bad+=1
@@ -2064,7 +2064,7 @@ say "===== 7.20 v6.5.90 移植运动路线（收运动币）+ 步数复活/任�
 python3 - <<'PY90NEW'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【删除金豆诊断+移植运动路线(收运动币)+步数复活/任务找回】v6.5.90' not in pe:
     print('  ❌ 缺 v6.5.90 changelog 条目'); bad+=1
@@ -2097,9 +2097,9 @@ python3 - <<'PY89'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mm=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mm:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mm:
     print('  ❌ Manager.m 插件版本未升到 6.5.98'); bad+=1
 if '【金豆夺宝根因修复：isManorResponse 金豆结构排除提到 farmTaskList 之前（对齐 TrollFools 原版）】v6.5.89' not in pe:
     print('  ❌ 缺 v6.5.89 changelog 条目'); bad+=1
@@ -2124,7 +2124,7 @@ say "===== 7.23 v6.5.91 好友榜今日能量分项具名展示+手动日志去�
 python3 - <<'PY91'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【好友榜今日能量分项具名展示+手动日志去重】v6.5.91' not in pe:
     print('  ❌ 缺 v6.5.91 changelog 条目'); bad+=1
@@ -2142,7 +2142,7 @@ say "===== 7.24 v6.5.92 运动路线/步数复活时序对齐+日志子链打点
 python3 - <<'PY92'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【运动路线/步数复活时序对齐+日志子链打点】v6.5.92' not in pe:
     print('  ❌ 缺 v6.5.92 changelog 条目'); bad+=1
@@ -2163,7 +2163,7 @@ say "===== 7.25 v6.5.94 步数复活resData剥包根因修复 + 运动路线诊�
 python3 - <<'PY94'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【步数复活resData剥包根因修复+删运动路线诊断】v6.5.94' not in pe:
     print('  ❌ 缺 v6.5.94 changelog 条目'); bad+=1
@@ -2199,7 +2199,7 @@ say "===== 7.26 v6.5.95 步数复活回读窗口与子链打点扩容（纯展�
 python3 - <<'PY95'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【步数复活回读窗口与子链打点扩容】v6.5.95' not in pe:
     print('  ❌ 缺 v6.5.95 changelog 条目'); bad+=1
@@ -2222,7 +2222,7 @@ say "===== 7.27 v6.5.96 终态驱动补跑（4处回读认 fin:1 + 无fin记3min
 python3 - <<'PY96'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【终态驱动补跑：修复链路没跑完退出后被锁死/时而跑时而不跑】v6.5.96' not in pe:
     print('  ❌ 缺 v6.5.96 changelog 条目'); bad+=1
@@ -2256,9 +2256,9 @@ pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 mh=open('/tmp/ant1_work/antforest/AntForestManager.h').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
-if 'AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if 'AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ AntForestManager.m 插件版本未升到 6.5.98'); bad+=1
 if '【确认重跑+进森林立即补漏+看门狗75s' not in pe:
     print('  ❌ 缺 v6.5.97 changelog 条目'); bad+=1
@@ -2283,7 +2283,7 @@ say "===== 7.29 v6.5.98 顶栏圆圈箭头长短按对调（短按立即扫描�
 python3 - <<'PY98'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.98'); bad+=1
 if '【顶栏圆圈箭头长短按对调：短按立即扫描、长按确认重跑】v6.5.98' not in pe:
     print('  ❌ 缺 v6.5.98 changelog 条目'); bad+=1
@@ -2307,9 +2307,9 @@ python3 - <<'PY99'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.99'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.5.99'); bad+=1
 if '【重跑清旧队列+顺序文案读真实排序+解救小鱼回包节流】v6.5.99' not in pe:
     print('  ❌ 缺 v6.5.99 changelog 条目'); bad+=1
@@ -2343,9 +2343,9 @@ python3 - <<'PY100'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.5.100'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.5.100'); bad+=1
 if '【连续2次未跑完自动拉长补跑冷却】v6.5.100' not in pe:
     print('  ❌ 缺 v6.5.100 changelog 条目'); bad+=1
@@ -2373,9 +2373,9 @@ python3 - <<'PY101'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.6.1'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.6.1'); bad+=1
 if '【补跑冷却改渐进退避+次数/冷却时间封顶】v6.5.101' not in pe:
     print('  ❌ 缺 v6.5.101 changelog 条目'); bad+=1
@@ -2401,9 +2401,9 @@ python3 - <<'PY660'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.6.1'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.6.1'); bad+=1
 if '【版本号升 6.6 系列首版 v6.6.0】' not in pe:
     print('  ❌ 缺 v6.6.0 changelog 条目'); bad+=1
@@ -2417,9 +2417,9 @@ python3 - <<'PY661'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.6.1'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.6.1'); bad+=1
 if '【补漏轮也按你排的顺序跑】v6.6.1' not in pe:
     print('  ❌ 缺 v6.6.1 changelog 条目'); bad+=1
@@ -2441,9 +2441,9 @@ python3 - <<'PY670'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.2'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.2'); bad+=1
 if '【补漏只补残留+末次确认轻量化】v6.7.0' not in pe:
     print('  ❌ 缺 v6.7.0 changelog 条目'); bad+=1
@@ -2470,9 +2470,9 @@ python3 - <<'PY680'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.2'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.2'); bad+=1
 if '【庄园V781完整扩展链：首页兜底+回包逐级推进+集市/限定/AI厨房做任务领奖】v6.8.0' not in pe:
     print('  ❌ 缺 v6.8.0 changelog 条目'); bad+=1
@@ -2539,9 +2539,9 @@ python3 - <<'PY681'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.2'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.2'); bad+=1
 if '【庄园V781回包特征兜底路由+全链诊断日志】v6.8.1' not in pe:
     print('  ❌ 缺 v6.8.1 changelog 条目'); bad+=1
@@ -2566,9 +2566,9 @@ python3 - <<'PY682'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.2'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.2'); bad+=1
 if '【庄园V781单飞串行状态机：一发一收+在途唯一归属+超时兜底】v6.8.2' not in pe:
     print('  ❌ 缺 v6.8.2 changelog 条目'); bad+=1
@@ -2605,9 +2605,9 @@ python3 - <<'PY683'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.3'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.3'); bad+=1
 if '【庄园V781回包载荷深度探测+空壳不算成功】v6.8.3' not in pe:
     print('  ❌ 缺 v6.8.3 changelog 条目'); bad+=1
@@ -2634,9 +2634,9 @@ python3 - <<'PY684'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.4'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.4'); bad+=1
 if '【庄园V781空转轮不白占当日名额+版本代次自动重跑】v6.8.4' not in pe:
     print('  ❌ 缺 v6.8.4 changelog 条目'); bad+=1
@@ -2662,9 +2662,9 @@ python3 - <<'PY685'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.5'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.5'); bad+=1
 if '【庄园V781真机跑通后续：发包不节流+集市/厨房字段适配与卡点打点】v6.8.5' not in pe:
     print('  ❌ 缺 v6.8.5 changelog 条目'); bad+=1
@@ -2689,9 +2689,9 @@ python3 - <<'PY686'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.6'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.6'); bad+=1
 if '【庄园V781风控加固与日志口径收尾】v6.8.6' not in pe:
     print('  ❌ 缺 v6.8.6 changelog 条目'); bad+=1
@@ -2718,9 +2718,9 @@ pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 hd=open('/tmp/ant1_work/antforest/AntForestManager.h').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.7'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.7'); bad+=1
 if '【庄园V781全量最优加固：4处缺陷修复+5项真收益增强+可验证成败汇总】v6.8.7' not in pe:
     print('  ❌ 缺 v6.8.7 changelog 条目'); bad+=1
@@ -2768,9 +2768,9 @@ python3 - <<'PY688'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.8.8'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.8.8'); bad+=1
 if '【庄园V781真机收尾：汇总链尾对齐+AI厨房固定3种食材+失败明细直出】v6.8.8' not in pe:
     print('  ❌ 缺 v6.8.8 changelog 条目'); bad+=1
@@ -2797,9 +2797,9 @@ pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 hdr=open('/tmp/ant1_work/antforest/AntForestManager.h').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.9.0'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.9.0'); bad+=1
 if '【分榜归位根治：历史错位好友即时归位+好友榜只进不出】v6.9.0' not in pe:
     print('  ❌ 缺 v6.9.0 changelog 条目'); bad+=1
@@ -2838,9 +2838,9 @@ python3 - <<'PY692'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.9.2'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.9.2'); bad+=1
 if '【分榜判据定型：通讯录好友名册直判+双向归位】v6.9.2' not in pe:
     print('  ❌ 缺 v6.9.2 changelog 条目'); bad+=1
@@ -2866,9 +2866,9 @@ import re
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.9.3'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.9.3'); bad+=1
 if '【回归5.x原版成功判据：通讯录权威集合+显示缓存剔除】v6.9.3' not in pe:
     print('  ❌ 缺 v6.9.3 changelog 条目'); bad+=1
@@ -2897,9 +2897,9 @@ import re
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.9.4'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.9.4'); bad+=1
 if '【最优收尾：删残留检测+修小鸡睡觉领奖误报+内存真降载+旧键迁移】v6.9.4' not in pe:
     print('  ❌ 缺 v6.9.4 changelog 条目'); bad+=1
@@ -2938,9 +2938,9 @@ python3 - <<'PY695'
 pe=open('/tmp/ant1_work/PortEntry.m').read()
 mg=open('/tmp/ant1_work/antforest/AntForestManager.m').read()
 bad=0
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe:
     print('  ❌ PortEntry.m 版本号未升到 v6.9.10'); bad+=1
-if '#define AF_PLUGIN_VERSION @"6.9.36"' not in mg:
+if '#define AF_PLUGIN_VERSION @"6.9.37"' not in mg:
     print('  ❌ Manager.m 插件版本未升到 6.9.10'); bad+=1
 if '【小鸡睡觉单链去重+全判据一次性日志】v6.9.5' not in pe:
     print('  ❌ 缺 v6.9.5 changelog 条目'); bad+=1
@@ -3024,7 +3024,7 @@ if '- (NSString * _Nonnull)afManorOwnFeedStatus698;' not in mh:
     print('  ❌ 头文件缺 afManorOwnFeedStatus698 声明'); bad+=1
 if '【小鸡睡觉真值补全+名额补发修复+V781日志降噪】v6.9.8' not in pe:
     print('  ❌ 缺 v6.9.8 changelog 条目'); bad+=1
-for tok in ['#define AF_PLUGIN_VERSION @"6.9.36"',
+for tok in ['#define AF_PLUGIN_VERSION @"6.9.37"',
             'static NSInteger sManorLastBowlFood698 = 0;',
             'static NSInteger sManorLastCountdown698 = 0;',
             'static NSString *sManorSubFarmUid698 = nil;',
@@ -3034,7 +3034,7 @@ for tok in ['#define AF_PLUGIN_VERSION @"6.9.36"',
             'return @"EMPTY(空盆)";',
             '庄园V781：回包空壳 %@（respId=%@，op=%@）']:
     if tok not in mg: print('  ❌ 缺 v6.9.8 Manager 锚点:', tok); bad+=1
-for tok in ['#define AF_VERSION_TAG  @"v6.9.36"',
+for tok in ['#define AF_VERSION_TAG  @"v6.9.37"',
             '[mgr518 afManorOwnFeedStatus698]',
             'BOOL clearlyAway518 = (home518 && !home518.boolValue);',
             'lastSent518 = [cal698 dateFromComponents:twenty698].timeIntervalSince1970;']:
@@ -3200,7 +3200,7 @@ if 'if (bUserId.length && ![bUserId isEqualToString:self.myUserId] && [self afIs
 if mgr.count('[self afIsFriendBlacklisted:') < 3:
     print('  ❌ 黑名单原有浇水/收能量门禁或扫描过滤被误删'); bad+=1
 # 4) 版本锚点
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【跨天榜单清零+长按补跑真生效+黑名单扫描过滤】v6.9.13：' not in pe:
     print('  ❌ changelog 缺 v6.9.13 首条'); bad+=1
@@ -3303,7 +3303,7 @@ if '[contact isKindOfClass:NSString.class]' not in fn:
 if pe.count('好友·%@') < 2:
     print('  ❌ 榜单 uid 尾号兜底缺失'); bad+=1
 # 版本锚点
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【调度自旋收敛+森友榜身份兜底】v6.9.16：' not in pe:
     print('  ❌ changelog 缺 v6.9.16 首条'); bad+=1
@@ -3336,7 +3336,7 @@ blk=mgr[mgr.find('// v6.9.16 ⑤ + v6.9.17:'):]
 blk=blk[:blk.find('if(!isCollectBubbleResp')]
 if 'afRecordRealAlipayFriendUids693FromContacts' in blk:
     print('  ❌ 昵称补抓块误写 afRealAlipayFriendUids 分榜判据'); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【森友榜昵称反查补齐】v6.9.17：' not in pe:
     print('  ❌ changelog 缺 v6.9.17 记录'); bad+=1
@@ -3372,7 +3372,7 @@ snap=snap[:snap.find('NSString *headerStatus = @"待运行";')]
 village=[l for l in snap.splitlines() if 'makeItem(@"新村"' in l]
 if not village or '蚂蚁新村 · 今日加速产币任务已全部完成' not in village[0]:
     print('  ❌ 快照新村 doneLogs 未补终态短语'); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【森友榜兜底名实时回填+新村终态判定】v6.9.18：' not in pe:
     print('  ❌ changelog 缺 v6.9.18 历史记录'); bad+=1
@@ -3438,7 +3438,7 @@ for tok in ['"serialStepGateOpen": @(', '"serialStepRefreshRounds": @(', '"seria
     if tok not in mgr:
         print('  ❌ 右上角真实状态字段缺失:', tok); bad+=1
 # ⑤ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【调度改完成信号驱动+后台挂起恢复自愈】v6.9.23：' not in pe:
     print('  ❌ changelog 缺 v6.9.23 首条'); bad+=1
@@ -3456,7 +3456,7 @@ pe=open(sys.argv[1],encoding='utf-8').read()
 mgr=open(sys.argv[2],encoding='utf-8').read()
 bad=0
 # ① 连续空闲确认 + Ran 式终态双确认 + 状态残留清理 + 两轮最小间隔 + 链启动前置等待
-for tok in ['sSerialIdleStreak6920', 'afBusy6920 || afNeedFinal6920 || sSerialIdleStreak6920 < 2',
+for tok in ['sSerialIdleStreak6920', 'afBusy6920 || ((afNeedFinal6920 || sSerialIdleStreak6920 < 2) && !afIdleSettled6930)',
             'afSerialFinalPhrases6920', 'afRecordStageHook6920', 'afResetSerialGateState6920',
             'sLastAutoRoundEnd6920 > 0 && nowSec - sLastAutoRoundEnd6920 < 600.0',
             'startChain6920();', 'afSerialBusyForManual6920']:
@@ -3477,7 +3477,7 @@ for tok in ['任务调度 · 顺序标记 %ld/%ld', '任务调度 · 顺序标�
     if tok not in mgr:
         print('  ❌ 顺序标记或兜底保护缺失:', tok); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【调度改完成信号驱动+后台挂起恢复自愈】v6.9.23：' not in pe:
     print('  ❌ changelog 缺 v6.9.23 首条'); bad+=1
@@ -3579,7 +3579,7 @@ for tok in ['waitElapsed6923 >= warnAt6923', 'waitElapsed6923 >= hardCap6923 && 
     if tok not in mgr:
         print('  ❌ 分级看门狗/挂起恢复自愈缺失:', tok); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【调度改完成信号驱动+后台挂起恢复自愈】v6.9.23：' not in pe:
     print('  ❌ changelog 缺 v6.9.23 首条'); bad+=1
@@ -3624,7 +3624,7 @@ for tok in ['sSerialStepFinalLogHit6920 = NO;', '：规划 ', '：正在完成',
     if tok not in hook:
         print('  ❌ v6.9.24 终态补强缺失:', tok); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【2.5s刷新回灌收敛+阶段指纹判重+终态补强】v6.9.24：' not in pe:
     print('  ❌ changelog 缺 v6.9.24 首条'); bad+=1
@@ -3673,7 +3673,7 @@ gb=mgr[mgr.find('NSString *gbJumpKey6925 ='):mgr.find('} else if (isXlight || !i
 if 'sGbJumpPlannedKeys6925' not in gb or gb.count('if ([sGbJumpPlannedKeys6925 containsObject:gbJumpKey6925]) continue;') != 2:
     print('  ❌ 金豆跳转判重未同时覆盖 tp_jump 与 game_link'); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.26'); bad+=1
 if '@"【模块级完成信号+看门狗回稳+金豆跳转判重】v6.9.25：' not in pe:
     print('  ❌ changelog 缺 v6.9.25 首条'); bad+=1
@@ -3737,7 +3737,7 @@ sum_main=sum_main[:sum_main.find('} @catch (NSException *e) {\n        NSLog(@"[
 if 'dispatch_after' not in sum_main or '1.5 * NSEC_PER_SEC' not in sum_main:
     print('  ❌ 汇总完成文案未延迟 1.5s'); bad+=1
 # ⑤ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.27'); bad+=1
 if '@"【领奖励四步拆分+摸鱼等到底+断点续跑+完成文案防倒置】v6.9.26：' not in pe:
     print('  ❌ changelog 缺 v6.9.26 首条'); bad+=1
@@ -3782,7 +3782,7 @@ if 'if (sLastAutoRoundEnd6920 > 0 && nowSec - sLastAutoRoundEnd6920 < 600.0) ret
 if mgr.count('链路暂缓') < 5:
     print('  ❌ 链路暂缓日志条数不足'); bad+=1
 # ③ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.27'); bad+=1
 if '@"【确认重跑即时生效+链路暂缓原因可见】v6.9.27：' not in pe:
     print('  ❌ changelog 缺 v6.9.27 首条'); bad+=1
@@ -3813,7 +3813,7 @@ n=mgr.find('startChain6920 = nil;', k)
 if k < 0:
     bad+=1
 # ② 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.28'); bad+=1
 if '@"【修复确认重跑闪退（自引用 block 提前释放）】v6.9.28：' not in pe:
     print('  ❌ changelog 缺 v6.9.28 首条'); bad+=1
@@ -3845,7 +3845,7 @@ for tok in ['afSerialStepDisplayName6929', 'if (n == 1) return @"小鸡睡觉";'
     if tok not in mgr:
         print('  ❌ 庄园三子步显示名缺失:', tok); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.29'); bad+=1
 if '@"【庄园抽抽乐提前收尾+三子步日志可辨】v6.9.29：' not in pe:
     print('  ❌ changelog 缺 v6.9.29 首条'); bad+=1
@@ -3885,7 +3885,7 @@ for tok in ['能量雨：首页状态查询未成功', '能量雨：指定赠送
 if mgr.count('能量雨：本局开局未成功，本步跳过（下次扫描重试）') < 2:
     print('  ❌ 能量雨开局失败分支未补日志'); bad+=1
 # ④ 版本锚点 + changelog 首条 + 门禁/分榜零破坏
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.30'); bad+=1
 if '@"【全模块逐一核查：空闲收尾兜底+补漏轮恢复终态日志+补齐漏列终态短语】v6.9.30：' not in pe:
     print('  ❌ changelog 缺 v6.9.30 首条'); bad+=1
@@ -3917,7 +3917,7 @@ else:
     iStart=body.find('[self startWateringSelectedFriendsWithReason:@"蚂蚁森林自动浇水"]')
     if iStart < 0 or 'setObject:today6931' not in body[iStart:]:
         print('  ❌ 日判重标记未放在成功启动之后（风控/未选好友不应写标记）'); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.31'); bad+=1
 if '@"【首页浇水收紧为每日仅首次触发】v6.9.31：' not in pe:
     print('  ❌ changelog 缺 v6.9.31 首条'); bad+=1
@@ -3957,7 +3957,7 @@ if 'static NSString *sSerialNextStepKey6932 = nil;' not in mgr or 'sSerialNextSt
 n=pe.count('afIsSerialRouteRunning6932')
 if n < 17:
     print('  ❌ PortEntry 页面/首绑旁路让位点不足（现有 %d 处，应 ≥17）' % n); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.32'); bad+=1
 if '@"【串行链运行中旁路一律让位（修链还在等金豆、农场已被抢先跑）】v6.9.32：' not in pe:
     print('  ❌ changelog 缺 v6.9.32 首条'); bad+=1
@@ -3988,7 +3988,7 @@ if mgr.count('sSerialNextStepKey6932 = nil;') < 6:
 for tok in ['sSerialRoutineRunning = NO;']:
     if tok not in mgr:
         print('  ❌ 调度主状态被破坏'); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.33'); bad+=1
 if '@"【让位收口复核加固（金豆晚到回调+异常终止清状态+抽抽乐不丢）】v6.9.33：' not in pe:
     print('  ❌ changelog 缺 v6.9.33 首条'); bad+=1
@@ -4030,7 +4030,7 @@ if pe.count('afIsQuietDisplayLog6934') < 3:
 for q in ['已串行注入自闭环脚本','森林首页 H5 Bridge 已就绪','步数模拟 ·','需手动交互完成，已自动跳过']:
     if q not in pe:
         print('  ❌ 降噪清单缺「%s」' % q); bad+=1
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.34'); bad+=1
 if '@"【运动/商家回读断链修复+日志降噪】v6.9.34：' not in pe:
     print('  ❌ changelog 缺 v6.9.34 首条'); bad+=1
@@ -4092,7 +4092,7 @@ if 'skipDone6935' not in mgr or 'afStepIsFullDone670(stepKeys[startIdx6926], don
 if 'sSerialStepOrder6920 = (NSInteger)startIdx6926;' not in mgr:
     print('  ❌ 续跑顺序编号未接着已派发步数'); bad+=1
 # 版本 / changelog / 不破坏既有
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.35'); bad+=1
 if '@"【链路不再漏跑（金豆联动一律让位+动态总时长+保留剩余步骤2分钟接续+断点续跑加固）】v6.9.35：' not in pe:
     print('  ❌ changelog 缺 v6.9.35 首条'); bad+=1
@@ -4136,7 +4136,7 @@ if 'sSerialNoConfirmStreak6936 >= 2 && idx < steps.count' not in mgr:
     print('  ❌ 缺连续 2 步未确认早停'); bad+=1
 if '连续 2 步未获确认（无动作或无回包，页面/桥可能不可用），提前收口本轮' not in mgr:
     print('  ❌ 缺早停日志'); bad+=1
-if 'sSerialGapFillMinWaitSec = 180.0;' not in mgr or '190.0 * NSEC_PER_SEC' not in mgr:
+if 'sSerialGapFillMinWaitSec = 180.0;' not in mgr or 'afTryGapFillAuto6937' not in mgr:
     print('  ❌ 缺 3 分钟快速补漏'); bad+=1
 # ④ 计数修正
 if 'if ([cleanStage hasPrefix:@"任务调度 · "] || [cleanStage hasPrefix:@"日常任务："]) return;' not in mgr:
@@ -4149,7 +4149,7 @@ if 'sSerialLastCountedStepIdx6936 != (NSInteger)(steps.count - 1)' not in mgr:
 if 'if ([stepKey isEqualToString:@"patrol"]) {' not in mgr or 'sMonopolyBatchSettledAt6936' not in mgr:
     print('  ❌ 缺保护地模块级收尾证据'); bad+=1
 # 版本 / changelog / 回归
-if '#define AF_VERSION_TAG  @"v6.9.36"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.36"' not in mgr:
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
     print('  ❌ 版本号未升 v6.9.36'); bad+=1
 if '@"【零动作不再假完成+未确认连续早停+3分钟快速补漏+计数修正】v6.9.36：' not in pe:
     print('  ❌ changelog 缺 v6.9.36 首条'); bad+=1
@@ -4159,6 +4159,51 @@ for keep in ['afSerialModuleSettled6925', 'afIsSerialRouteRunning6932', 'sSerial
 if bad==0: print('  ✅ v6.9.36 零动作观察窗+动作日志+未确认早停+计数修正+保护地证据就位（零新增发包/零风控放宽）')
 raise SystemExit(bad)
 PY6936
+[ $? -ne 0 ] && FAIL=$((FAIL+1))
+
+say "===== 7.83 v6.9.37 补漏到点自动唤醒+空闲收尾死锁修复 ====="
+python3 - "$MGR" "$PE" <<'PY6937'
+import sys
+mgr=open(sys.argv[1],encoding='utf-8').read()
+pe=open(sys.argv[2],encoding='utf-8').read()
+bad=0
+# ① 补漏到点自动唤醒
+if 'static void afTryGapFillAuto6937(NSUInteger expectToken, NSInteger attempt)' not in mgr:
+    print('  ❌ 缺补漏到点自动唤醒函数'); bad+=1
+if '任务调度 · 补漏到点：自动发起静默补漏复核（不等后台循环间隔）' not in mgr:
+    print('  ❌ 缺补漏到点唤醒日志'); bad+=1
+if 'afTryGapFillAuto6937(myRunToken, 0);' not in mgr:
+    print('  ❌ 收尾处未预约补漏定时器'); bad+=1
+if mgr.count('afTryGapFillAuto6937(myRunToken, 0);') < 2:
+    print('  ❌ 补漏轮 20 分钟最后确认未预约定时器'); bad+=1
+if 'sSerialGapFillMinWaitSec + 10.0' not in mgr:
+    print('  ❌ 补漏定时延迟未按等待门槛计算'); bad+=1
+# ② 补漏到期豁免相邻轮次 10 分钟间隔 / 启动 10 分钟门槛
+if 'BOOL gapFillDue6937 = (sSerialGapFillPending && sSerialGapFillCountToday < 2 &&' not in mgr:
+    print('  ❌ 缺补漏到期豁免判定'); bad+=1
+if '任务调度 · 补漏到点：跳过相邻轮次 10 分钟间隔，直接进入补漏复核' not in mgr:
+    print('  ❌ 缺补漏豁免间隔日志'); bad+=1
+if 'if (!gapFillDue6937 && sSerialRoutineStartedAt > 0 && (nowSec - sSerialRoutineStartedAt < 600.0)) {' not in mgr:
+    print('  ❌ 启动 10 分钟门槛未对补漏到期豁免'); bad+=1
+# ③ 空闲收尾兜底死锁修复
+if 'if (afBusy6920 || ((afNeedFinal6920 || sSerialIdleStreak6920 < 2) && !afIdleSettled6930)) {' not in mgr:
+    print('  ❌ 空闲兜底条件未修复（死锁）'); bad+=1
+if 'if (afBusy6920) sSerialIdleStreak6920 = 0;' not in mgr:
+    print('  ❌ 空闲兜底未改为仅锁被占才清零'); bad+=1
+if 'if (afBusy6920 || afNeedFinal6920) sSerialIdleStreak6920 = 0;' in mgr:
+    print('  ❌ 旧的自指死锁清零逻辑仍在'); bad+=1
+if '布尔'.encode('utf-8').decode('utf-8') and False:
+    pass
+for keep in ['afIdleSettled6930', 'sSerialFastGapFill6936', 'sSerialNoConfirmStreak6936', 'sSerialGapFillPending', 'afZeroActionPending6936']:
+    if keep not in mgr:
+        print('  ❌ 既有机制被破坏:', keep); bad+=1
+if '#define AF_VERSION_TAG  @"v6.9.37"' not in pe or '#define AF_PLUGIN_VERSION @"6.9.37"' not in mgr:
+    print('  ❌ 版本号未升 v6.9.37'); bad+=1
+if '@"【补漏到点自动唤醒+空闲收尾死锁修复】v6.9.37：' not in pe:
+    print('  ❌ changelog 缺 v6.9.37 首条'); bad+=1
+if bad==0: print('  ✅ v6.9.37 补漏到点自动唤醒+间隔豁免+空闲收尾死锁修复就位（零新增发包/零风控放宽）')
+raise SystemExit(bad)
+PY6937
 [ $? -ne 0 ] && FAIL=$((FAIL+1))
 
 say "===== 8. changelog 字符串字面量转义检查（教训：v6.5.57 changelog 内写 [model[@\"sections\"] count] 未转义引号导致 CI 编译 error: expected ']' or ','）====="
