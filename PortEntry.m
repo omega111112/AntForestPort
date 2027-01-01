@@ -20,7 +20,7 @@ extern void afDiagPackClear6943(void);
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.44"
+#define AF_VERSION_TAG  @"v6.9.45"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5375,6 +5375,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【数据总览（每日能量归档）+柱图曲线】v6.9.45：①新增每日能量归档（NSUserDefaults，按 UID 隔离，最多保留 31 天）：每次今日能量累加（收气泡/能量雨/打地鼠/物种刮卡/保护地巡护）、跨天清零前（把昨天收盘值写到昨天日期桶，不记到今天）、打开数据总览时都会落当天真值；不补造历史、零发包、不改任何入账口径。②新面板「数据总览」：最近 7 天（7 根柱，每根 1 天）/ 最近 30 天（6 根柱，每 5 天并 1 根、柱底标桶起始日）分段切换并记住选择，布局按「今天在最右」；绿柱柱顶标真实克数（今天那根更亮、日期标红），叠加红色平滑曲线；两列大数字「🍃 近 7/30 天收获」与「📈 累计收获」，下方「今日 / 区间日均 / 本地已记录天数」。③入口两处：主面板统计卡「累计」那一行点击（带 › 提示）弹出数据总览（关闭按钮返回），设置 → 数据总览（每日能量归档）。纯展示，零新增发包、零调度/门禁/风控/入账改动；无纸化与设置总览卡按你的要求本版不动。",
                 @"【进度按本轮模块计数】v6.9.44：任务状态栏只有 15 个任务、右上角进度却显示 16，是因为进度分母一直是「串行步骤数」：领奖励拆 4 步（领奖励/森林寻宝/绿洲乐园/阶梯大奖）、庄园拆 3 步（庄园日常/小鸡睡觉/庄园抽抽乐）、海洋拆 2 步（海洋清理/海洋任务），全部模块开启时其实是 18 步；而状态栏 15 项是固定今日清单（含 无纸化阅读/捐蛋/捐步 这三个不在串行链里的项），两套口径本就不一致。现右上角进度与「任务实时动态」面板的 x/y 统一改为「本轮模块数」：内部子步只算其所在模块一项，分母=本轮实际入链模块数（补漏/侦察轮只算残留模块），分子=当前模块序号，与动态面板胶囊网格行数一一对应；进度条按「模块序号 + 模块内子步比例」平滑推进；动态面板主标题改为「第 X/Y 项 · 模块名（子步 a/b：子步名）」，状态栏「N 项 · M 步」步数明细保留不变。仅展示口径，零新增发包、零调度/门禁/风控/入账改动。",
                 @"【任务实时动态+内存状态快照+本轮证据三态+全量诊断包】v6.9.43：参考太子专属版 3.3.4 的 serialLiveHUDInfo/三色动态口径，解决「任务状态进度显示不准、只有日志可看、排障看不到官方日志」三件事，全部纯展示零新增发包。①【内存实时快照】原进度读 NSUserDefaults 轨迹且 300 秒就过期，领奖励/海洋这类长步骤正常也掉落成「巡检中」；现新增内存状态机（模式/总步数/当前步/步骤名/阶段/等待原因/等待起点/看门狗上限/后台放行），在串行链起点、派发、进等待、后台25秒放行、硬上限安全收口、预算收口/接续、提前收口、正常收尾逐点写入，UI 只读这一份，不再受 300 秒过期与磁盘延迟影响；右上角进度同步升级为「日常任务 领奖励 7/16 · 等金豆 12/150s」。②【本轮证据三态】在 recordStage 统一归类模块证据（有产出 / 服务端确认无新任务 / 饱和），带 UI 文案过滤与「正在/等待/超时/异常/跳过…」负向词，状态按「本轮步序快照 + 位置 + 证据」判定：绿=完成、蓝=无新任务、橙=待重查或已放行、红=执行中/待跑、灰=不涉及/关闭；补漏/侦察轮自动把本轮不含的模块折叠，不再满屏红。③【任务实时动态面板】设置 → 任务实时动态（本轮步骤）：1 秒刷新只读，显示模式/阶段、第 X/Y 步、等待原因与已等/上限秒数、进度条、本轮模块胶囊网格、可折叠的不涉及/关闭分组、能量线四开关、本轮顺序；不发包、不改任何判据。④【诊断包（全量运行日志）】新增跨重启 4000 条环形缓冲，recordStage 全量留档 + NSLog 全量捕获（含不进面板的诊断 · 与官方探针/异常），与 300 条收取日志分离；支持查看 / 导出 txt（附抓包记录）/ 清空。",
                 @"【浇水日志精简+做面包保留线下调+重跑文案】v6.9.42：①浇水日志精简（方案A）——真机 01-01 日志里每位好友成功打 16 行（凭据/限额/请求第N次/回包/成功N/本次完成，×3 次浇水），51 位好友把 284 条日志打满、其他模块日志全被挤掉；现单好友过程诊断先进缓冲：成功只留 1 行「浇水 · 好友：成功 3/3，66 g」，失败/异常才把该好友凭据/限额/请求/回包整段展开（排障信息一条不少），今日已浇满/黑名单/无效好友跳过静默计数、收尾合并 1 行「N 位好友已跳过」，任务结束行附「成功 X 位 / 跳过 Y 位 / 失败 Z 位，共 W g，耗时 T 秒」；仅日志口径，零发包/判据/去重/风控改动。②零食机做面包保留线默认 1710→180（对齐上游 makesnack 只留一顿 180g 保底）：原 1710 需库存≥1710+cost≈1770 才触发而上限仅 1800，几乎永不做面包；老默认 1710 一次性迁移到 180（用户手设其他值不动）；「余粮 1726g 低于保留线 1710g」文案修正为「余粮 Xg，做 1 份扣 Yg 后剩 Zg 会低于保留线 Rg」，未开启日志补 enabled/costFood/stock。③「日常任务 · 重跑已完成，恢复原有后台任务运作」改为「日常任务 · 手动重跑已结束，后台常规调度恢复」。",
@@ -6006,6 +6007,320 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
 @end
 
 // ======================================================================
+// v6.9.45: 数据总览（每日能量归档展示：最近 7 天 / 最近 30 天柱图 + 红色平滑曲线）
+//   数据来源：AntForestManager afEnergyOverviewData6945Range30:（本地 NSUserDefaults 归档，
+//   按 UID 隔离、最多 31 天、今天在最右）。纯展示，不发包、不写任何调度/判据状态；
+//   只有「最近 7 天 / 最近 30 天」分段选择存 NSUserDefaults 偏好。
+// ======================================================================
+@interface AFEnergyChartView6945 : UIView
+@property (nonatomic, copy) NSArray<NSDictionary<NSString *, id> *> *buckets;
+@end
+
+@implementation AFEnergyChartView6945
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.userInteractionEnabled = NO;
+        self.contentMode = UIViewContentModeRedraw;
+    }
+    return self;
+}
+- (void)setBuckets:(NSArray<NSDictionary<NSString *, id> *> *)buckets {
+    _buckets = [buckets copy];
+    [self setNeedsDisplay];
+}
+- (void)drawRect:(CGRect)rect {
+    NSArray<NSDictionary<NSString *, id> *> *b = self.buckets ?: @[];
+    if (!b.count) return;
+    CGFloat W = rect.size.width, H = rect.size.height;
+    if (W < 40 || H < 40) return;
+    CGFloat topPad = 26.0, bottomPad = 20.0, sidePad = 10.0;
+    CGFloat baseY = H - bottomPad;
+    CGFloat chartH = MAX(1.0, baseY - topPad);
+    NSInteger maxV = 1;
+    for (NSDictionary *d in b) {
+        NSInteger v = [d[@"value"] integerValue];
+        if (v > maxV) maxV = v;
+    }
+    NSUInteger n = b.count;
+    CGFloat slot = (W - sidePad * 2.0) / (CGFloat)n;
+    CGFloat barW = MIN(30.0, MAX(8.0, slot * 0.46));
+
+    // 基线
+    UIBezierPath *base = [UIBezierPath bezierPath];
+    [base moveToPoint:CGPointMake(sidePad, baseY)];
+    [base addLineToPoint:CGPointMake(W - sidePad, baseY)];
+    base.lineWidth = 1.0;
+    [[UIColor colorWithRed:0.47 green:0.69 blue:0.80 alpha:0.30] setStroke];
+    [base stroke];
+
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.alignment = NSTextAlignmentCenter;
+    NSDictionary *valOn = @{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightBold],
+                            NSForegroundColorAttributeName: [UIColor colorWithRed:0.11 green:0.42 blue:0.29 alpha:1.0],
+                            NSParagraphStyleAttributeName: ps};
+    NSDictionary *valOff = @{NSFontAttributeName: [UIFont monospacedDigitSystemFontOfSize:9 weight:UIFontWeightRegular],
+                             NSForegroundColorAttributeName: [UIColor colorWithRed:0.62 green:0.70 blue:0.76 alpha:1.0],
+                             NSParagraphStyleAttributeName: ps};
+    NSDictionary *labNor = @{NSFontAttributeName: [UIFont systemFontOfSize:9 weight:UIFontWeightRegular],
+                             NSForegroundColorAttributeName: [UIColor colorWithRed:0.54 green:0.65 blue:0.72 alpha:1.0],
+                             NSParagraphStyleAttributeName: ps};
+    NSDictionary *labToday = @{NSFontAttributeName: [UIFont systemFontOfSize:9 weight:UIFontWeightBold],
+                               NSForegroundColorAttributeName: [UIColor colorWithRed:0.90 green:0.24 blue:0.24 alpha:1.0],
+                               NSParagraphStyleAttributeName: ps};
+
+    NSMutableArray<NSValue *> *pts = [NSMutableArray array];
+    for (NSUInteger i = 0; i < n; i++) {
+        NSDictionary *d = b[i];
+        NSInteger val = [d[@"value"] integerValue];
+        BOOL isToday = [d[@"isToday"] boolValue];
+        CGFloat cx = sidePad + slot * (i + 0.5);
+        CGFloat barH = val > 0 ? MAX(3.0, chartH * (CGFloat)val / (CGFloat)maxV) : 2.0;
+        CGRect barRect = CGRectMake(cx - barW / 2.0, baseY - barH, barW, barH);
+        UIBezierPath *bp = [UIBezierPath bezierPathWithRoundedRect:barRect
+                                                  byRoundingCorners:UIRectCornerTopLeft | UIRectCornerTopRight
+                                                        cornerRadii:CGSizeMake(3.0, 3.0)];
+        UIColor *barColor = val > 0
+            ? [UIColor colorWithRed:0.24 green:0.70 blue:0.44 alpha:(isToday ? 0.98 : 0.82)]
+            : [UIColor colorWithRed:0.24 green:0.70 blue:0.44 alpha:0.22];
+        [barColor setFill];
+        [bp fill];
+        NSString *valText = [NSString stringWithFormat:@"%ld", (long)val];
+        [valText drawInRect:CGRectMake(cx - slot / 2.0, baseY - barH - 15.0, slot, 12.0)
+             withAttributes:(val > 0 ? valOn : valOff)];
+        NSString *labText = [d[@"label"] isKindOfClass:NSString.class] ? d[@"label"] : @"";
+        [labText drawInRect:CGRectMake(cx - slot / 2.0, baseY + 4.0, slot, 12.0)
+             withAttributes:(isToday ? labToday : labNor)];
+        CGFloat py = (val > 0) ? (baseY - barH) : baseY;
+        [pts addObject:[NSValue valueWithCGPoint:CGPointMake(cx, py)]];
+    }
+
+    // 红色平滑曲线（与柱顶同一归一化高度，0 值落基线上）
+    if (pts.count >= 2) {
+        UIBezierPath *line = [UIBezierPath bezierPath];
+        [line moveToPoint:[pts[0] CGPointValue]];
+        for (NSUInteger i = 1; i < pts.count; i++) {
+            CGPoint a = [pts[i - 1] CGPointValue];
+            CGPoint c = [pts[i] CGPointValue];
+            CGFloat mx = (a.x + c.x) / 2.0;
+            [line addCurveToPoint:c controlPoint1:CGPointMake(mx, a.y) controlPoint2:CGPointMake(mx, c.y)];
+        }
+        line.lineWidth = 1.8;
+        line.lineCapStyle = kCGLineCapRound;
+        line.lineJoinStyle = kCGLineJoinRound;
+        [[UIColor colorWithRed:0.90 green:0.24 blue:0.24 alpha:0.92] setStroke];
+        [line stroke];
+        for (NSValue *pv in pts) {
+            CGPoint p = [pv CGPointValue];
+            UIBezierPath *dot = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(p.x - 2.2, p.y - 2.2, 4.4, 4.4)];
+            [[UIColor colorWithRed:0.90 green:0.24 blue:0.24 alpha:1.0] setFill];
+            [dot fill];
+        }
+    }
+}
+@end
+
+@interface AFEnergyOverviewPanel6945 : UIViewController
+@property (nonatomic, assign) BOOL range30;
+@property (nonatomic, strong) UIButton *btn7;
+@property (nonatomic, strong) UIButton *btn30;
+@property (nonatomic, strong) UILabel *rangeTitleLabel;
+@property (nonatomic, strong) UILabel *rangeValueLabel;
+@property (nonatomic, strong) UILabel *totalValueLabel;
+@property (nonatomic, strong) UILabel *subLineLabel;
+@property (nonatomic, strong) AFEnergyChartView6945 *chart;
+@end
+
+@implementation AFEnergyOverviewPanel6945
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    afThemeApply(self);
+    self.title = @"数据总览";
+    self.range30 = [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnergyOverviewRange30V1"];
+
+    UIScrollView *sv = [[UIScrollView alloc] init];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.alwaysBounceVertical = YES;
+    [self.view addSubview:sv];
+    UIStackView *root = [[UIStackView alloc] init];
+    root.axis = UILayoutConstraintAxisVertical;
+    root.spacing = 12;
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    [sv addSubview:root];
+    [NSLayoutConstraint activateConstraints:@[
+        [sv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [sv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [sv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [sv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [root.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:14],
+        [root.leadingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.leadingAnchor constant:16],
+        [root.trailingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.trailingAnchor constant:-16],
+        [root.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-24],
+        [root.widthAnchor constraintEqualToAnchor:sv.frameLayoutGuide.widthAnchor constant:-32],
+    ]];
+
+    // 1. 分段：最近 7 天 / 最近 30 天
+    UIStackView *seg = [[UIStackView alloc] init];
+    seg.axis = UILayoutConstraintAxisHorizontal;
+    seg.distribution = UIStackViewDistributionFillEqually;
+    seg.spacing = 2;
+    seg.backgroundColor = [UIColor colorWithRed:0.83 green:0.91 blue:0.95 alpha:0.75];
+    seg.layer.cornerRadius = 11;
+    seg.clipsToBounds = YES;
+    seg.translatesAutoresizingMaskIntoConstraints = NO;
+    self.btn7 = [self afEnergySegButton6945:@"最近 7 天" tag:7];
+    self.btn30 = [self afEnergySegButton6945:@"最近 30 天" tag:30];
+    [seg addArrangedSubview:self.btn7];
+    [seg addArrangedSubview:self.btn30];
+    [root addArrangedSubview:seg];
+    [seg.heightAnchor constraintEqualToConstant:34].active = YES;
+
+    // 2. 两列大数字：区间收获 / 累计收获
+    UIView *numCard = [[UIView alloc] init];
+    afGlassCard(numCard, 20);
+    numCard.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addArrangedSubview:numCard];
+
+    self.rangeTitleLabel = [self afEnergyLabel6945:12 weight:UIFontWeightMedium color:[UIColor colorWithRed:0.44 green:0.58 blue:0.66 alpha:1.0]];
+    self.rangeTitleLabel.textAlignment = NSTextAlignmentCenter;
+    self.rangeTitleLabel.text = @"🍃 近 7 天收获";
+    self.rangeValueLabel = [self afEnergyLabel6945:25 weight:UIFontWeightBold color:[UIColor colorWithRed:0.11 green:0.42 blue:0.29 alpha:1.0]];
+    self.rangeValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:25 weight:UIFontWeightBold];
+    self.rangeValueLabel.textAlignment = NSTextAlignmentCenter;
+    self.rangeValueLabel.adjustsFontSizeToFitWidth = YES;
+    self.rangeValueLabel.minimumScaleFactor = 0.6;
+    self.rangeValueLabel.text = @"-";
+    UILabel *totalTitleLabel = [self afEnergyLabel6945:12 weight:UIFontWeightMedium color:[UIColor colorWithRed:0.44 green:0.58 blue:0.66 alpha:1.0]];
+    totalTitleLabel.textAlignment = NSTextAlignmentCenter;
+    totalTitleLabel.text = @"📈 累计收获";
+    self.totalValueLabel = [self afEnergyLabel6945:25 weight:UIFontWeightBold color:[UIColor colorWithRed:0.16 green:0.45 blue:0.72 alpha:1.0]];
+    self.totalValueLabel.font = [UIFont monospacedDigitSystemFontOfSize:25 weight:UIFontWeightBold];
+    self.totalValueLabel.textAlignment = NSTextAlignmentCenter;
+    self.totalValueLabel.adjustsFontSizeToFitWidth = YES;
+    self.totalValueLabel.minimumScaleFactor = 0.6;
+    self.totalValueLabel.text = @"-";
+    UIStackView *col1 = [[UIStackView alloc] initWithArrangedSubviews:@[self.rangeTitleLabel, self.rangeValueLabel]];
+    col1.axis = UILayoutConstraintAxisVertical;
+    col1.alignment = UIStackViewAlignmentCenter;
+    col1.spacing = 4;
+    UIStackView *col2 = [[UIStackView alloc] initWithArrangedSubviews:@[totalTitleLabel, self.totalValueLabel]];
+    col2.axis = UILayoutConstraintAxisVertical;
+    col2.alignment = UIStackViewAlignmentCenter;
+    col2.spacing = 4;
+    UIView *divider = [[UIView alloc] init];
+    divider.backgroundColor = [UIColor colorWithRed:0.47 green:0.69 blue:0.80 alpha:0.28];
+    divider.translatesAutoresizingMaskIntoConstraints = NO;
+    [divider.widthAnchor constraintEqualToConstant:1].active = YES;
+    [divider.heightAnchor constraintEqualToConstant:38].active = YES;
+    UIStackView *cols = [[UIStackView alloc] initWithArrangedSubviews:@[col1, divider, col2]];
+    cols.axis = UILayoutConstraintAxisHorizontal;
+    cols.distribution = UIStackViewDistributionFillEqually;
+    cols.alignment = UIStackViewAlignmentCenter;
+    cols.translatesAutoresizingMaskIntoConstraints = NO;
+    [numCard addSubview:cols];
+    [NSLayoutConstraint activateConstraints:@[
+        [cols.topAnchor constraintEqualToAnchor:numCard.topAnchor constant:14],
+        [cols.leadingAnchor constraintEqualToAnchor:numCard.leadingAnchor constant:8],
+        [cols.trailingAnchor constraintEqualToAnchor:numCard.trailingAnchor constant:-8],
+        [cols.bottomAnchor constraintEqualToAnchor:numCard.bottomAnchor constant:-12],
+    ]];
+    self.subLineLabel = [self afEnergyLabel6945:11.5 weight:UIFontWeightRegular color:[UIColor colorWithRed:0.44 green:0.58 blue:0.66 alpha:1.0]];
+    self.subLineLabel.textAlignment = NSTextAlignmentCenter;
+    self.subLineLabel.text = @"-";
+    [root addArrangedSubview:self.subLineLabel];
+
+    // 3. 柱图 + 红色平滑曲线
+    UIView *chartCard = [[UIView alloc] init];
+    afGlassCard(chartCard, 20);
+    chartCard.translatesAutoresizingMaskIntoConstraints = NO;
+    [root addArrangedSubview:chartCard];
+    UILabel *chartTitle = [self afEnergyLabel6945:12 weight:UIFontWeightBold color:[UIColor colorWithWhite:0.55 alpha:1.0]];
+    chartTitle.text = @"每日获取能量走势（今天在最右）";
+    chartTitle.translatesAutoresizingMaskIntoConstraints = NO;
+    [chartCard addSubview:chartTitle];
+    self.chart = [[AFEnergyChartView6945 alloc] init];
+    self.chart.translatesAutoresizingMaskIntoConstraints = NO;
+    [chartCard addSubview:self.chart];
+    [NSLayoutConstraint activateConstraints:@[
+        [chartTitle.topAnchor constraintEqualToAnchor:chartCard.topAnchor constant:12],
+        [chartTitle.leadingAnchor constraintEqualToAnchor:chartCard.leadingAnchor constant:12],
+        [chartTitle.trailingAnchor constraintEqualToAnchor:chartCard.trailingAnchor constant:-12],
+        [self.chart.topAnchor constraintEqualToAnchor:chartTitle.bottomAnchor constant:2],
+        [self.chart.leadingAnchor constraintEqualToAnchor:chartCard.leadingAnchor constant:6],
+        [self.chart.trailingAnchor constraintEqualToAnchor:chartCard.trailingAnchor constant:-6],
+        [self.chart.bottomAnchor constraintEqualToAnchor:chartCard.bottomAnchor constant:-10],
+        [self.chart.heightAnchor constraintEqualToConstant:200],
+    ]];
+
+    // 4. 说明与图例
+    UILabel *note = [self afEnergyLabel6945:11 weight:UIFontWeightRegular color:[UIColor colorWithWhite:0.50 alpha:1.0]];
+    note.numberOfLines = 0;
+    note.text = @"图例：绿柱 = 每根代表当天（30 天模式为每 5 天并 1 根，柱底标该桶起始日）获取的绿色能量，柱顶为真实克数；红线 = 同一归一化比例的走势；今天那根日期标红。\n口径：每天「今日获取能量」的收盘值按账号隔离写入本机归档，最多保留 31 天。升级本版之前的日期按 0 计，不补造历史；累计为历史累计值。\n分段切换与查看只读本地归档，不发包、不改任何任务判据与调度。";
+    [root addArrangedSubview:note];
+}
+- (UILabel *)afEnergyLabel6945:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = [UIFont systemFontOfSize:size weight:weight];
+    l.textColor = color;
+    l.numberOfLines = 0;
+    return l;
+}
+- (UIButton *)afEnergySegButton6945:(NSString *)title tag:(NSInteger)tag {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.tag = tag;
+    [b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    b.layer.cornerRadius = 9;
+    b.clipsToBounds = YES;
+    [b addTarget:self action:@selector(afEnergyRangeTapped6945:) forControlEvents:UIControlEventTouchUpInside];
+    return b;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refresh6945];
+}
+- (void)afEnergyRangeTapped6945:(UIButton *)sender {
+    BOOL r30 = (sender.tag == 30);
+    if (r30 == self.range30) return;
+    self.range30 = r30;
+    [[NSUserDefaults standardUserDefaults] setBool:r30 forKey:@"afEnergyOverviewRange30V1"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self refresh6945];
+}
+- (void)afEnergyRefreshSeg6945 {
+    [self afEnergyTintSeg6945:self.btn7 on:!self.range30];
+    [self afEnergyTintSeg6945:self.btn30 on:self.range30];
+}
+- (void)afEnergyTintSeg6945:(UIButton *)b on:(BOOL)on {
+    if (!b) return;
+    b.backgroundColor = on ? [UIColor colorWithWhite:1.0 alpha:0.95] : [UIColor clearColor];
+    [b setTitleColor:(on ? [UIColor colorWithRed:0.11 green:0.48 blue:0.30 alpha:1.0]
+                         : [UIColor colorWithRed:0.36 green:0.50 blue:0.60 alpha:1.0])
+            forState:UIControlStateNormal];
+}
+- (void)refresh6945 {
+    AntForestManager *m = [AntForestManager sharedInstance];
+    [m afEnergyArchiveRecordToday6945]; // 打开/切换时把当天最新值回写归档（纯本地）
+    NSDictionary<NSString *, id> *data = [m afEnergyOverviewData6945Range30:self.range30];
+    self.rangeTitleLabel.text = self.range30 ? @"🍃 近 30 天收获" : @"🍃 近 7 天收获";
+    self.rangeValueLabel.text = [NSString stringWithFormat:@"%ld g", (long)[data[@"sum"] integerValue]];
+    NSInteger total = [data[@"total"] integerValue];
+    self.totalValueLabel.text = total >= 1000
+        ? [NSString stringWithFormat:@"%.2f kg", total / 1000.0]
+        : [NSString stringWithFormat:@"%ld g", (long)total];
+    self.subLineLabel.text = [NSString stringWithFormat:@"今日 %ld g · 区间日均 %ld g · 本地已记录 %ld 天",
+                              (long)[data[@"today"] integerValue], (long)[data[@"avg"] integerValue],
+                              (long)[data[@"recordedDays"] integerValue]];
+    id buckets = data[@"buckets"];
+    self.chart.buckets = [buckets isKindOfClass:NSArray.class] ? buckets : @[];
+    [self afEnergyRefreshSeg6945];
+}
+- (void)closeModal6945 {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+// ======================================================================
 // v6.9.43: 诊断包（全量运行日志）面板：查看 / 导出 / 清除
 //   存储与 NSLog 捕获入口在 AntForestManager.m（extern 见文件头）
 // ======================================================================
@@ -6279,6 +6594,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UIButton *helpRow = [self settingsButtonWithTitle:@"使用说明" detail:@"全部功能与隐藏操作：全局开关、四列开关、绿叶手势、日志操作" icon:@"book.fill" action:@selector(showHelp)];
     UIButton *taskLiveRow = [self settingsButtonWithTitle:@"任务实时动态（本轮步骤）" detail:@"1 秒刷新：模式 / 第几步 / 等待原因与上限 / 各模块完成·无新任务·待重查·执行中·待跑" icon:@"waveform.path.ecg" action:@selector(showSerialLivePanel6943)];
     UIButton *diagPackRow = [self settingsButtonWithTitle:@"诊断包（全量运行日志）" detail:@"记录插件全部运行日志（含诊断 · 探针与 NSLog），可查看 / 导出 / 清除，跨重启保留 4000 条" icon:@"doc.text.magnifyingglass" action:@selector(showDiagnosticPack6943)];
+    UIButton *energyOverviewRow = [self settingsButtonWithTitle:@"数据总览（每日能量归档）" detail:@"最近 7 天 / 30 天柱图 + 红色曲线：按天记录每日获取能量（按账号隔离，最多 31 天，今天在最右），纯本地读取不发包" icon:@"chart.bar.fill" action:@selector(showEnergyOverviewPanel6945)];
     UIButton *manualRow = [self settingsButtonWithTitle:@"手动操作面板" detail:@"一键立即收好友能量、收自己、浇水、庄园体检、新村、领奖励、1V1、海洋监控" icon:@"hand.tap.fill" action:@selector(showManualPanel)];
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
@@ -6340,7 +6656,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:taskLiveRow]; [contentView addSubview:diagPackRow]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:taskLiveRow]; [contentView addSubview:diagPackRow]; [contentView addSubview:energyOverviewRow]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -6428,7 +6744,8 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         [stepReviveSwitch690.trailingAnchor constraintEqualToAnchor:stepReviveRow690.trailingAnchor constant:-18], [stepReviveSwitch690.centerYAnchor constraintEqualToAnchor:stepReviveRow690.centerYAnchor],
         [taskLiveRow.topAnchor constraintEqualToAnchor:stepReviveRow690.bottomAnchor constant:12], [taskLiveRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskLiveRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskLiveRow.heightAnchor constraintEqualToConstant:70],
         [diagPackRow.topAnchor constraintEqualToAnchor:taskLiveRow.bottomAnchor constant:12], [diagPackRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [diagPackRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [diagPackRow.heightAnchor constraintEqualToConstant:70],
-        [diagPackRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [energyOverviewRow.topAnchor constraintEqualToAnchor:diagPackRow.bottomAnchor constant:12], [energyOverviewRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [energyOverviewRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [energyOverviewRow.heightAnchor constraintEqualToConstant:70],
+        [energyOverviewRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -6461,7 +6778,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
         @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
         @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653, sportsRouteRow690, stepReviveRow690],
-        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, taskLiveRow, diagPackRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
+        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, taskLiveRow, diagPackRow, energyOverviewRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
     };
     [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
     [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
@@ -7072,6 +7389,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
 - (void)showHelp { afPushCard(self, [[AntForestHelpPanel alloc] init]); }
 - (void)showSerialLivePanel6943 { afPushCard(self, [[AFSerialLivePanel6943 alloc] init]); }
 - (void)showDiagnosticPack6943 { afPushCard(self, [[AFDiagnosticPackPanel6943 alloc] init]); }
+- (void)showEnergyOverviewPanel6945 { afPushCard(self, [[AFEnergyOverviewPanel6945 alloc] init]); }
 - (void)showManualPanel { afPushCard(self, [[AntForestManualPanel alloc] init]); }
 
 - (void)exportRiskCooldown {
@@ -7627,6 +7945,13 @@ static UIImage *afCategoryIcon(NSInteger cat, CGFloat size) {
     UITapGestureRecognizer *afRankTap604 = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showFriendRankFromLog604)];
     [todayRow addGestureRecognizer:afRankTap604];
     UIStackView *totalRow = [self compactStatRowWithIcon:@"chart.bar.fill" label:self.totalLabel];
+    // v6.9.45: 点「累计」行打开「数据总览」（每日能量归档：7 天/30 天柱图 + 曲线），只读展示不发包
+    totalRow.userInteractionEnabled = YES;
+    [totalRow addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showEnergyOverviewFromLog6945)]];
+    UIImageView *totalChevron695 = [[UIImageView alloc] initWithImage:afSymbolImage(@"chevron.right", @"chevron.right", 11, UIImageSymbolWeightSemibold)];
+    totalChevron695.tintColor = afMutedColor();
+    totalChevron695.contentMode = UIViewContentModeScaleAspectFit;
+    [totalRow addArrangedSubview:totalChevron695];
     UIStackView *leftStats = [[UIStackView alloc] initWithArrangedSubviews:@[todayRow, totalRow]];
     leftStats.axis = UILayoutConstraintAxisVertical;
     leftStats.spacing = 8;
@@ -8924,6 +9249,18 @@ static BOOL afIsQuietDisplayLog6934(NSString *raw) {
 // v6.0.5: 日志面板点"今日能量"打开收取排行榜（本类自有方法，勿复用设置页的 showFriendRank61）。
 // 关键：日志面板是裸 present 出来的、没有 navigationController，不能用 afPushCard（会静默返回=点了没反应）。
 // 必须像 showSettings 一样把榜单包进 UINavigationController 再 present，榜单才有导航栏可返回。
+// v6.9.45: 主面板「累计」行点击 → 数据总览（卡片方式弹出，关闭按钮返回；纯本地读取不发包）
+- (void)showEnergyOverviewFromLog6945 {
+    AFEnergyOverviewPanel6945 *panel = [[AFEnergyOverviewPanel6945 alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:panel];
+    panel.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"关闭"
+                                                                              style:UIBarButtonItemStylePlain
+                                                                             target:panel
+                                                                             action:@selector(closeModal6945)];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
 - (void)showFriendRankFromLog604 {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"afEnableFriendRank61"];
     AntForestFriendRankPanel61 *rankPanel = [[AntForestFriendRankPanel61 alloc] init];

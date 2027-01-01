@@ -46,6 +46,59 @@ static NSString *afStatsScopedKey(NSString *baseKey) {
     return [NSString stringWithFormat:@"%@_%@", baseKey, afStatsScope()];
 }
 
+// ===== v6.9.45: 每日能量归档（按 UID 隔离、最多 31 天；纯本地展示数据，不发包、不改任何判据）=====
+//   写入时机：①每次今日能量累加后 ②跨天清零前把旧值写到旧日期桶 ③打开数据总览时回写当天值。
+//   口径：key=yyyy-MM-dd，value=当天「今日获取能量」的收盘值；不做历史补造，升级前的日期按 0 计。
+static NSString *afEnergyArchiveDayKey6945(NSDate *date) {
+    static NSDateFormatter *f6945 = nil;
+    static dispatch_once_t once6945;
+    dispatch_once(&once6945, ^{
+        f6945 = [[NSDateFormatter alloc] init];
+        f6945.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        f6945.dateFormat = @"yyyy-MM-dd";
+        f6945.timeZone = [NSTimeZone localTimeZone];
+    });
+    return [f6945 stringFromDate:(date ? date : [NSDate date])];
+}
+static NSString *afEnergyArchiveDayLabel6945(NSDate *date) {
+    static NSDateFormatter *f6945 = nil;
+    static dispatch_once_t once6945;
+    dispatch_once(&once6945, ^{
+        f6945 = [[NSDateFormatter alloc] init];
+        f6945.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        f6945.dateFormat = @"M/d";
+        f6945.timeZone = [NSTimeZone localTimeZone];
+    });
+    return [f6945 stringFromDate:(date ? date : [NSDate date])];
+}
+static NSString *afEnergyArchiveStoreKey6945(void) {
+    return afStatsScopedKey(@"afDailyEnergyArchiveV1");
+}
+static void afEnergyArchiveWriteDay6945(NSInteger energy, NSString *dayKey) {
+    if (![dayKey isKindOfClass:NSString.class] || dayKey.length < 8) return;
+    if (energy < 0) energy = 0;
+    if (energy > 1000000) return;
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSDictionary *old = [d dictionaryForKey:afEnergyArchiveStoreKey6945()];
+    NSNumber *prev = [old isKindOfClass:NSDictionary.class] ? old[dayKey] : nil;
+    if (prev && [prev integerValue] == energy) return; // 值没变不写盘，减少无意义 IO
+    NSMutableDictionary *m = old ? [old mutableCopy] : [NSMutableDictionary dictionary];
+    m[dayKey] = @(energy);
+    // 最多保留 31 天（yyyy-MM-dd 字典序即时间序）
+    NSArray<NSString *> *keys = [[m allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    if (keys.count > 31) {
+        for (NSString *k in [keys subarrayWithRange:NSMakeRange(0, keys.count - 31)]) [m removeObjectForKey:k];
+    }
+    [d setObject:[m copy] forKey:afEnergyArchiveStoreKey6945()];
+}
+static NSDictionary<NSString *, NSNumber *> *afEnergyArchiveAll6945(void) {
+    NSDictionary *d = [[NSUserDefaults standardUserDefaults] dictionaryForKey:afEnergyArchiveStoreKey6945()];
+    return [d isKindOfClass:NSDictionary.class] ? d : @{};
+}
+static void afEnergyArchiveRecordToday6945(NSInteger todayEnergy) {
+    afEnergyArchiveWriteDay6945(todayEnergy, afEnergyArchiveDayKey6945(nil));
+}
+
 // v6.5.45 C: uid 路径白名单（对齐安卓 FileUtil.USER_ID_PATTERN，挡住 ".." 与路径分隔符，防止拼进文件名越界）
 static NSString *afSafeLogScope6545(void) {
     NSString *scope = afStatsScope();
@@ -976,6 +1029,7 @@ static void afAddPlayEnergy61(NSInteger grams, NSString *source) {
     [d61 setInteger:mgr61.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
     [d61 setInteger:mgr61.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
     [d61 synchronize];
+    afEnergyArchiveRecordToday6945(mgr61.todayCollectedEnergy); // v6.9.45: 每日能量归档旁路（纯本地展示）
     afAddEnergyBreakdown61(grams, source); // v6.1.4 分项旁路：来源由调用点显式传入
 }
 
@@ -2960,6 +3014,10 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
         [defaults setObject:[defaults stringForKey:@"todayCollectedEnergyDate"] forKey:kDate60];
     NSString *savedDate = [defaults stringForKey:kDate60];
     if (!savedDate.length || ![savedDate isEqualToString:today]) {
+        // v6.9.45: 跨天清零前把昨天的收盘值落到昨天日期桶（按旧日期 key 写，不记到今天）
+        NSInteger oldEnergy6945 = self.todayCollectedEnergy;
+        if (oldEnergy6945 <= 0) oldEnergy6945 = [defaults integerForKey:kToday60];
+        if (savedDate.length >= 8) afEnergyArchiveWriteDay6945(oldEnergy6945, savedDate);
         BOOL hadEnergy = (self.todayCollectedEnergy != 0 || [defaults integerForKey:kToday60] != 0);
         self.todayCollectedEnergy = 0;
         [defaults setInteger:0 forKey:kToday60];
@@ -2986,6 +3044,50 @@ static dispatch_source_t sBackgroundPulseTimer = nil;
             });
         }
     }
+}
+
+// ===== v6.9.45: 每日能量归档 + 数据总览只读数据（纯本地读取，不发包、不改任何判据与调度）=====
+- (void)afEnergyArchiveRecordToday6945 {
+    afEnergyArchiveRecordToday6945(self.todayCollectedEnergy);
+}
+
+// 数据总览：今天在最右。7 天=7 根柱每根 1 天（-6..0）；30 天=6 根柱每根 5 天（-29..-25 … -4..0），
+// 柱底标签取桶起始日；区间和按归档逐日真值累加，无记录日期按 0 计（不补造历史）。
+- (NSDictionary<NSString *, id> *)afEnergyOverviewData6945Range30:(BOOL)range30 {
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    NSDictionary<NSString *, NSNumber *> *archive = afEnergyArchiveAll6945();
+    NSInteger buckets = range30 ? 6 : 7;
+    NSInteger perBucket = range30 ? 5 : 1;
+    NSInteger span = buckets * perBucket;
+    NSInteger sum = 0;
+    NSMutableArray<NSDictionary<NSString *, id> *> *out = [NSMutableArray array];
+    for (NSInteger b = 0; b < buckets; b++) {
+        NSInteger startOff = -span + 1 + b * perBucket;
+        NSInteger bsum = 0;
+        for (NSInteger j = 0; j < perBucket; j++) {
+            NSDate *d = [cal dateByAddingUnit:NSCalendarUnitDay value:(startOff + j) toDate:now options:0] ?: now;
+            bsum += [archive[afEnergyArchiveDayKey6945(d)] integerValue];
+        }
+        NSDate *sd = [cal dateByAddingUnit:NSCalendarUnitDay value:startOff toDate:now options:0] ?: now;
+        sum += bsum;
+        [out addObject:@{
+            @"value": @(bsum),
+            @"label": afEnergyArchiveDayLabel6945(sd),
+            @"isToday": @((BOOL)(b == buckets - 1)),
+        }];
+    }
+    NSInteger days = buckets * perBucket;
+    return @{
+        @"buckets": [out copy],
+        @"sum": @(sum),
+        @"days": @(days),
+        @"avg": @(sum / MAX((NSInteger)1, days)),
+        @"today": @(self.todayCollectedEnergy),
+        @"total": @(self.totalCollectedEnergy),
+        @"recordedDays": @(archive.count),
+        @"range30": @(range30),
+    };
 }
 
 -(void)collectMaturedWaitingBubbles {
@@ -9634,6 +9736,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         [defaultsE setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
                         [defaultsE setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                         [defaultsE synchronize];
+                        afEnergyArchiveRecordToday6945(self.todayCollectedEnergy); // v6.9.45: 每日能量归档旁路
                         afAddEnergyBreakdown61(energyGram, @"species"); // v6.5.9 分类修正：神奇物种独立分项，不再混进领奖/好友
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】获得 %ldg 能量（今日累计 %ldg）", cardName, (long)energyGram, (long)self.todayCollectedEnergy]];
                     } else {
@@ -20597,6 +20700,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
         [defaults setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
         [defaults setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
         [defaults synchronize];
+        afEnergyArchiveRecordToday6945(self.todayCollectedEnergy); // v6.9.45: 每日能量归档旁路
         BOOL isSelf = [userId isEqualToString:self.myUserId] || isAnimalEnergy;
         NSString *source = @"自己";
         if (isAnimalEnergy) {
@@ -21515,6 +21619,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                     [defaults setInteger:self.totalCollectedEnergy forKey:afStatsScopedKey(@"totalCollectedEnergy")];
                     [defaults setInteger:self.todayCollectedEnergy forKey:afStatsScopedKey(@"todayCollectedEnergy")];
                     [defaults synchronize];
+                    afEnergyArchiveRecordToday6945(self.todayCollectedEnergy); // v6.9.45: 每日能量归档旁路
                     afAddEnergyBreakdown61(collected, @"animal"); // v6.1.4 分项旁路：保护地巡护
                     [self recordStage:[NSString stringWithFormat:@"收取 · 保护地巡护动物能量球已成功收取：%ldg（今日累计 %ldg）", (long)collected, (long)self.todayCollectedEnergy]];
                 } else if ([resResultCode isEqualToString:@"ENERGY_CAN_NOT_COLLECT"] || 
@@ -24410,7 +24515,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.44"
+#define AF_PLUGIN_VERSION @"6.9.45"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

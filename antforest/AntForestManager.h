@@ -359,6 +359,9 @@ NS_ASSUME_NONNULL_BEGIN
 
 // v6.5.45 B: 切号时补齐清零每日去重内存态（实现在 AutomationControl 分类末尾）
 - (void)afResetDailyDedupCachesOnAccountSwitch6545;
+// v6.9.45: 每日能量归档 / 数据总览（纯本地读取，不发包、不改判据）
+- (void)afEnergyArchiveRecordToday6945;
+- (NSDictionary<NSString *, id> *)afEnergyOverviewData6945Range30:(BOOL)range30;
 
 @end
 
