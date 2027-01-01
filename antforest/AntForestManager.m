@@ -4355,12 +4355,56 @@ static NSMutableSet<NSString *> *sLiveEvidence6943 = nil;
 static NSMutableSet<NSString *> *sLiveNoWork6943 = nil;
 static NSMutableSet<NSString *> *sLiveSaturated6943 = nil;
 static NSMutableSet<NSString *> *sLiveTimedOutKeys6943 = nil;
+// v6.9.44: 进度口径由「串行步骤数」改为「本轮模块数」（领奖励4步/庄园3步/海洋清理+海洋任务等内部子步
+//   只算其所在模块一项），与「任务实时动态」胶囊网格、日常任务任务数一一对应；纯展示，零调度改动。
+static NSArray<NSString *> *sLiveModuleKeys6943 = nil;      // 本轮去重模块序列（与动态面板胶囊一一对应）
+static NSArray<NSNumber *> *sLiveStepModuleIdx6943 = nil;   // 每步所属模块序号(0-based)
+static NSArray<NSNumber *> *sLiveStepSubIdx6943 = nil;      // 每步在所属模块内的子步序号(0-based)
+static NSArray<NSNumber *> *sLiveStepSubTotal6943 = nil;    // 每步所属模块的子步总数
+static NSUInteger sLiveModuleIdx6943 = 0;                   // 当前模块序号(0-based)
+static NSUInteger sLiveTotalModules6943 = 0;                // 本轮模块总数
+static NSUInteger sLiveSubIdx6943 = 0;                      // 当前模块内子步序号(0-based)
+static NSUInteger sLiveSubTotal6943 = 1;                    // 当前模块子步总数
+
+static void afLiveBuildModules6944(NSArray<NSString *> *stepKeys) {
+    NSMutableArray<NSString *> *mkeys = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *mIdx = [NSMutableArray array];
+    for (NSString *k in stepKeys) {
+        NSString *gk = afTaskOrderGroupKey6926(k);
+        if (!gk.length) gk = k;
+        NSUInteger mi = [mkeys indexOfObject:gk];
+        if (mi == NSNotFound) { mi = mkeys.count; [mkeys addObject:gk]; }
+        [mIdx addObject:@(mi)];
+    }
+    NSMutableArray<NSNumber *> *subIdx = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *subTot = [NSMutableArray array];
+    for (NSUInteger i = 0; i < mIdx.count; i++) {
+        NSUInteger mi = mIdx[i].unsignedIntegerValue;
+        NSUInteger tot = 0, seq = 0;
+        for (NSUInteger j = 0; j < mIdx.count; j++) {
+            if (mIdx[j].unsignedIntegerValue != mi) continue;
+            if (j < i) seq++;
+            tot++;
+        }
+        [subIdx addObject:@(seq)];
+        [subTot addObject:@(tot > 0 ? tot : 1)];
+    }
+    sLiveModuleKeys6943 = [mkeys copy];
+    sLiveStepModuleIdx6943 = [mIdx copy];
+    sLiveStepSubIdx6943 = [subIdx copy];
+    sLiveStepSubTotal6943 = [subTot copy];
+    sLiveTotalModules6943 = mkeys.count;
+}
 
 static void afLiveBegin6943(NSInteger mode, NSArray<NSString *> *stepKeys) {
     sLiveRunMode6943 = mode;
     sLiveStepKeys6943 = [stepKeys copy] ?: @[];
     sLiveTotalSteps6943 = sLiveStepKeys6943.count;
     sLiveStepIndex6943 = 0;
+    afLiveBuildModules6944(sLiveStepKeys6943);
+    sLiveModuleIdx6943 = 0;
+    sLiveSubIdx6943 = 0;
+    sLiveSubTotal6943 = 1;
     sLiveStepKey6943 = @"-";
     sLiveStepName6943 = @"-";
     sLivePhase6943 = @"已启动";
@@ -4381,6 +4425,15 @@ static void afLiveBegin6943(NSInteger mode, NSArray<NSString *> *stepKeys) {
 }
 static void afLiveSetStep6943(NSUInteger idx, NSString *key, NSString *name, NSString *phase) {
     sLiveStepIndex6943 = idx;
+    if (idx < sLiveStepModuleIdx6943.count && idx < sLiveStepSubIdx6943.count && idx < sLiveStepSubTotal6943.count) {
+        sLiveModuleIdx6943 = sLiveStepModuleIdx6943[idx].unsignedIntegerValue;
+        sLiveSubIdx6943 = sLiveStepSubIdx6943[idx].unsignedIntegerValue;
+        sLiveSubTotal6943 = MAX((NSUInteger)1, sLiveStepSubTotal6943[idx].unsignedIntegerValue);
+    } else {
+        sLiveModuleIdx6943 = 0;
+        sLiveSubIdx6943 = 0;
+        sLiveSubTotal6943 = 1;
+    }
     sLiveStepKey6943 = [key copy] ?: @"-";
     sLiveStepName6943 = [name copy] ?: @"-";
     sLivePhase6943 = [phase copy] ?: @"执行中";
@@ -22621,6 +22674,13 @@ static NSString *sAFLogLoadedScope6545 = nil;
         @"liveStepStarted": @((NSInteger)sLiveStepStarted6943),
         @"liveBgYield": @(sLiveBgYield6943),
         @"liveUpdatedAt": @((NSInteger)sLiveUpdated6943),
+        // v6.9.44: 进度按「模块」计数的只读字段（领奖励4步/庄园3步各只算 1 项；stepIdx/stepTotal 保留为步数明细）
+        @"modIdx": (sLiveTotalSteps6943 > 0) ? @(sLiveModuleIdx6943) : @(0),
+        @"modTotal": (sLiveTotalSteps6943 > 0) ? @(sLiveTotalModules6943) : @(0),
+        @"subIdx": (sLiveTotalSteps6943 > 0) ? @(sLiveSubIdx6943) : @(0),
+        @"subTotal": (sLiveTotalSteps6943 > 0) ? @(sLiveSubTotal6943) : @(1),
+        @"moduleName": (([sLiveModuleKeys6943 count] > 0 && sLiveModuleIdx6943 < [sLiveModuleKeys6943 count])
+                        ? afTaskOrderShortName6538(sLiveModuleKeys6943[sLiveModuleIdx6943]) : @""),
         // v6.9.19 ⑤: 真实串行状态（完成确认闸门 / 本模块刷新轮次 / 排队手工单跑），纯展示只读
         @"serialStepGateOpen": @(sSerialStepGateOpen6919),
         @"serialStepRefreshRounds": @(sSerialStepRefreshRounds6919),
@@ -22657,12 +22717,16 @@ static NSString *sAFLogLoadedScope6545 = nil;
         NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
         NSInteger waitElapsed = [s[@"waitElapsedSec"] integerValue];
         NSInteger waitLimit = [s[@"liveWaitLimit"] integerValue];
-        NSInteger idx = [s[@"stepIdx"] integerValue];
-        NSInteger total = [s[@"stepTotal"] integerValue];
+        NSInteger modIdx = [s[@"modIdx"] integerValue];
+        NSInteger modTotal = [s[@"modTotal"] integerValue];
+        NSString *modName = [s[@"moduleName"] isKindOfClass:NSString.class] ? s[@"moduleName"] : @"";
         // v6.9.43: 步骤带 x/y 步序（内存实时快照）；等待带「已等/看门狗上限」更准确
+        // v6.9.44: x/y 改为「本轮模块」口径（领奖励4步/庄园3步/海洋清理+海洋任务各算 1 项），
+        //   与任务状态栏任务数、任务实时动态胶囊网格一一对应；内部子步细节在动态面板看
         NSString *stepTag = step.length ? step : @"巡检";
-        if (step.length && total > 0) {
-            stepTag = [NSString stringWithFormat:@"%@ %ld/%ld", step, (long)MIN(idx + 1, total), (long)total];
+        if (step.length && modTotal > 0) {
+            NSString *disp = modName.length ? modName : step;
+            stepTag = [NSString stringWithFormat:@"%@ %ld/%ld", disp, (long)MIN(modIdx + 1, modTotal), (long)modTotal];
         }
         if (wait.length) {
             // v6.5.65: 薛版格式「日常任务 %@ · 等%@ %lds」已含「等」，waitName 不得再以「等/等待」开头，
@@ -22702,10 +22766,23 @@ static NSString *sAFLogLoadedScope6545 = nil;
         : (sLiveRunMode6943 == 0 ? @"首轮全量"
         : (sLiveRunMode6943 == 1 ? @"静默补漏"
         : (sLiveRunMode6943 == 2 ? @"低频侦察" : @"手动重跑")));
-    NSUInteger idx = hasLive ? MIN(sLiveStepIndex6943, sLiveTotalSteps6943) : 0;
-    CGFloat progress = hasLive ? (CGFloat)idx / (CGFloat)MAX((NSUInteger)1, sLiveTotalSteps6943) : 0.0;
+    // v6.9.44: 进度改为「本轮模块」口径（领奖励4步/庄园3步/海洋清理+海洋任务各只算其所在模块一项），
+    //   分母=本轮实际入链模块数，与下方胶囊网格行数一致；内部子步在 stepText 括号内标注
+    NSUInteger modTotal = hasLive ? MAX(sLiveTotalModules6943, (NSUInteger)1) : 0;
+    NSUInteger modOrd = hasLive ? MIN(sLiveModuleIdx6943 + 1, modTotal) : 0;
+    NSString *modName = (hasLive && sLiveModuleIdx6943 < sLiveModuleKeys6943.count)
+        ? afTaskOrderShortName6538(sLiveModuleKeys6943[sLiveModuleIdx6943]) : @"";
+    if (!modName.length) modName = sLiveStepName6943 ?: @"-";
+    NSUInteger subTotal = MAX((NSUInteger)1, sLiveSubTotal6943);
+    NSUInteger subOrd = MIN(sLiveSubIdx6943 + 1, subTotal);
+    CGFloat progress = 0.0;
+    if (hasLive) {
+        progress = ((CGFloat)sLiveModuleIdx6943 + (CGFloat)MIN(sLiveSubIdx6943, subTotal - 1) / (CGFloat)subTotal) / (CGFloat)modTotal;
+    }
     NSString *stepText = hasLive
-        ? [NSString stringWithFormat:@"第 %lu/%lu 步 · %@", (unsigned long)(idx + 1), (unsigned long)sLiveTotalSteps6943, sLiveStepName6943 ?: @"-"]
+        ? ((subTotal > 1)
+            ? [NSString stringWithFormat:@"第 %lu/%lu 项 · %@（子步 %lu/%lu：%@）", (unsigned long)modOrd, (unsigned long)modTotal, modName, (unsigned long)subOrd, (unsigned long)subTotal, sLiveStepName6943 ?: @"-"]
+            : [NSString stringWithFormat:@"第 %lu/%lu 项 · %@", (unsigned long)modOrd, (unsigned long)modTotal, modName])
         : @"本轮尚未启动";
     NSString *phase = hasLive ? (sLivePhase6943 ?: @"执行中") : @"未启动";
     BOOL waiting = hasLive && [phase isEqualToString:@"等待上一步"] && sLiveWaitSince6943 > 0;
@@ -22780,7 +22857,9 @@ static NSString *sAFLogLoadedScope6545 = nil;
         @{@"name": @"浇水", @"state": self.enableAutoWater ? @"开" : @"关", @"tone": self.enableAutoWater ? @"green" : @"gray"},
     ];
     return @{
-        @"mode": mode, @"hasLive": @(hasLive), @"idx": @(idx), @"total": @(sLiveTotalSteps6943),
+        @"mode": mode, @"hasLive": @(hasLive), @"idx": @(hasLive ? sLiveModuleIdx6943 : 0), @"total": @(sLiveTotalModules6943),
+        @"modIdx": @(sLiveModuleIdx6943), @"modTotal": @(sLiveTotalModules6943),
+        @"subIdx": @(sLiveSubIdx6943), @"subTotal": @(subTotal), @"moduleName": modName ?: @"",
         @"progress": @(MIN(MAX(progress, 0.0), 1.0)), @"stepText": stepText, @"phase": phase,
         @"subText": subText, @"rows": main, @"outRows": out, @"orderText": orderText,
         @"energy": energy, @"running": @(sSerialRoutineRunning),
@@ -24331,7 +24410,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.43"
+#define AF_PLUGIN_VERSION @"6.9.44"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
