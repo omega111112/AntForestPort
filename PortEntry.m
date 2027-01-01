@@ -20,7 +20,7 @@ extern void afDiagPackClear6943(void);
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.45"
+#define AF_VERSION_TAG  @"v6.9.46"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -2073,6 +2073,32 @@ static void afRunExtClaim640(void) {
 //   fresh=1（autoSignInSuccess=true）为本次新签，fresh=0 为今日已签（服务端幂等）；只有 rc≠SUCCESS 或有 err 才算真失败留待下轮。
 // 只发「签到」一个写操作：不领奖、不下单、不消耗芝麻粒、不发 alchemy/exchange 等下单类 RPC。
 // 风控：独立开关(默认关) + 三件套门禁 + 软风控冷却 + UID/北京日去重（今日已处理即写标记，真失败留待下轮）。
+// ===== v6.9.46: 会员领取日志（本地持久化，按账号隔离，最多 120 条；主日志滚动不会挤掉）=====
+static NSString *const kAFMemberClaimLogKey6946 = @"afMemberClaimLog6946";
+static void afMemberClaimLogAppend6946(NSString *line) {
+    if (!line.length) return;
+    NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
+    NSString *key = afPortStatsScopedKey(kAFMemberClaimLogKey6946);
+    NSMutableArray<NSString *> *arr = [[d arrayForKey:key] mutableCopy];
+    if (!arr) arr = [NSMutableArray array];
+    NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
+    fmt.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:8 * 3600];
+    fmt.dateFormat = @"MM-dd HH:mm:ss";
+    NSString *stamp = [fmt stringFromDate:[NSDate date]];
+    [arr insertObject:[NSString stringWithFormat:@"%@ %@", stamp, line] atIndex:0];
+    if (arr.count > 120) [arr removeObjectsInRange:NSMakeRange(120, arr.count - 120)];
+    [d setObject:arr forKey:key];
+    [d synchronize];
+}
+static NSArray<NSString *> *afMemberClaimLogRead6946(void) {
+    id arr = [NSUserDefaults.standardUserDefaults arrayForKey:afPortStatsScopedKey(kAFMemberClaimLogKey6946)];
+    return [arr isKindOfClass:NSArray.class] ? (NSArray<NSString *> *)arr : @[];
+}
+static void afMemberClaimLogClear6946(void) {
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:afPortStatsScopedKey(kAFMemberClaimLogKey6946)];
+    [NSUserDefaults.standardUserDefaults synchronize];
+}
+
 static BOOL afMemberSignInOn6524(void) {
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"afEnableMemberSignIn6524"];
 }
@@ -2141,12 +2167,15 @@ static void afRunMemberSignIn6524(void) {
                     [NSUserDefaults.standardUserDefaults setBool:YES forKey:afMemberSignInDayKey6524()]; // 今日已处理（新签或已签幂等）都写去重，停止当天重试
                     if (fresh) {
                         [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 成功（本次新签，累计签到%@天，本次+%@积分）", sumDay, point]];
+                        afMemberClaimLogAppend6946([NSString stringWithFormat:@"会员签到 · 新签成功（累计签到 %@ 天，+%@ 积分）", sumDay, point]);
                     } else {
                         [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 今日已签到（服务端幂等，autoSignInSuccess空，累计签到%@天），已写去重不再重试", sumDay]];
+                        afMemberClaimLogAppend6946([NSString stringWithFormat:@"会员签到 · 今日已签到（累计签到 %@ 天）", sumDay]);
                     }
                 } else {
                     NSString *err = jo[@"err"] ?: @"";
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"会员签到 · 未成功（rc=%@ autoSignInSuccess=%@%@），下轮再试", jo[@"rc"] ?: @"", autoOk, err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
+                    afMemberClaimLogAppend6946([NSString stringWithFormat:@"会员签到 · 未成功（rc=%@）", jo[@"rc"] ?: @"?"]);
                 }
             });
         } @catch (NSException *e) {}
@@ -2386,8 +2415,12 @@ static void afRunMemberSubTask6527(NSString *feature, NSString *flag, NSString *
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 成功%@%@", logPrefix,
                         ([jo[@"got"] integerValue] > 0) ? [NSString stringWithFormat:@"（处理%ld项", (long)[jo[@"got"] integerValue]] : @"（今日已处理/无待办",
                         ([jo[@"pending"] integerValue] > 0) ? [NSString stringWithFormat:@"，%ld项未完成已跳过）", (long)[jo[@"pending"] integerValue]] : @"）"]];
+                    afMemberClaimLogAppend6946([NSString stringWithFormat:@"%@ · 成功%@%@", logPrefix,
+                        ([jo[@"got"] integerValue] > 0) ? [NSString stringWithFormat:@"（处理 %ld 项", (long)[jo[@"got"] integerValue]] : @"（今日已处理/无待办",
+                        ([jo[@"pending"] integerValue] > 0) ? [NSString stringWithFormat:@"，%ld 项未完成已跳过）", (long)[jo[@"pending"] integerValue]] : @"）"]);
                 } else {
                     [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"%@ · 未成功（rc=%@%@），下轮再试", logPrefix, jo[@"rc"] ?: @"", err.length ? [NSString stringWithFormat:@" · %@", err] : @""]];
+                    afMemberClaimLogAppend6946([NSString stringWithFormat:@"%@ · 未成功（rc=%@）", logPrefix, jo[@"rc"] ?: @"?"]);
                 }
             });
         } @catch (NSException *e) {}
@@ -5375,6 +5408,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【绿洲独立开关+无纸化静态抓登录态前置步+会员领取日志】v6.9.46：①绿洲乐园从领奖励开关拆出独立开关 enableAutoLeyuanTasks（未设置过时默认继承旧领奖励开关值一次，升级行为不突变）：设置页新增「绿洲乐园（限时福利/宝箱）」独立开关行（原行改为「领奖励 & 森林寻宝」），调度链 reward/xunbao/rewardFinal 只看领奖励开关、leyuan 只看绿洲开关，绿洲查询入口/出队复查/游戏中心附加任务/宝箱开奖/任务入队门禁/回包总门禁全部改查绿洲开关，完成记账从「领奖励」独立为「绿洲乐园」（完成短语表与完成集合键独立，不再互相串算）；②日常任务状态面板 15 项把「无纸化阅读」换成「绿洲乐园」（独立开关 + 独立完成标记），无纸化阅读开关/胶囊/长按补跑/定时器/读进度记录全部保留；③无纸化阅读并入串行链首轮：新增前置步 bookReadToken + bookRead（同属一个模块，进度只算 1 项），前置步后台静态抓登录态（AFBookRead 新增 hasCachedToken/hasAnyLoginSeed/clearCachedToken/afStaticFetchLoginState：Cookie 有效直接沿用，否则用存档 authCode 纯 HTTP 静态换 token，不跳页；失败清失效 authCode 并打标记），等待期间不判零动作、不做空闲兜底、也绝不拖累其它模块；静态抓失败且完全无登录种子时才前台拉起阅读小程序抓取（仅前台、按账号 240 秒冷却、今日满额跳过、已有种子绝不跳页），bookRead 步只下发不等阅读耗时（独立线程继续跑）；④新增会员领取日志：本地持久化（按账号隔离、最多 120 条、重启保留、主日志滚动不丢），记录会员签到（新签/今日已签/未成功）与会员积分领取、芝麻粒一键收取、福利金签到、芝麻粒任务、福利金任务每次成功/未成功结果；设置页第 7 组新增「会员领取日志（本地记录）」可查看/清空。零新增支付宝 RPC 发包、零风控/入账/成功判据放宽（无纸化仍走自身阅读网关与既有门禁）。",
                 @"【数据总览（每日能量归档）+柱图曲线】v6.9.45：①新增每日能量归档（NSUserDefaults，按 UID 隔离，最多保留 31 天）：每次今日能量累加（收气泡/能量雨/打地鼠/物种刮卡/保护地巡护）、跨天清零前（把昨天收盘值写到昨天日期桶，不记到今天）、打开数据总览时都会落当天真值；不补造历史、零发包、不改任何入账口径。②新面板「数据总览」：最近 7 天（7 根柱，每根 1 天）/ 最近 30 天（6 根柱，每 5 天并 1 根、柱底标桶起始日）分段切换并记住选择，布局按「今天在最右」；绿柱柱顶标真实克数（今天那根更亮、日期标红），叠加红色平滑曲线；两列大数字「🍃 近 7/30 天收获」与「📈 累计收获」，下方「今日 / 区间日均 / 本地已记录天数」。③入口两处：主面板统计卡「累计」那一行点击（带 › 提示）弹出数据总览（关闭按钮返回），设置 → 数据总览（每日能量归档）。纯展示，零新增发包、零调度/门禁/风控/入账改动；无纸化与设置总览卡按你的要求本版不动。",
                 @"【进度按本轮模块计数】v6.9.44：任务状态栏只有 15 个任务、右上角进度却显示 16，是因为进度分母一直是「串行步骤数」：领奖励拆 4 步（领奖励/森林寻宝/绿洲乐园/阶梯大奖）、庄园拆 3 步（庄园日常/小鸡睡觉/庄园抽抽乐）、海洋拆 2 步（海洋清理/海洋任务），全部模块开启时其实是 18 步；而状态栏 15 项是固定今日清单（含 无纸化阅读/捐蛋/捐步 这三个不在串行链里的项），两套口径本就不一致。现右上角进度与「任务实时动态」面板的 x/y 统一改为「本轮模块数」：内部子步只算其所在模块一项，分母=本轮实际入链模块数（补漏/侦察轮只算残留模块），分子=当前模块序号，与动态面板胶囊网格行数一一对应；进度条按「模块序号 + 模块内子步比例」平滑推进；动态面板主标题改为「第 X/Y 项 · 模块名（子步 a/b：子步名）」，状态栏「N 项 · M 步」步数明细保留不变。仅展示口径，零新增发包、零调度/门禁/风控/入账改动。",
                 @"【任务实时动态+内存状态快照+本轮证据三态+全量诊断包】v6.9.43：参考太子专属版 3.3.4 的 serialLiveHUDInfo/三色动态口径，解决「任务状态进度显示不准、只有日志可看、排障看不到官方日志」三件事，全部纯展示零新增发包。①【内存实时快照】原进度读 NSUserDefaults 轨迹且 300 秒就过期，领奖励/海洋这类长步骤正常也掉落成「巡检中」；现新增内存状态机（模式/总步数/当前步/步骤名/阶段/等待原因/等待起点/看门狗上限/后台放行），在串行链起点、派发、进等待、后台25秒放行、硬上限安全收口、预算收口/接续、提前收口、正常收尾逐点写入，UI 只读这一份，不再受 300 秒过期与磁盘延迟影响；右上角进度同步升级为「日常任务 领奖励 7/16 · 等金豆 12/150s」。②【本轮证据三态】在 recordStage 统一归类模块证据（有产出 / 服务端确认无新任务 / 饱和），带 UI 文案过滤与「正在/等待/超时/异常/跳过…」负向词，状态按「本轮步序快照 + 位置 + 证据」判定：绿=完成、蓝=无新任务、橙=待重查或已放行、红=执行中/待跑、灰=不涉及/关闭；补漏/侦察轮自动把本轮不含的模块折叠，不再满屏红。③【任务实时动态面板】设置 → 任务实时动态（本轮步骤）：1 秒刷新只读，显示模式/阶段、第 X/Y 步、等待原因与已等/上限秒数、进度条、本轮模块胶囊网格、可折叠的不涉及/关闭分组、能量线四开关、本轮顺序；不发包、不改任何判据。④【诊断包（全量运行日志）】新增跨重启 4000 条环形缓冲，recordStage 全量留档 + NSLog 全量捕获（含不进面板的诊断 · 与官方探针/异常），与 300 条收取日志分离；支持查看 / 导出 txt（附抓包记录）/ 清空。",
@@ -6400,6 +6434,58 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
 }
 @end
 
+// ======================================================================
+// v6.9.46: 会员领取日志面板（本地持久化，按账号隔离，最多 120 条）
+// ======================================================================
+@interface AFMemberClaimLogPanel6946 : UIViewController
+@property (nonatomic, strong) UITextView *logView;
+@end
+@implementation AFMemberClaimLogPanel6946
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    afThemeApply(self);
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"返回" style:UIBarButtonItemStylePlain target:self action:@selector(close6946)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"清空" style:UIBarButtonItemStylePlain target:self action:@selector(clear6946)];
+    UITextView *tv = [[UITextView alloc] init];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.alwaysBounceVertical = YES;
+    tv.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightRegular];
+    tv.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    tv.layer.cornerRadius = 12;
+    tv.textColor = afInkColor();
+    tv.textContainerInset = UIEdgeInsetsMake(10, 10, 10, 10);
+    [self.view addSubview:tv];
+    self.logView = tv;
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-12],
+    ]];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reload6946];
+}
+- (void)reload6946 {
+    NSArray<NSString *> *lines = afMemberClaimLogRead6946();
+    self.title = [NSString stringWithFormat:@"会员领取日志（%lu 条）", (unsigned long)lines.count];
+    self.logView.text = lines.count ? [lines componentsJoinedByString:@"\n"] : @"暂无会员领取记录\n（会员签到、会员积分领取、芝麻粒一键收取、福利金签到/任务每次执行结果会记在这里；最多 120 条，按账号隔离，重启保留）";
+}
+- (void)close6946 { [self.navigationController popViewControllerAnimated:YES]; }
+- (void)clear6946 {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清空会员领取日志" message:@"仅清空本账号的会员领取日志记录，不影响每日去重标记、开关与统计。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        afMemberClaimLogClear6946();
+        [self reload6946];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+@end
+
 @implementation AntForestSettingsPanel
 
 - (void)viewDidLoad {
@@ -6537,10 +6623,13 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UIButton *oceanTasks = [self settingsButtonWithTitle:@"神奇海洋（任务与答题）" detail:@"森林首页后台自动完成海洋日常任务、每日答题与拼图领奖" icon:@"sparkles.rectangle.stack.fill" action:nil];
     UISwitch *oceanTasksSwitch = [[UISwitch alloc] init]; oceanTasksSwitch.on = AntForestManager.sharedInstance.enableAutoOceanTasks; afFixSwitchAutoLayoutSize(oceanTasksSwitch); [oceanTasksSwitch addTarget:self action:@selector(toggleAutoOceanTasks:) forControlEvents:UIControlEventValueChanged]; [oceanTasks addSubview:oceanTasksSwitch];
     NSString *currentRewardStartTime = AntForestManager.sharedInstance.rewardTaskStartTime ?: @"07:00";
-    NSString *rewardDetail = [NSString stringWithFormat:@"每日 %@ 开启（点击改时刻）；森林首页后台自动签到、领奖励/阶梯奖、寻宝与绿洲乐园任务/开宝箱", currentRewardStartTime];
-    UIButton *reward = [self settingsButtonWithTitle:@"领奖励 & 森林寻宝 & 绿洲乐园" detail:rewardDetail icon:@"gift.fill" action:@selector(showRewardTimePicker)];
+    NSString *rewardDetail = [NSString stringWithFormat:@"每日 %@ 开启（点击改时刻）；森林首页后台自动签到、领奖励/阶梯奖与森林寻宝任务/开宝箱", currentRewardStartTime];
+    UIButton *reward = [self settingsButtonWithTitle:@"领奖励 & 森林寻宝" detail:rewardDetail icon:@"gift.fill" action:@selector(showRewardTimePicker)];
     self.rewardButton = reward;
     UISwitch *rewardSwitch = [[UISwitch alloc] init]; rewardSwitch.on = AntForestManager.sharedInstance.enableAutoRewardTasks; afFixSwitchAutoLayoutSize(rewardSwitch); [rewardSwitch addTarget:self action:@selector(toggleAutoRewardTasks:) forControlEvents:UIControlEventValueChanged]; [reward addSubview:rewardSwitch];
+    // v6.9.46: 绿洲乐园从领奖励拆出独立开关（默认继承旧领奖励开关值一次，行为不突变）
+    UIButton *leyuanTasks = [self settingsButtonWithTitle:@"绿洲乐园（限时福利/宝箱）" detail:@"独立开关：绿洲乐园日常任务、限时福利任务与游戏宝箱（不再随领奖励开关开关）" icon:@"tree.fill" action:nil];
+    UISwitch *leyuanSwitch = [[UISwitch alloc] init]; leyuanSwitch.on = AntForestManager.sharedInstance.enableAutoLeyuanTasks; afFixSwitchAutoLayoutSize(leyuanSwitch); [leyuanSwitch addTarget:self action:@selector(toggleAutoLeyuanTasks:) forControlEvents:UIControlEventValueChanged]; [leyuanTasks addSubview:leyuanSwitch];
     
     UIButton *aiFish = [self settingsButtonWithTitle:@"AI摸鱼（任务与自动摸鱼）" detail:@"森林首页后台自动完成摸鱼任务、连摸领能量、救鱼与心动小鱼点赞赚能量" icon:@"fish.fill" action:nil];
     UISwitch *aiFishSwitch = [[UISwitch alloc] init]; aiFishSwitch.on = AntForestManager.sharedInstance.enableAutoAIFish; afFixSwitchAutoLayoutSize(aiFishSwitch); [aiFishSwitch addTarget:self action:@selector(toggleAutoAIFish:) forControlEvents:UIControlEventValueChanged]; [aiFish addSubview:aiFishSwitch];
@@ -6595,6 +6684,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UIButton *taskLiveRow = [self settingsButtonWithTitle:@"任务实时动态（本轮步骤）" detail:@"1 秒刷新：模式 / 第几步 / 等待原因与上限 / 各模块完成·无新任务·待重查·执行中·待跑" icon:@"waveform.path.ecg" action:@selector(showSerialLivePanel6943)];
     UIButton *diagPackRow = [self settingsButtonWithTitle:@"诊断包（全量运行日志）" detail:@"记录插件全部运行日志（含诊断 · 探针与 NSLog），可查看 / 导出 / 清除，跨重启保留 4000 条" icon:@"doc.text.magnifyingglass" action:@selector(showDiagnosticPack6943)];
     UIButton *energyOverviewRow = [self settingsButtonWithTitle:@"数据总览（每日能量归档）" detail:@"最近 7 天 / 30 天柱图 + 红色曲线：按天记录每日获取能量（按账号隔离，最多 31 天，今天在最右），纯本地读取不发包" icon:@"chart.bar.fill" action:@selector(showEnergyOverviewPanel6945)];
+    UIButton *memberClaimLogRow6946 = [self settingsButtonWithTitle:@"会员领取日志（本地记录）" detail:@"查看/清空会员签到、会员积分、芝麻粒、福利金签到/任务的每次领取结果（最多 120 条，按账号隔离，主日志滚动不会丢）" icon:@"list.bullet.rectangle" action:@selector(showMemberClaimLog6946)];
     UIButton *manualRow = [self settingsButtonWithTitle:@"手动操作面板" detail:@"一键立即收好友能量、收自己、浇水、庄园体检、新村、领奖励、1V1、海洋监控" icon:@"hand.tap.fill" action:@selector(showManualPanel)];
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
@@ -6656,7 +6746,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:taskLiveRow]; [contentView addSubview:diagPackRow]; [contentView addSubview:energyOverviewRow]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:taskLiveRow]; [contentView addSubview:diagPackRow]; [contentView addSubview:energyOverviewRow]; [contentView addSubview:memberClaimLogRow6946]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:leyuanTasks]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -6684,7 +6774,8 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         [ocean.topAnchor constraintEqualToAnchor:earn.bottomAnchor constant:12], [ocean.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [ocean.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [ocean.heightAnchor constraintEqualToConstant:70],
         [oceanTasks.topAnchor constraintEqualToAnchor:ocean.bottomAnchor constant:12], [oceanTasks.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [oceanTasks.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [oceanTasks.heightAnchor constraintEqualToConstant:70],
         [reward.topAnchor constraintEqualToAnchor:oceanTasks.bottomAnchor constant:12], [reward.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [reward.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [reward.heightAnchor constraintEqualToConstant:70],
-        [aiFish.topAnchor constraintEqualToAnchor:reward.bottomAnchor constant:12], [aiFish.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [aiFish.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [aiFish.heightAnchor constraintEqualToConstant:70],
+        [leyuanTasks.topAnchor constraintEqualToAnchor:reward.bottomAnchor constant:12], [leyuanTasks.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [leyuanTasks.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [leyuanTasks.heightAnchor constraintEqualToConstant:70],
+        [aiFish.topAnchor constraintEqualToAnchor:leyuanTasks.bottomAnchor constant:12], [aiFish.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [aiFish.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [aiFish.heightAnchor constraintEqualToConstant:70],
         [dodoTasks.topAnchor constraintEqualToAnchor:aiFish.bottomAnchor constant:12], [dodoTasks.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [dodoTasks.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [dodoTasks.heightAnchor constraintEqualToConstant:70],
         [farmTasks.topAnchor constraintEqualToAnchor:dodoTasks.bottomAnchor constant:12], [farmTasks.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [farmTasks.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [farmTasks.heightAnchor constraintEqualToConstant:70],
         [goldenBean.topAnchor constraintEqualToAnchor:farmTasks.bottomAnchor constant:12], [goldenBean.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [goldenBean.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [goldenBean.heightAnchor constraintEqualToConstant:74],
@@ -6745,7 +6836,8 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         [taskLiveRow.topAnchor constraintEqualToAnchor:stepReviveRow690.bottomAnchor constant:12], [taskLiveRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskLiveRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskLiveRow.heightAnchor constraintEqualToConstant:70],
         [diagPackRow.topAnchor constraintEqualToAnchor:taskLiveRow.bottomAnchor constant:12], [diagPackRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [diagPackRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [diagPackRow.heightAnchor constraintEqualToConstant:70],
         [energyOverviewRow.topAnchor constraintEqualToAnchor:diagPackRow.bottomAnchor constant:12], [energyOverviewRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [energyOverviewRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [energyOverviewRow.heightAnchor constraintEqualToConstant:70],
-        [energyOverviewRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [memberClaimLogRow6946.topAnchor constraintEqualToAnchor:energyOverviewRow.bottomAnchor constant:12], [memberClaimLogRow6946.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [memberClaimLogRow6946.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [memberClaimLogRow6946.heightAnchor constraintEqualToConstant:70],
+        [memberClaimLogRow6946.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -6773,12 +6865,12 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     // 53 张卡片全覆盖、无遗漏无重复；分组顺序沿用原始约束链顺序。
     self.afGroupViews6541 = @{
         @1: @[quietTipCard, speedCard, riskCooldown, quietWindow, loveTree, dailyTaskRow, taskOrderRow, nightRow, shutdownRow],
-        @2: @[schedule, step, water, rainGrant, blacklist, reviveSettingsRow, earn, reward, patrolNew, ecoLife],
+        @2: @[schedule, step, water, rainGrant, blacklist, reviveSettingsRow, earn, reward, leyuanTasks, patrolNew, ecoLife],
         @3: @[farmTasks, goldenBean, manorTasks, manorSettingsRow, antVillage, villageStallHours, villageKick, aikitchenRow620, sleepRow61],
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
         @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
         @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653, sportsRouteRow690, stepReviveRow690],
-        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, taskLiveRow, diagPackRow, energyOverviewRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
+        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, taskLiveRow, diagPackRow, energyOverviewRow, memberClaimLogRow6946, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
     };
     [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
     [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
@@ -7390,6 +7482,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
 - (void)showSerialLivePanel6943 { afPushCard(self, [[AFSerialLivePanel6943 alloc] init]); }
 - (void)showDiagnosticPack6943 { afPushCard(self, [[AFDiagnosticPackPanel6943 alloc] init]); }
 - (void)showEnergyOverviewPanel6945 { afPushCard(self, [[AFEnergyOverviewPanel6945 alloc] init]); }
+- (void)showMemberClaimLog6946 { afPushCard(self, [[AFMemberClaimLogPanel6946 alloc] init]); }
 - (void)showManualPanel { afPushCard(self, [[AntForestManualPanel alloc] init]); }
 
 - (void)exportRiskCooldown {
@@ -7702,7 +7795,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UILabel *detailLabel = (UILabel *)[self.rewardButton viewWithTag:1002];
     if (detailLabel) {
         NSString *currentRewardStartTime = AntForestManager.sharedInstance.rewardTaskStartTime ?: @"07:00";
-        detailLabel.text = [NSString stringWithFormat:@"每日 %@ 开启（点击改时刻）；森林首页后台自动签到、领奖励/阶梯奖、寻宝与绿洲乐园任务/开宝箱", currentRewardStartTime];
+        detailLabel.text = [NSString stringWithFormat:@"每日 %@ 开启（点击改时刻）；森林首页后台自动签到、领奖励/阶梯奖与森林寻宝任务/开宝箱", currentRewardStartTime];
     }
 }
 - (void)showRewardTimePicker {
@@ -7791,6 +7884,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
 - (void)toggleCleanOcean:(UISwitch *)sender { AntForestManager.sharedInstance.enableCleanOcean = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableCleanOcean"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"神奇海洋 · 自动清理已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoOceanTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoOceanTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoOceanTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"神奇海洋 · 自动任务已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoRewardTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoRewardTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoRewardTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"领奖励与森林寻宝 · 自动处理已%@", sender.on ? @"开启" : @"关闭"]]; }
+- (void)toggleAutoLeyuanTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoLeyuanTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoLeyuanTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"绿洲乐园 · 自动处理已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoAIFish:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoAIFish = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoAIFish"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"AI摸鱼 · 功能已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoDodoTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoDodoTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoDodoTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"神奇物种 · 自动任务已%@", sender.on ? @"开启" : @"关闭"]]; }
 - (void)toggleAutoFarmTasks:(UISwitch *)sender { AntForestManager.sharedInstance.enableAutoFarmTasks = sender.on; [NSUserDefaults.standardUserDefaults setBool:sender.on forKey:@"enableAutoFarmTasks"]; [AntForestManager.sharedInstance recordStage:[NSString stringWithFormat:@"芭芭农场 · 做任务集肥料已%@", sender.on ? @"开启" : @"关闭"]]; }
@@ -11485,7 +11579,7 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
         @[@"摸鱼",       @"摸鱼",       @"enableAutoAIFish",    @"AIFISH"],
         @[@"光盘",       @"光盘",       @"enableAutoEcoLife",   @""],
         @[@"新村",       @"蚂蚁新村",   @"enableAutoAntVillage",@""],
-        @[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @"BOOKREAD"],
+        @[@"绿洲乐园",   @"绿洲乐园",   @"enableAutoLeyuanTasks",@""],
         @[@"捐蛋",       @"捐蛋",       @"afEnableDonate61",    @""],
         @[@"捐步",       @"捐步",       @"afEnableDonate61",    @""],
     ];
@@ -11499,6 +11593,7 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
         if ([k isEqualToString:@"enableAutoOceanTasks"]) return mgr.enableAutoOceanTasks;
         if ([k isEqualToString:@"enableAutoDodoTasks"]) return mgr.enableAutoDodoTasks;
         if ([k isEqualToString:@"enableAutoRewardTasks"]) return mgr.enableAutoRewardTasks;
+        if ([k isEqualToString:@"enableAutoLeyuanTasks"]) return mgr.enableAutoLeyuanTasks;
         if ([k isEqualToString:@"enableAutoAIFish"]) return mgr.enableAutoAIFish;
         if ([k isEqualToString:@"enableAutoEcoLife"]) return mgr.enableAutoEcoLife;
         if ([k isEqualToString:@"enableAutoAntVillage"]) return mgr.enableAutoAntVillage;
@@ -12183,6 +12278,8 @@ static void initializeManager(void) {
     manager.enableCleanOcean = [defaults objectForKey:@"enableCleanOcean"] ? [defaults boolForKey:@"enableCleanOcean"] : YES;
     manager.enableAutoOceanTasks = [defaults objectForKey:@"enableAutoOceanTasks"] ? [defaults boolForKey:@"enableAutoOceanTasks"] : YES;
     manager.enableAutoRewardTasks = [defaults objectForKey:@"enableAutoRewardTasks"] ? [defaults boolForKey:@"enableAutoRewardTasks"] : YES;
+    // v6.9.46: 绿洲乐园独立开关——未设置过时继承旧领奖励开关值（升级行为不突变），设置过则按独立值
+    manager.enableAutoLeyuanTasks = [defaults objectForKey:@"enableAutoLeyuanTasks"] ? [defaults boolForKey:@"enableAutoLeyuanTasks"] : manager.enableAutoRewardTasks;
     manager.rewardTaskStartTime = [defaults stringForKey:@"rewardTaskStartTime"] ?: @"07:00";
     manager.quietWindow1Start = [defaults objectForKey:@"quietWindow1Start"] != nil ? [defaults stringForKey:@"quietWindow1Start"] : @"00:00";
     manager.quietWindow1End = [defaults objectForKey:@"quietWindow1End"] != nil ? [defaults stringForKey:@"quietWindow1End"] : @"00:30";

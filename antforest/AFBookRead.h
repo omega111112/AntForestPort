@@ -37,6 +37,11 @@
 // v6.5.72 方案B 胶囊五态只读查询（纯读取既有状态，不参与任何调度/发包判据）
 + (BOOL)isReaderRunning;
 + (BOOL)hasCachedLoginState;
+// v6.9.46: 串行链静态抓登录态前置步支持（只读判定 + 静态换 token）
++ (BOOL)hasCachedToken;          // 是否已有可用缓存 token
++ (BOOL)hasAnyLoginSeed;         // 是否有任意登录种子（token / Cookie / 存档 authCode）
++ (void)clearCachedToken;        // 清失效缓存 token（不动今日完成标记）
+- (BOOL)afStaticFetchLoginState; // 纯后台静态抓取：Cookie 有效沿用 / authCode 静态换 token（不跳页）
 
 // v6.5.5 网络层嗅探桥接：由 NSURLSession hook 在网络请求发出前调用。
 //   阅读小程序发往 m.zhangwenwh.com 的请求头里必带登录态(Cookie/token)，

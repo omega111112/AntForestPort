@@ -1273,6 +1273,58 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     return ([s cachedToken].length > 0 || BRStoredCookie().length > 0 || BRJarCookie().length > 0);
 }
 
+// ===== v6.9.46: 串行链前置步静态抓登录态（不跳页）=====
++ (BOOL)hasCachedToken {
+    return ([[[AFBookRead shared] cachedToken] length] > 0);
+}
+
++ (BOOL)hasAnyLoginSeed {
+    if ([AFBookRead hasCachedToken]) return YES;
+    if (BRStoredCookie().length > 0 || BRJarCookie().length > 0) return YES;
+    NSString *code = [[NSUserDefaults standardUserDefaults] stringForKey:BRScopedKey(@"afBookReadAuthCode")];
+    return code.length > 0;
+}
+
++ (void)clearCachedToken {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [d removeObjectForKey:kBRTokenKey];
+    [d synchronize];
+    gBRTrustedToken = nil;
+    gBRTokenFromPage = NO;
+    gBRRoundCoolToken = nil;
+    gBRRoundCoolUntil = 0;
+}
+
+// 纯后台静态抓取：① 缓存 Cookie 有效直接沿用；② 用存档 authCode 直接 POST /authorization 换新 token（不跳页）；
+//   ③ 都失败则清失效 authCode 并打失败标记，由调用方决定是否拉起阅读页抓取。
+- (BOOL)afStaticFetchLoginState {
+    if ([self cookieValid]) {
+        BRLog(@"无纸化阅读 · 后台静态抓取：缓存 Cookie 有效，直接沿用（不跳转页面）");
+        return YES;
+    }
+    NSString *authCode = [[NSUserDefaults standardUserDefaults] stringForKey:BRScopedKey(@"afBookReadAuthCode")];
+    if (authCode.length) {
+        BRLog(@"无纸化阅读 · 后台静态抓取：用存档 authCode 静态换 token（不跳转页面）");
+        NSString *resp = BRRequest(@"POST", @"/authorization",
+                                   @{@"auth_code": authCode, @"app_id": kBRAppId, @"cid": @"7001"},
+                                   nil, BRReferer(nil, nil));
+        id jo = BRJSON(resp);
+        NSInteger code = [jo isKindOfClass:NSDictionary.class] ? [jo[@"code"] integerValue] : -1;
+        NSString *tk = [jo isKindOfClass:NSDictionary.class] ? ([jo[@"data"] isKindOfClass:NSDictionary.class] ? jo[@"data"][@"token"] : nil) : nil;
+        if (code == 2000 && tk.length) {
+            [self saveToken:tk];
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
+            BRLog(@"无纸化阅读 · 后台静态抓取：新 token 已缓存（不跳转页面）");
+            return YES;
+        }
+        BRLog([NSString stringWithFormat:@"无纸化阅读 · 后台静态抓取：authCode 换 token 失败（code=%ld）", (long)code]);
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:BRScopedKey(@"afBookReadAuthCode")];
+        [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
+    }
+    BRLog(@"无纸化阅读 · 后台静态抓取：暂无可用静态登录态（需页面跳转抓取或等网络请求带回 token）");
+    return NO;
+}
+
 + (void)clearCachedLoginState {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     [d removeObjectForKey:kBRTokenKey];

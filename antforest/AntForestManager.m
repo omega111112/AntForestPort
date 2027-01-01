@@ -13,6 +13,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import "Tool.h"
+#import "AFBookRead.h" // v6.9.46: 串行链无纸化前置步/后台开读
 
 // ===== v6.9.43: 诊断包（全量运行日志）=============
 //   NSLog 全量进诊断包（含不进合并日志的「诊断 ·」与官方探针/异常），诊断包外仍照常 NSLog。
@@ -30,6 +31,11 @@ void AFDiagNSLog6943(NSString *fmt, ...);
 - (void)queryOceanTaskListWithForce:(BOOL)force manual:(BOOL)manual;
 @end
 
+// v6.9.46: 无纸化前置步（实现在主实现内，供串行链 step block 前向调用）
+@interface AntForestManager (AFBookReadToken6926)
+- (void)afPrepareBookReadTokenForSerial6926;
+- (void)afBookReadBackgroundOpenForToken6926;
+@end
 // v6.9.43: 本轮模块证据（纯展示，定义见文件中部 live 状态区）
 static void afLiveMarkEvidence6943(NSString *stage);
 
@@ -138,7 +144,8 @@ static NSString *afTaskOrderShortName6538(NSString *key) {
         @"rain":@"能量雨", @"mole":@"打地鼠", @"eco":@"光盘打卡", @"manor":@"蚂蚁庄园",
         @"golden":@"金豆夺宝", @"farm":@"芭芭农场", @"village":@"蚂蚁新村", @"reward":@"领奖励",
         @"xunbao":@"森林寻宝", @"leyuan":@"绿洲乐园", @"rewardFinal":@"阶梯大奖",
-        @"patrol":@"保护地", @"ocean":@"海洋清理", @"oceanTasks":@"海洋任务", @"aifish":@"海洋摸鱼", @"dodo":@"神奇物种"
+        @"patrol":@"保护地", @"ocean":@"海洋清理", @"oceanTasks":@"海洋任务", @"aifish":@"海洋摸鱼", @"dodo":@"神奇物种",
+        @"bookRead":@"无纸化阅读", @"bookReadToken":@"无纸化登录态"
     };
     return m[key] ?: key;
 }
@@ -166,6 +173,7 @@ static NSString *afSerialStepDisplayName6929(NSArray<NSString *> *stepKeys, NSUI
     return base;
 }
 static NSString *afTaskOrderGroupKey6926(NSString *key) {
+    if ([key isEqualToString:@"bookReadToken"]) return @"bookRead"; // v6.9.46: 登录态前置步与无纸化阅读同组（进度只算 1 项）
     return afStepIsRewardGroupKey6926(key) ? @"reward" : key;
 }
 // v6.7.0 A1: 串行链 stepKey → 每日完成集合(afDailyDoneKey6518) 的 #full 中文键。
@@ -176,8 +184,8 @@ static NSString *afStepFullKw670(NSString *stepKey) {
     NSDictionary *m = @{
         @"rain":@"能量雨", @"mole":@"打地鼠", @"eco":@"光盘", @"manor":@"蚂蚁庄园",
         @"golden":@"金豆", @"farm":@"芭芭农场", @"village":@"蚂蚁新村", @"reward":@"领奖励",
-        @"xunbao":@"领奖励", @"leyuan":@"领奖励", @"rewardFinal":@"领奖励",
-        @"patrol":@"保护地", @"oceanTasks":@"海洋", @"aifish":@"摸鱼", @"dodo":@"物种"
+        @"xunbao":@"领奖励", @"leyuan":@"绿洲乐园", @"rewardFinal":@"领奖励",
+        @"patrol":@"保护地", @"oceanTasks":@"海洋", @"aifish":@"摸鱼", @"dodo":@"物种", @"bookRead":@"无纸化阅读"
     };
     return m[stepKey];
 }
@@ -288,7 +296,7 @@ static NSArray<NSString *> *afDailyDoneKeywords6518(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         kws = @[@"能量雨", @"打地鼠", @"蚂蚁庄园", @"芭芭农场", @"金豆", @"保护地", @"海洋",
-                @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"无纸化阅读", @"捐蛋", @"捐步"];
+                @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"绿洲乐园", @"捐蛋", @"捐步"];
     });
     return kws;
 }
@@ -783,6 +791,7 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
             @[@"光盘", @"光盘行动：今日已完成光盘打卡"],
             @[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"],
             @[@"无纸化阅读", @"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"],
+            @[@"绿洲乐园", @"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"],
             @[@"捐蛋", @"捐蛋成功·已核实", @"今日已捐蛋(成功)"],
             @[@"捐步", @"捐步成功", @"今日已捐步(成功)"],
         ];
@@ -4074,6 +4083,9 @@ static NSMutableDictionary<NSString *, NSNumber *> *gVitalityTaskRetryCounts = n
 static NSMutableDictionary<NSString *, NSNumber *> *gLastTaskRightsTimes = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gDailyTaskExecCounts = nil;
 static BOOL sSerialRoutineRunning = NO;
+// v6.9.46: 无纸化阅读串行前置——登录态静态抓取在途标志 + 最近一次前置抓取时间（240s 节流）
+static BOOL sSerialBookTokenWaiting6926 = NO;
+static NSTimeInterval sSerialBookTokenLastOpenAt6926 = 0;
 static NSTimeInterval sSerialRoutineStartedAt = 0;
 static NSTimeInterval sLastSerialRoutineCompletedAt = 0;
 static NSString *sLastRoutineActiveDay = nil;
@@ -4665,6 +4677,8 @@ static BOOL afLiveKeyEnabled6943(NSString *key) {
     if ([key isEqualToString:@"farm"]) return m.enableAutoFarmTasks;
     if ([key isEqualToString:@"village"]) return m.enableAutoAntVillage;
     if ([key isEqualToString:@"reward"]) return m.enableAutoRewardTasks;
+    if ([key isEqualToString:@"leyuan"]) return m.enableAutoLeyuanTasks;
+    if ([key isEqualToString:@"bookRead"]) return [[AFBookRead shared] enabled];
     if ([key isEqualToString:@"patrol"]) return m.enableAutoPatrolNew;
     if ([key isEqualToString:@"ocean"]) return m.enableCleanOcean;
     if ([key isEqualToString:@"oceanTasks"]) return m.enableAutoOceanTasks;
@@ -6973,7 +6987,7 @@ static NSString *extractEcoLifeImageIdFromUrl(NSString *urlStr) {
 
 -(void)queryLeyuanTaskListWithForce:(BOOL)force {
     if (!isWithinTaskActiveHours()) return;
-    if (!self.enableAutoRewardTasks) return;
+    if (!self.enableAutoLeyuanTasks) return; // v6.9.46: 绿洲乐园独立开关
     PSDJsBridge *bridge = self.rewardTaskBridge ?: self.jsBridge;
     if (!bridge) return;
     initDailyTaskCache();
@@ -7124,7 +7138,7 @@ static NSDictionary *afFindNestedDictForKey(id obj, NSString *targetKey, int dep
 -(void)triggerGameCenterExtrasForScene:(NSString *)sceneId {
     if (!sceneId.length || !isWithinTaskActiveHours()) return;
     BOOL isOrchard = [sceneId isEqualToString:@"ORCHARD"];
-    if (isOrchard ? !self.enableAutoFarmTasks : !self.enableAutoRewardTasks) return;
+    if (isOrchard ? !self.enableAutoFarmTasks : !self.enableAutoLeyuanTasks) return; // v6.9.46: 绿洲独立开关
     PSDJsBridge *bridge = isOrchard ? (self.farmBridge ?: self.jsBridge) : (self.rewardTaskBridge ?: self.jsBridge);
     if (!bridge) return;
     NSString *today = getCurrentDateString();
@@ -7214,7 +7228,7 @@ static NSDictionary *afFindNestedDictForKey(id obj, NSString *targetKey, int dep
     NSTimeInterval nowGc = [[NSDate date] timeIntervalSince1970];
     BOOL isOrchard = [respId containsString:@"_ORCHARD_"] ||
                      (!respId.length && [sLastGameCenterExtrasScene isEqualToString:@"ORCHARD"] && (nowGc - sLastGameCenterExtrasAt < 18.0));
-    if (isOrchard ? !self.enableAutoFarmTasks : !self.enableAutoRewardTasks) return;
+    if (isOrchard ? !self.enableAutoFarmTasks : !self.enableAutoLeyuanTasks) return; // v6.9.46: 绿洲独立开关
     PSDJsBridge *bridge = isOrchard ? (self.farmBridge ?: self.jsBridge) : (self.rewardTaskBridge ?: self.jsBridge);
     if (!bridge) return;
     NSDictionary *resData = [dict[@"resData"] isKindOfClass:NSDictionary.class] ? dict[@"resData"] : dict;
@@ -8703,7 +8717,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
             if (!self.rewardTaskBridge && self.jsBridge) {
                 self.rewardTaskBridge = self.jsBridge;
             }
-            BOOL anyTaskEnabled = self.enableAutoRewardTasks || self.enableAutoOceanTasks || self.enableAutoAIFish || self.enableAutoDodoTasks || self.enableAutoFarmTasks || self.enableAutoPatrolNew;
+            BOOL anyTaskEnabled = self.enableAutoRewardTasks || self.enableAutoLeyuanTasks || self.enableAutoOceanTasks || self.enableAutoAIFish || self.enableAutoDodoTasks || self.enableAutoFarmTasks || self.enableAutoPatrolNew;
             PSDJsBridge *anyBridge = self.rewardTaskBridge ?: self.oceanBridge ?: self.aiFishBridge ?: self.dodoBridge ?: self.farmBridge ?: self.monopolyBridge ?: self.jsBridge;
             if (!anyTaskEnabled || !anyBridge) {
                 @synchronized(self) {
@@ -8916,7 +8930,8 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
             else if (isAIFishScene) sceneSwitchOff684 = !self.enableAutoAIFish;
             else if (isDodoScene) sceneSwitchOff684 = !self.enableAutoDodoTasks;
             else if (isMonopolyScene) sceneSwitchOff684 = !self.enableAutoPatrolNew;
-            else if (isLotteryScene || isLeyuanScene) sceneSwitchOff684 = !self.enableAutoRewardTasks;
+            else if (isLeyuanScene) sceneSwitchOff684 = !self.enableAutoLeyuanTasks; // v6.9.46: 绿洲独立开关
+            else if (isLotteryScene) sceneSwitchOff684 = !self.enableAutoRewardTasks;
             else sceneSwitchOff684 = !self.enableAutoRewardTasks; // 默认活力值/领奖励归 reward 开关
             if (sceneSwitchOff684) {
                 dispatch_async(dispatch_get_main_queue(), ^{
@@ -9609,7 +9624,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
 
 -(void)handleVitalityTaskListResponse:(id)args {
     if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，避免总关关闭时被动回包仍刷领奖日志/规划发包
-    if ((!self.enableAutoRewardTasks && !self.enableAutoOceanTasks && !self.enableAutoAIFish && !self.enableAutoDodoTasks && !self.enableAutoFarmTasks && !self.enableAutoPatrolNew) || ![args isKindOfClass:NSDictionary.class]) return;
+    if ((!self.enableAutoRewardTasks && !self.enableAutoLeyuanTasks && !self.enableAutoOceanTasks && !self.enableAutoAIFish && !self.enableAutoDodoTasks && !self.enableAutoFarmTasks && !self.enableAutoPatrolNew) || ![args isKindOfClass:NSDictionary.class]) return;
     if ([AntForestManager isManorResponse:args]) return;
     @try {
         initDailyTaskCache();
@@ -9922,7 +9937,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         
         // 识别绿洲乐园游戏宝箱可开次数（queryGameList 回包），有次数时自动批量开启（drawGameCenterAward）
         NSDictionary *drawRights = [data[@"gameCenterDrawRights"] isKindOfClass:NSDictionary.class] ? data[@"gameCenterDrawRights"] : ([args[@"gameCenterDrawRights"] isKindOfClass:NSDictionary.class] ? args[@"gameCenterDrawRights"] : nil);
-        if (drawRights && self.enableAutoRewardTasks && isWithinTaskActiveHours()) {
+        if (drawRights && self.enableAutoLeyuanTasks && isWithinTaskActiveHours()) { // v6.9.46: 绿洲独立开关
             NSInteger perTime = [drawRights[@"quotaPerTime"] integerValue];
             if (perTime <= 0) perTime = 100;
             NSInteger canUseCount = [drawRights[@"quotaCanUse"] integerValue] / perTime;
@@ -11061,10 +11076,11 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             NSString *jumpUrl = baseInfo[@"taskJumpUrl"] ?: bizInfo[@"taskJumpUrl"] ?: bizInfo[@"jumpUrl"] ?: bizInfo[@"targetUrl"] ?: t[@"taskJumpUrl"] ?: t[@"jumpUrl"] ?: t[@"targetUrl"] ?: bizInfo[@"url"] ?: bizInfo[@"actionUrl"] ?: bizInfo[@"h5Url"] ?: bizInfo[@"taskSchema"] ?: bizInfo[@"schema"] ?: bizInfo[@"jumpScheme"] ?: @"";
             if (![jumpUrl isKindOfClass:NSString.class]) jumpUrl = @"";
             
-            BOOL moduleEnabledV = ([sceneCode containsString:@"AIFISH"]) ? self.enableAutoAIFish :
+            BOOL moduleEnabledV = (([sceneCode containsString:@"LEYUAN"] || [taskType containsString:@"LEYUAN"]) ? self.enableAutoLeyuanTasks : // v6.9.46: 绿洲独立开关
+                                  ([sceneCode containsString:@"AIFISH"]) ? self.enableAutoAIFish :
                                   (([sceneCode containsString:@"RESCUE"] || [sceneCode containsString:@"OCEAN"]) ? self.enableAutoOceanTasks :
                                   (([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) ? self.enableAutoDodoTasks :
-                                  (([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) ? self.enableAutoPatrolNew : self.enableAutoRewardTasks)));
+                                  (([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) ? self.enableAutoPatrolNew : self.enableAutoRewardTasks))));
             if (!moduleEnabledV) continue;
             
             BOOL isTpJumpCandidateV = (!hasPendingAward && ![taskStatus isEqualToString:@"FINISHED"] && ![taskStatus isEqualToString:@"CAN_RECEIVE"] &&
@@ -16887,6 +16903,10 @@ static void afGbEnsureDayState(void) {
 //   严格串行链内此终态几乎永不出现。改为认金豆自身运行锁与任务队列真实收尾（或 180s 看门狗释放），
 //   其余模块继续由终态短语 / 链内 2 轮刷新上限判定，零新增发包、零风控放宽。
 static BOOL afSerialModuleSettled6925(NSString *stepKey) {
+    // v6.9.46: 无纸化前置步等静态抓取完成（成功/失败/跳过都会清标志）；无纸化阅读本身走独立阅读线程，
+    //   串行链只负责下发，不等阅读耗时，避免整链被几分钟的章节上报拖住
+    if ([stepKey isEqualToString:@"bookReadToken"]) return !sSerialBookTokenWaiting6926;
+    if ([stepKey isEqualToString:@"bookRead"]) return YES;
     if ([stepKey isEqualToString:@"golden"]) {
         return !sGbRunning && !sGbTaskQueueRunning && sGbTaskQueue.count == 0;
     }
@@ -19544,9 +19564,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 [stepKeys addObject:@"reward"];
                 [steps addObject:^{ [self queryLotteryTaskListWithForce:YES]; }];
                 [stepKeys addObject:@"xunbao"];
+            }
+            // v6.9.46: 绿洲乐园独立开关——与领奖励解耦，仅由 enableAutoLeyuanTasks 控制
+            if (self.enableAutoLeyuanTasks) {
                 [steps addObject:^{ [self queryLeyuanTaskListWithForce:YES]; }];
                 [stepKeys addObject:@"leyuan"];
-                // 领奖励与绿洲乐园跑完后补一次阶梯大奖终审，确保 12/12 解锁的 +40g / +60g / +100g 直接在首页自动领完
+            }
+            if (self.enableAutoRewardTasks) {
+                // 领奖励（含森林寻宝）与绿洲乐园跑完后补一次阶梯大奖终审，确保 12/12 解锁的 +40g / +60g / +100g 直接在首页自动领完
                 if (runMode == 0) {
                     [steps addObject:^{
                         [self queryVitalityTaskListWithForce:YES];
@@ -19585,6 +19610,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
             if (self.enableAutoDodoTasks) {
                 [steps addObject:^{ [self queryDodoTaskListWithForce:YES]; }];
                 [stepKeys addObject:@"dodo"];
+            }
+            // v6.9.46: 无纸化阅读并入串行链首轮：先静态抓登录态（不跳页），再后台开读；
+            //   静态抓取失败且完全无登录种子时才会前台拉起阅读小程序抓取（240s 冷却/仅前台/满额跳过）
+            if (runMode == 0 && [[AFBookRead shared] enabled]) {
+                [steps addObject:^{ [self afPrepareBookReadTokenForSerial6926]; }];
+                [stepKeys addObject:@"bookReadToken"];
+                [steps addObject:^{ [[AFBookRead shared] runFromHomeLoop]; }];
+                [stepKeys addObject:@"bookRead"];
             }
             // v6.5.38: 首轮全量按用户排的顺序重排模块组
             // v6.6.1 #337: 补漏轮(runMode=1)也应用自定义顺序，使进首页补漏/静默补漏按用户排的先后执行；
@@ -19716,6 +19749,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sMonopolyBatchSettledAt6936 = 0;
             sSerialBgYieldCount6940 = 0;
             [sSerialBgAbandonedKeys6941 removeAllObjects];
+            sSerialBookTokenWaiting6926 = NO; // v6.9.46: 新一轮清前置等待标志，避免上一轮异常残留挡住本轮
             // v6.9.43: 内存实时快照起点（模式/步数/步骤键快照 + 清空本轮证据集合），纯展示
             afLiveBegin6943(runMode, stepKeys);
             
@@ -19814,6 +19848,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 //   或本模块刷新轮次已满 2 轮）才在此唯一开闸，再连续 2 次×1.5s 全空放行下一步。
                 //   90s 强推降级为分级看门狗只告警不并发放行，超硬上限每轮最多 1 次安全收口。
                 NSString *prevKey6920 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
+                // v6.9.46: 无纸化登录态前置步在途时，不判「0 动作未执行」、不做空闲兜底，等静态抓取结束（看门狗 150s 兜底）
+                BOOL afBookTokenPending6926 = ([prevKey6920 isEqualToString:@"bookReadToken"] && sSerialBookTokenWaiting6926);
                 BOOL afLocksFree6920 = !vitalityTaskRunning && !sVitalityRefreshPending && !sManorDrawRunning && !sGbRunning;
                 BOOL afModuleSettled6925 = afSerialModuleSettled6925(prevKey6920);
                 // v6.9.30: 空闲收尾兜底——本步确实干过活（有动作日志），但模块没打终态短语（漏列/被节流/被静音），
@@ -19830,7 +19866,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                                 (afNow6930 - sSerialStepDispatchedAt6936) < 12.0);
                 BOOL afZeroActionGaveUp6936 = (sSerialStepLogCount6920 == 0 && sSerialStepDispatchedAt6936 > 0 &&
                                                sSerialStepDispatchedAt6936 > 0 &&
-                                               (afNow6930 - sSerialStepDispatchedAt6936) >= 12.0);
+                                               (afNow6930 - sSerialStepDispatchedAt6936) >= 12.0 &&
+                                               !afBookTokenPending6926);
                 if (afZeroActionGaveUp6936 && !sSerialStepNoActionLogged6936) {
                     sSerialStepNoActionLogged6936 = YES;
                     if (!afInBg6940) sSerialNoConfirmStreak6936++; // v6.9.40: 后台收口不累计未确认连击（避免回前台残留触发早停）
@@ -19842,7 +19879,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                           sSerialIdleStreak6920 >= 12 &&
                                           sSerialLastStepLogAt6930 > 0 &&
                                           afNow6930 - sSerialLastStepLogAt6930 >= 18.0 &&
-                                          afLocksFree6920);
+                                          afLocksFree6920 &&
+                                          !afBookTokenPending6926);
                 if (afIdleSettled6930 && !sSerialStepFinalLogHit6920 && !afModuleSettled6925) {
                     sSerialStepFinalLogHit6920 = YES;
                     if (!afInBg6940) sSerialNoConfirmStreak6936++; // v6.9.36: 空闲兜底放行 = 未拿到真实终态，计入未确认连击（v6.9.40: 后台不累计）
@@ -19850,7 +19888,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』连续 18 秒无新动作且运行锁全空，按空闲收尾放行下一步", idleName6930]];
                 }
                 BOOL afFinalSatisfied6920 = ((!afZeroActionPending6936 && (sSerialStepLogCount6920 == 0 ||
-                                             afSerialFinalPhrases6920(prevKey6920).count == 0)) ||
+                                             (afSerialFinalPhrases6920(prevKey6920).count == 0 && !afBookTokenPending6926))) ||
                                              sSerialStepFinalLogHit6920 ||
                                              afModuleSettled6925 ||
                                              afIdleSettled6930);
@@ -22864,6 +22902,70 @@ static NSString *sAFLogLoadedScope6545 = nil;
     return [NSString stringWithFormat:@"日常任务 %@", [self afNextRoutineRunTimePhrase]];
 }
 
+// ===== v6.9.46: 无纸化阅读串行前置步骤（静态抓登录态，不跳页）=====
+- (void)afPrepareBookReadTokenForSerial6926 {
+    AFBookRead *reader = [AFBookRead shared];
+    if (![reader enabled]) return;
+    if ([reader doneToday]) {
+        [self recordStage:@"无纸化阅读 · 今日已满额，跳过前置抓登录态"];
+        return;
+    }
+    if ([AFBookRead hasCachedToken]) {
+        [self recordStage:@"无纸化阅读 · 登录态已就绪，跳过前置抓登录态"];
+        return;
+    }
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - sSerialBookTokenLastOpenAt6926 < 240.0) {
+        [self recordStage:@"无纸化阅读 · 前置抓登录态节流中（240 秒），本轮沿用已有登录态或跳过抓取"];
+        return;
+    }
+    sSerialBookTokenLastOpenAt6926 = now;
+    sSerialBookTokenWaiting6926 = YES;
+    [self recordStage:@"无纸化阅读 · 串行链前置：后台静态抓取登录态（不跳转页面）"];
+    __weak AntForestManager *wm = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL ok = [reader afStaticFetchLoginState];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sSerialBookTokenWaiting6926 = NO;
+            __strong AntForestManager *sm = wm;
+            if (!sm) return;
+            [sm recordStage:ok ? @"无纸化阅读 · 串行链前置：静态登录态已就绪，继续编排"
+                               : @"无纸化阅读 · 串行链前置：暂无静态登录态，继续编排（无种子时会尝试拉起阅读页抓取）"];
+            if (ok) {
+                [reader runFromHomeLoop];
+            } else {
+                [sm afBookReadBackgroundOpenForToken6926];
+            }
+        });
+    });
+}
+
+// v6.9.46: 无登录种子（无缓存 token / 无 Cookie / 无存档 authCode）时才前台拉起阅读小程序抓登录态：
+//   仅在 App 前台尝试、按 UID 240 秒冷却、今日满额跳过、已有任意种子绝不跳页；复用既有 startOneTapFromSettings 内核
+- (void)afBookReadBackgroundOpenForToken6926 {
+    AFBookRead *reader = [AFBookRead shared];
+    if (![reader enabled] || [reader doneToday]) return;
+    if ([AFBookRead hasAnyLoginSeed]) return;
+    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
+        [self recordStage:@"无纸化阅读 · 当前 App 不在前台，暂不拉起阅读小程序抓取登录态"];
+        return;
+    }
+    NSString *uid = self.myUserId;
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"default";
+    NSString *key = [NSString stringWithFormat:@"afBookReadBgSeedOpenAt6926_%@", uid];
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:key];
+    if (now - last < 240.0) {
+        [self recordStage:[NSString stringWithFormat:@"无纸化阅读 · 拉起阅读页抓登录态冷却中（还需 %.0fs），本轮不重复跳页", 240.0 - (now - last)]];
+        return;
+    }
+    [[NSUserDefaults standardUserDefaults] setDouble:now forKey:key];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    [self recordStage:@"无纸化阅读 · 无可用登录态，拉起阅读小程序抓取登录态（抓到即自动关闭并开读）"];
+    [AFBookRead startOneTapFromSettings];
+}
+
 - (NSDictionary<NSString *, id> *)afSerialLiveHUDInfo6943 {
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
     BOOL hasLive = (sLiveTotalSteps6943 > 0);
@@ -24515,7 +24617,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.45"
+#define AF_PLUGIN_VERSION @"6.9.46"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
