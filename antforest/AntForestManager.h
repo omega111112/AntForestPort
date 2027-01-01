@@ -403,6 +403,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)afClearDailyModuleFull6912:(NSString *)taskName;
 - (NSString *)afRoutineProgressText;
 - (NSString *)afNextRoutineRunTimePhrase;
+// v6.9.43: 任务实时动态（内存快照 + 本轮证据三态），1 秒刷新只读，纯展示不发包
+- (NSDictionary<NSString *, id> *)afSerialLiveHUDInfo6943;
 @end
 
 // v6.5.38: 任务执行顺序（严格对照薛宇航3.3.2，纯调度顺序，不改任何发包判据/风控）。

@@ -12,9 +12,15 @@
 #import "antforest/DebugTool/UIView+Toast.h"
 #import <mach/mach.h>
 
+// ===== v6.9.43: 诊断包（全量运行日志）extern + NSLog 捕获 =====
+extern void AFDiagNSLog6943(NSString *fmt, ...);
+extern NSArray<NSString *> *afDiagPackRead6943(void);
+extern void afDiagPackClear6943(void);
+#define NSLog(...) AFDiagNSLog6943(__VA_ARGS__)
+
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.42"
+#define AF_VERSION_TAG  @"v6.9.43"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5369,6 +5375,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【任务实时动态+内存状态快照+本轮证据三态+全量诊断包】v6.9.43：参考太子专属版 3.3.4 的 serialLiveHUDInfo/三色动态口径，解决「任务状态进度显示不准、只有日志可看、排障看不到官方日志」三件事，全部纯展示零新增发包。①【内存实时快照】原进度读 NSUserDefaults 轨迹且 300 秒就过期，领奖励/海洋这类长步骤正常也掉落成「巡检中」；现新增内存状态机（模式/总步数/当前步/步骤名/阶段/等待原因/等待起点/看门狗上限/后台放行），在串行链起点、派发、进等待、后台25秒放行、硬上限安全收口、预算收口/接续、提前收口、正常收尾逐点写入，UI 只读这一份，不再受 300 秒过期与磁盘延迟影响；右上角进度同步升级为「日常任务 领奖励 7/16 · 等金豆 12/150s」。②【本轮证据三态】在 recordStage 统一归类模块证据（有产出 / 服务端确认无新任务 / 饱和），带 UI 文案过滤与「正在/等待/超时/异常/跳过…」负向词，状态按「本轮步序快照 + 位置 + 证据」判定：绿=完成、蓝=无新任务、橙=待重查或已放行、红=执行中/待跑、灰=不涉及/关闭；补漏/侦察轮自动把本轮不含的模块折叠，不再满屏红。③【任务实时动态面板】设置 → 任务实时动态（本轮步骤）：1 秒刷新只读，显示模式/阶段、第 X/Y 步、等待原因与已等/上限秒数、进度条、本轮模块胶囊网格、可折叠的不涉及/关闭分组、能量线四开关、本轮顺序；不发包、不改任何判据。④【诊断包（全量运行日志）】新增跨重启 4000 条环形缓冲，recordStage 全量留档 + NSLog 全量捕获（含不进面板的诊断 · 与官方探针/异常），与 300 条收取日志分离；支持查看 / 导出 txt（附抓包记录）/ 清空。",
                 @"【浇水日志精简+做面包保留线下调+重跑文案】v6.9.42：①浇水日志精简（方案A）——真机 01-01 日志里每位好友成功打 16 行（凭据/限额/请求第N次/回包/成功N/本次完成，×3 次浇水），51 位好友把 284 条日志打满、其他模块日志全被挤掉；现单好友过程诊断先进缓冲：成功只留 1 行「浇水 · 好友：成功 3/3，66 g」，失败/异常才把该好友凭据/限额/请求/回包整段展开（排障信息一条不少），今日已浇满/黑名单/无效好友跳过静默计数、收尾合并 1 行「N 位好友已跳过」，任务结束行附「成功 X 位 / 跳过 Y 位 / 失败 Z 位，共 W g，耗时 T 秒」；仅日志口径，零发包/判据/去重/风控改动。②零食机做面包保留线默认 1710→180（对齐上游 makesnack 只留一顿 180g 保底）：原 1710 需库存≥1710+cost≈1770 才触发而上限仅 1800，几乎永不做面包；老默认 1710 一次性迁移到 180（用户手设其他值不动）；「余粮 1726g 低于保留线 1710g」文案修正为「余粮 Xg，做 1 份扣 Yg 后剩 Zg 会低于保留线 Rg」，未开启日志补 enabled/costFood/stock。③「日常任务 · 重跑已完成，恢复原有后台任务运作」改为「日常任务 · 手动重跑已结束，后台常规调度恢复」。",
                 @"【后台收口四处补漏：闸门洞+浏览倒计时失效+迟到日志隔离+计数复位】v6.9.41：针对 v6.9.40 后台快速收口复核出的 4 个问题：①闸门条件有洞——旧判定要求「闸门未开」才收口，但「终态已命中、运行锁被后台冻结的回包占住」这条路径闸门已开、锁未空，会掉进等待分支却永不触发后台收口，仍干等 150/240/330s；现去掉该前置条件（进等待分支时 afBusy 本来就为真）。②浏览倒计时被误切后仍会迟到执行——浏览 N 秒是原生 dispatch_after(N+1) 静默等待（30 秒浏览=33 秒无日志 > 25 秒阈值），被放行后倒计时到点仍会写「浏览…完成」并提交领奖，串到下一步；现加浏览代际号，后台放行时 +1，旧倒计时比对不一致直接 return，不写日志不领奖。③迟到日志串台——领奖励/寻宝/乐园的查询回包在后台被冻结、回前台才回来（真机 18:13:50 那条「领奖励：已全部完成」就是 17:44 派发的回包 29 分钟后落到「森林寻宝」步骤上）；现把被放弃的步骤键记入集合，当前步骤不是它时该模块前缀日志只显示、不计入当前步动作日志数、不参与终态判定，该步重新派发时移除。④后台放行计数只在正常收尾清零，若本轮因门禁退出/预算收口未走收尾会残留到下一轮，现轮次起点也清零。仅后台路径判据与日志归属，前台行为不变；零新增发包、零风控/门禁/入账/调度顺序改动。",
                 @"【后台快速收口（方案A）】v6.9.40：针对真机 12-31 18:24 日志「真后台跑不动链路、每步空等几分钟」：App 在后台时 WKWebView 的 WebContent 进程被 iOS 挂起，H5 任务只留一条「正在拉取…」就再无回包，而在途任务占着四把锁令 v6.9.37 的 18 秒空闲兜底不成立，领奖励卡满 330s 硬上限、森林寻宝从 17:50 一直等到 18:13 预算收口（6 步补漏拖了 41 分钟，真正干活的只有 2 分钟）。现加「后台快速收口」：App 处于后台（UIApplicationStateBackground，不是 != Active，避免通知中心/来电等 inactive 误伤）且本步满 25 秒没有新动作日志时，清在途队列直接放行下一步——不判完成、不写 #full、不计看门狗次数；后台不累计未确认连击且禁用「连续 2 步早停」，避免后台 3 分钟快补漏空转与回前台后残留早停；该步留给回前台后的补漏/断点续跑重捞。前台逻辑与判据完全不变；零新增发包、零门禁/风控/入账/调度顺序改动。收尾时补一条「本轮 N 步因后台被放行跳过」汇总。注：H5 页面类任务仍无法在后台完成（iOS 限制），要完整跑完需保持 App 在前台。",
@@ -5795,6 +5802,288 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 }
 @end
 
+// ======================================================================
+// v6.9.43: 任务实时动态（本轮步骤/进度/模块三态/顺序，1 秒刷新只读）
+//   数据源 = AntForestManager 的内存状态机 afSerialLiveHUDInfo6943（纯展示，不发包）
+// ======================================================================
+static UIColor *afLiveToneBg6943(NSString *tone) {
+    if ([tone isEqualToString:@"green"])  return [UIColor colorWithRed:0.878 green:0.957 blue:0.918 alpha:1.0];
+    if ([tone isEqualToString:@"blue"])   return [UIColor colorWithRed:0.902 green:0.941 blue:0.988 alpha:1.0];
+    if ([tone isEqualToString:@"orange"]) return [UIColor colorWithRed:1.000 green:0.941 blue:0.882 alpha:1.0];
+    if ([tone isEqualToString:@"red"])    return [UIColor colorWithRed:0.992 green:0.925 blue:0.918 alpha:1.0];
+    return [UIColor colorWithRed:0.930 green:0.940 blue:0.950 alpha:1.0];
+}
+static UIColor *afLiveToneFg6943(NSString *tone) {
+    if ([tone isEqualToString:@"green"])  return [UIColor colorWithRed:0.078 green:0.478 blue:0.290 alpha:1.0];
+    if ([tone isEqualToString:@"blue"])   return [UIColor colorWithRed:0.118 green:0.365 blue:0.667 alpha:1.0];
+    if ([tone isEqualToString:@"orange"]) return [UIColor colorWithRed:0.647 green:0.365 blue:0.000 alpha:1.0];
+    if ([tone isEqualToString:@"red"])    return [UIColor colorWithRed:0.702 green:0.173 blue:0.118 alpha:1.0];
+    return [UIColor colorWithRed:0.412 green:0.447 blue:0.494 alpha:1.0];
+}
+static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *rows) {
+    for (UIView *v in [stack.arrangedSubviews copy]) {
+        [stack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+    if (!rows.count) {
+        UILabel *empty = [[UILabel alloc] init];
+        empty.text = @"（暂无）";
+        empty.font = [UIFont systemFontOfSize:11.5];
+        empty.textColor = [UIColor secondaryLabelColor];
+        [stack addArrangedSubview:empty];
+        return;
+    }
+    NSInteger cols = 3;
+    UIStackView *rowStack = nil;
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        if (i % (NSUInteger)cols == 0) {
+            rowStack = [[UIStackView alloc] init];
+            rowStack.axis = UILayoutConstraintAxisHorizontal;
+            rowStack.spacing = 6;
+            rowStack.distribution = UIStackViewDistributionFillEqually;
+            rowStack.alignment = UIStackViewAlignmentFill;
+            [stack addArrangedSubview:rowStack];
+        }
+        NSDictionary *r = rows[i];
+        UILabel *pill = [[UILabel alloc] init];
+        pill.numberOfLines = 2;
+        pill.textAlignment = NSTextAlignmentCenter;
+        pill.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        pill.adjustsFontSizeToFitWidth = YES;
+        pill.minimumScaleFactor = 0.75;
+        pill.layer.cornerRadius = 8;
+        pill.clipsToBounds = YES;
+        pill.text = [NSString stringWithFormat:@"%@\n%@", r[@"name"] ?: @"-", r[@"state"] ?: @"-"];
+        pill.backgroundColor = afLiveToneBg6943(r[@"tone"]);
+        pill.textColor = afLiveToneFg6943(r[@"tone"]);
+        [pill.heightAnchor constraintEqualToConstant:40].active = YES;
+        [rowStack addArrangedSubview:pill];
+    }
+    NSUInteger rem = rows.count % (NSUInteger)cols;
+    if (rem != 0 && rowStack) {
+        for (NSUInteger k = 0; k < (NSUInteger)cols - rem; k++) {
+            UIView *spacer = [[UIView alloc] init];
+            [rowStack addArrangedSubview:spacer];
+        }
+    }
+}
+
+@interface AFSerialLivePanel6943 : UIViewController
+@property (nonatomic, strong) UILabel *headLabel;
+@property (nonatomic, strong) UILabel *stepLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UILabel *orderLabel;
+@property (nonatomic, strong) UIProgressView *bar;
+@property (nonatomic, strong) UIButton *outToggle;
+@property (nonatomic, strong) UIStackView *pillStack;
+@property (nonatomic, strong) UIStackView *outStack;
+@property (nonatomic, strong) UIStackView *energyStack;
+@property (nonatomic, strong) NSTimer *timer;
+@property (nonatomic, copy) NSString *sig6943;
+@property (nonatomic, assign) BOOL outOpen6943;
+@end
+
+@implementation AFSerialLivePanel6943
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    afThemeApply(self);
+    self.title = @"任务实时动态";
+    UIScrollView *sv = [[UIScrollView alloc] init];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.alwaysBounceVertical = YES;
+    [self.view addSubview:sv];
+    UIStackView *root = [[UIStackView alloc] init];
+    root.axis = UILayoutConstraintAxisVertical;
+    root.spacing = 8;
+    root.translatesAutoresizingMaskIntoConstraints = NO;
+    [sv addSubview:root];
+    [NSLayoutConstraint activateConstraints:@[
+        [sv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [sv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [sv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [sv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [root.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:12],
+        [root.leadingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.leadingAnchor constant:16],
+        [root.trailingAnchor constraintEqualToAnchor:sv.contentLayoutGuide.trailingAnchor constant:-16],
+        [root.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-24],
+        [root.widthAnchor constraintEqualToAnchor:sv.frameLayoutGuide.widthAnchor constant:-32],
+    ]];
+    self.headLabel = [self afLiveLabel6943:17 weight:UIFontWeightBold color:afInkColor()];
+    self.stepLabel = [self afLiveLabel6943:15 weight:UIFontWeightSemibold color:afInkColor()];
+    self.subLabel = [self afLiveLabel6943:12.5 weight:UIFontWeightRegular color:[UIColor secondaryLabelColor]];
+    [root addArrangedSubview:self.headLabel];
+    [root addArrangedSubview:self.stepLabel];
+    [root addArrangedSubview:self.subLabel];
+    self.bar = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
+    self.bar.progressTintColor = afAccentGreen();
+    self.bar.trackTintColor = [UIColor colorWithWhite:0.5 alpha:0.15];
+    [root addArrangedSubview:self.bar];
+    [self.bar.heightAnchor constraintEqualToConstant:4].active = YES;
+    [root addArrangedSubview:[self afLiveSection6943:@"本轮模块（按当前顺序）"]];
+    self.pillStack = [[UIStackView alloc] init];
+    self.pillStack.axis = UILayoutConstraintAxisVertical;
+    self.pillStack.spacing = 6;
+    [root addArrangedSubview:self.pillStack];
+    self.outToggle = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.outToggle.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+    self.outToggle.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [self.outToggle setTitleColor:afDeepTeal() forState:UIControlStateNormal];
+    [self.outToggle addTarget:self action:@selector(toggleOut6943) forControlEvents:UIControlEventTouchUpInside];
+    [root addArrangedSubview:self.outToggle];
+    self.outStack = [[UIStackView alloc] init];
+    self.outStack.axis = UILayoutConstraintAxisVertical;
+    self.outStack.spacing = 6;
+    [root addArrangedSubview:self.outStack];
+    [root addArrangedSubview:[self afLiveSection6943:@"能量线开关"]];
+    self.energyStack = [[UIStackView alloc] init];
+    self.energyStack.axis = UILayoutConstraintAxisVertical;
+    self.energyStack.spacing = 6;
+    [root addArrangedSubview:self.energyStack];
+    [root addArrangedSubview:[self afLiveSection6943:@"本轮顺序"]];
+    self.orderLabel = [self afLiveLabel6943:12 weight:UIFontWeightRegular color:[UIColor secondaryLabelColor]];
+    self.orderLabel.numberOfLines = 0;
+    [root addArrangedSubview:self.orderLabel];
+    UILabel *foot = [self afLiveLabel6943:11 weight:UIFontWeightRegular color:[UIColor tertiaryLabelColor]];
+    foot.numberOfLines = 0;
+    foot.text = @"本页 1 秒自动刷新，只读调度器内存状态（模式/步序/等待原因与上限/模块证据），不发包、不改任何判据与风控。\n图例：绿=本轮有产出证据；蓝=服务端确认无新任务/已满额；橙=待重查（日志有但无产出）或已放行；红=执行中/待跑；灰=不涉及或关闭。";
+    [root addArrangedSubview:foot];
+}
+- (UILabel *)afLiveLabel6943:(CGFloat)size weight:(UIFontWeight)weight color:(UIColor *)color {
+    UILabel *l = [[UILabel alloc] init];
+    l.font = [UIFont systemFontOfSize:size weight:weight];
+    l.textColor = color;
+    l.numberOfLines = 0;
+    return l;
+}
+- (UILabel *)afLiveSection6943:(NSString *)text {
+    UILabel *l = [self afLiveLabel6943:12 weight:UIFontWeightBold color:[UIColor colorWithWhite:0.55 alpha:1.0]];
+    l.text = text;
+    return l;
+}
+- (void)toggleOut6943 {
+    self.outOpen6943 = !self.outOpen6943;
+    [self refresh6943];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refresh6943];
+    [self.timer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(__unused NSTimer *t) {
+        [weakSelf refresh6943];
+    }];
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.timer invalidate];
+    self.timer = nil;
+}
+- (void)refresh6943 {
+    NSDictionary *info = [[AntForestManager sharedInstance] afSerialLiveHUDInfo6943];
+    BOOL hasLive = [info[@"hasLive"] boolValue];
+    self.headLabel.text = [NSString stringWithFormat:@"%@ · %@", info[@"mode"] ?: @"未启动", info[@"phase"] ?: @"未启动"];
+    self.stepLabel.text = info[@"stepText"] ?: @"";
+    self.subLabel.text = info[@"subText"] ?: @"";
+    self.bar.hidden = !hasLive;
+    self.bar.progress = [info[@"progress"] floatValue];
+    NSArray<NSDictionary *> *main = info[@"rows"] ?: @[];
+    NSArray<NSDictionary *> *out = info[@"outRows"] ?: @[];
+    NSArray<NSDictionary *> *energy = info[@"energy"] ?: @[];
+    NSString *sig = [NSString stringWithFormat:@"%@|%@|%@|%d", main, out, energy, self.outOpen6943];
+    if (![sig isEqualToString:(self.sig6943 ?: @"")]) {
+        self.sig6943 = sig;
+        afLiveFillPills6943(self.pillStack, main);
+        afLiveFillPills6943(self.outStack, out);
+        afLiveFillPills6943(self.energyStack, energy);
+        [self.outToggle setTitle:[NSString stringWithFormat:@"%@不涉及 / 关闭（%lu 项）", self.outOpen6943 ? @"▾ " : @"▸ ", (unsigned long)out.count] forState:UIControlStateNormal];
+        self.outToggle.hidden = (out.count == 0);
+        self.outToggle.enabled = (out.count > 0);
+        self.outStack.hidden = !(self.outOpen6943 && out.count > 0);
+    }
+    self.orderLabel.text = info[@"orderText"] ?: @"-";
+}
+@end
+
+// ======================================================================
+// v6.9.43: 诊断包（全量运行日志）面板：查看 / 导出 / 清除
+//   存储与 NSLog 捕获入口在 AntForestManager.m（extern 见文件头）
+// ======================================================================
+@interface AFDiagnosticPackPanel6943 : UIViewController
+@property (nonatomic, strong) UITextView *packView;
+@end
+@implementation AFDiagnosticPackPanel6943
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    afThemeApply(self);
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"返回" style:UIBarButtonItemStylePlain target:self action:@selector(close6943)];
+    self.navigationItem.rightBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithTitle:@"导出" style:UIBarButtonItemStylePlain target:self action:@selector(export6943)],
+        [[UIBarButtonItem alloc] initWithTitle:@"清空" style:UIBarButtonItemStylePlain target:self action:@selector(clear6943)],
+    ];
+    UITextView *tv = [[UITextView alloc] init];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.selectable = YES;
+    tv.alwaysBounceVertical = YES;
+    tv.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightRegular];
+    tv.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    tv.layer.cornerRadius = 12;
+    tv.textColor = afInkColor();
+    tv.textContainerInset = UIEdgeInsetsMake(10, 10, 10, 10);
+    [self.view addSubview:tv];
+    self.packView = tv;
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:12],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-12],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor constant:-12],
+    ]];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reload6943];
+}
+- (void)reload6943 {
+    NSArray<NSString *> *lines = afDiagPackRead6943();
+    self.title = [NSString stringWithFormat:@"诊断包（%lu 条）", (unsigned long)lines.count];
+    self.packView.text = lines.count ? [lines componentsJoinedByString:@"\n"] : @"诊断包暂无日志\n（插件运行日志、诊断 · 探针日志与所有 NSLog 会记录在这里，跨重启保留，上限 4000 条）";
+    if (lines.count) {
+        [self.packView scrollRangeToVisible:NSMakeRange(self.packView.text.length - 1, 1)];
+    }
+}
+- (void)close6943 {
+    [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)export6943 {
+    NSArray<NSString *> *lines = afDiagPackRead6943();
+    NSMutableString *out = [NSMutableString stringWithFormat:@"AntForestPort 诊断包（%@）\n导出时间：%@\n日志条目：%lu\n\n",
+                            AF_VERSION_TAG, getCurrentDateTimeString(), (unsigned long)lines.count];
+    [out appendString:lines.count ? [lines componentsJoinedByString:@"\n"] : @"诊断包暂无日志"];
+    if (sRPCCaptureRecords.count) {
+        [out appendFormat:@"\n\n========================================\n抓包记录（共 %lu 条）\n========================================\n", (unsigned long)sRPCCaptureRecords.count];
+        for (NSDictionary *record in sRPCCaptureRecords.reverseObjectEnumerator) {
+            [out appendFormat:@"\n%@ %@ %@ %@", record[@"time"], record[@"dir"], record[@"op"], record[@"payload"]];
+        }
+    }
+    NSString *stamp = [[getCurrentDateTimeString() stringByReplacingOccurrencesOfString:@":" withString:@"-"] stringByReplacingOccurrencesOfString:@" " withString:@"_"];
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"AntForestPort-诊断包-%@.txt", stamp]];
+    BOOL ok = [out writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    if (!ok) { afShowToast(@"导出文件写入失败"); return; }
+    UIActivityViewController *vc = [[UIActivityViewController alloc] initWithActivityItems:@[[NSURL fileURLWithPath:path]] applicationActivities:nil];
+    if (vc.popoverPresentationController) vc.popoverPresentationController.sourceView = self.view;
+    [self presentViewController:vc animated:YES completion:nil];
+}
+- (void)clear6943 {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"清空诊断包" message:@"仅清空全量运行日志（含诊断/NSLog），不影响常规收取日志、统计与任何配置。" preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        afDiagPackClear6943();
+        [self reload6943];
+    }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+@end
+
 @implementation AntForestSettingsPanel
 
 - (void)viewDidLoad {
@@ -5987,6 +6276,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UIButton *keepAliveRow = [self settingsButtonWithTitle:@"常驻后台与真后台状态" detail:@"UIBackgroundModes / 音频会话 / 播放器 / 后台心跳自检，设置定时关闭真后台" icon:@"waveform.path.ecg" action:@selector(showKeepAliveCenter)];
     // v6.4.1: “日常任务状态”入口已从设置页移到主面板右上角工具栏，此处不再重复放入口。
     UIButton *helpRow = [self settingsButtonWithTitle:@"使用说明" detail:@"全部功能与隐藏操作：全局开关、四列开关、绿叶手势、日志操作" icon:@"book.fill" action:@selector(showHelp)];
+    UIButton *taskLiveRow = [self settingsButtonWithTitle:@"任务实时动态（本轮步骤）" detail:@"1 秒刷新：模式 / 第几步 / 等待原因与上限 / 各模块完成·无新任务·待重查·执行中·待跑" icon:@"waveform.path.ecg" action:@selector(showSerialLivePanel6943)];
+    UIButton *diagPackRow = [self settingsButtonWithTitle:@"诊断包（全量运行日志）" detail:@"记录插件全部运行日志（含诊断 · 探针与 NSLog），可查看 / 导出 / 清除，跨重启保留 4000 条" icon:@"doc.text.magnifyingglass" action:@selector(showDiagnosticPack6943)];
     UIButton *manualRow = [self settingsButtonWithTitle:@"手动操作面板" detail:@"一键立即收好友能量、收自己、浇水、庄园体检、新村、领奖励、1V1、海洋监控" icon:@"hand.tap.fill" action:@selector(showManualPanel)];
     UIButton *exportRiskRow = [self settingsButtonWithTitle:@"导出风控冷却信息" detail:@"复制当前森林/庄园冷却状态、剩余时间与开关状态排查文本" icon:@"doc.text.fill" action:@selector(exportRiskCooldown)];
     UIButton *clearCacheRow = [self settingsButtonWithTitle:@"好友缓存（按账号隔离）" detail:@"好友昵称/能量球/排行榜按账号隔离保存；点击可清空当前账号浇水/能量雨好友缓存" icon:@"person.2.circle.fill" action:@selector(showClearFriendCacheConfirm)];
@@ -6048,7 +6339,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
     UISwitch *memberSubWTaskSw6527 = [[UISwitch alloc] init]; memberSubWTaskSw6527.on = afMemberSubOn6527(@"afEnableMemberWelfareTask6527"); afFixSwitchAutoLayoutSize(memberSubWTaskSw6527); [memberSubWTaskSw6527 addTarget:self action:@selector(toggleMemberSub6527:) forControlEvents:UIControlEventValueChanged]; memberSubWTaskSw6527.tag = 5; [memberSubWTaskRow6527 addSubview:memberSubWTaskSw6527];
     self.logLimitRowButton = logLimitRow;
     
-    [contentView addSubview:quietTipCard]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
+    [contentView addSubview:quietTipCard]; [contentView addSubview:taskLiveRow]; [contentView addSubview:diagPackRow]; [contentView addSubview:speedCard]; [contentView addSubview:riskCooldown]; [contentView addSubview:quietWindow]; [contentView addSubview:loveTree]; [contentView addSubview:schedule]; [contentView addSubview:step]; [contentView addSubview:water]; [contentView addSubview:rainGrant]; [contentView addSubview:blacklist]; [contentView addSubview:reviveSettingsRow]; [contentView addSubview:earn]; [contentView addSubview:ocean]; [contentView addSubview:oceanTasks]; [contentView addSubview:reward]; [contentView addSubview:aiFish]; [contentView addSubview:dodoTasks]; [contentView addSubview:farmTasks]; [contentView addSubview:goldenBean]; [contentView addSubview:manorTasks]; [contentView addSubview:manorSettingsRow]; [contentView addSubview:antVillage]; [contentView addSubview:villageStallHours]; [contentView addSubview:villageKick]; [contentView addSubview:patrolNew]; [contentView addSubview:ecoLife]; [contentView addSubview:captureRow]; [contentView addSubview:captureLogRow]; [contentView addSubview:dailyTaskRow]; [contentView addSubview:taskOrderRow]; [contentView addSubview:nightRow]; [contentView addSubview:shutdownRow]; [contentView addSubview:keepAliveRow]; [contentView addSubview:helpRow]; [contentView addSubview:manualRow]; [contentView addSubview:exportRiskRow]; [contentView addSubview:clearCacheRow]; [contentView addSubview:logLimitRow]; [contentView addSubview:checkUpdateRow]; [contentView addSubview:memGuardRow]; [contentView addSubview:vpnRow]; [contentView addSubview:adSpeedRow6922]; [contentView addSubview:donateRow]; [contentView addSubview:aikitchenRow620]; [contentView addSubview:sportsBundleRow630]; [contentView addSubview:extClaimRow640]; [contentView addSubview:sesameRow640]; [contentView addSubview:sleepRow61]; [contentView addSubview:bookReadRow653]; [contentView addSubview:memberSignRow6524]; [contentView addSubview:memberSubPointRow6527]; [contentView addSubview:memberSubCreditRow6527]; [contentView addSubview:memberSubWSignRow6527]; [contentView addSubview:memberSubSTaskRow6527]; [contentView addSubview:memberSubWTaskRow6527]; [contentView addSubview:sportsRouteRow690]; [contentView addSubview:stepReviveRow690];  
     [NSLayoutConstraint activateConstraints:@[
         [contentView.topAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.topAnchor],
         [contentView.leadingAnchor constraintEqualToAnchor:scrollView.contentLayoutGuide.leadingAnchor],
@@ -6134,7 +6425,9 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         [sportsRouteSwitch690.trailingAnchor constraintEqualToAnchor:sportsRouteRow690.trailingAnchor constant:-18], [sportsRouteSwitch690.centerYAnchor constraintEqualToAnchor:sportsRouteRow690.centerYAnchor],
         [stepReviveRow690.topAnchor constraintEqualToAnchor:sportsRouteRow690.bottomAnchor constant:12], [stepReviveRow690.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [stepReviveRow690.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [stepReviveRow690.heightAnchor constraintEqualToConstant:80],
         [stepReviveSwitch690.trailingAnchor constraintEqualToAnchor:stepReviveRow690.trailingAnchor constant:-18], [stepReviveSwitch690.centerYAnchor constraintEqualToAnchor:stepReviveRow690.centerYAnchor],
-        [stepReviveRow690.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
+        [taskLiveRow.topAnchor constraintEqualToAnchor:stepReviveRow690.bottomAnchor constant:12], [taskLiveRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [taskLiveRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [taskLiveRow.heightAnchor constraintEqualToConstant:70],
+        [diagPackRow.topAnchor constraintEqualToAnchor:taskLiveRow.bottomAnchor constant:12], [diagPackRow.leadingAnchor constraintEqualToAnchor:schedule.leadingAnchor], [diagPackRow.trailingAnchor constraintEqualToAnchor:schedule.trailingAnchor], [diagPackRow.heightAnchor constraintEqualToConstant:70],
+        [diagPackRow.bottomAnchor constraintEqualToAnchor:contentView.bottomAnchor constant:-24],
         [memGuardSwitch60.trailingAnchor constraintEqualToAnchor:memGuardRow.trailingAnchor constant:-18], [memGuardSwitch60.centerYAnchor constraintEqualToAnchor:memGuardRow.centerYAnchor],
         [vpnSwitch60.trailingAnchor constraintEqualToAnchor:vpnRow.trailingAnchor constant:-18], [vpnSwitch60.centerYAnchor constraintEqualToAnchor:vpnRow.centerYAnchor],
         [dailyTaskSwitch.trailingAnchor constraintEqualToAnchor:dailyTaskRow.trailingAnchor constant:-18], [dailyTaskSwitch.centerYAnchor constraintEqualToAnchor:dailyTaskRow.centerYAnchor],
@@ -6167,7 +6460,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
         @4: @[ocean, oceanTasks, aiFish, dodoTasks],
         @5: @[sesameRow640, memberSignRow6524, memberSubPointRow6527, memberSubCreditRow6527, memberSubWSignRow6527, memberSubSTaskRow6527, memberSubWTaskRow6527],
         @6: @[donateRow, sportsBundleRow630, extClaimRow640, bookReadRow653, sportsRouteRow690, stepReviveRow690],
-        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
+        @7: @[captureRow, captureLogRow, keepAliveRow, helpRow, taskLiveRow, diagPackRow, manualRow, exportRiskRow, clearCacheRow, logLimitRow, checkUpdateRow, memGuardRow, vpnRow, adSpeedRow6922],
     };
     [self afApplyGroupFilter6541]; // v6.5.41: 分组模式下裁剪卡片并重建链式约束
     [self setupSettingsCardInteractions6538]; // v6.5.38: 覆盖层拖拽手势
@@ -6776,6 +7069,8 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
 - (void)showReviveSettings { afPushCard(self, [[AntForestReviveSettingsPanel alloc] init]); }
 - (void)showKeepAliveCenter { afPushCard(self, [[AFKeepAliveCenterPanel alloc] init]); }
 - (void)showHelp { afPushCard(self, [[AntForestHelpPanel alloc] init]); }
+- (void)showSerialLivePanel6943 { afPushCard(self, [[AFSerialLivePanel6943 alloc] init]); }
+- (void)showDiagnosticPack6943 { afPushCard(self, [[AFDiagnosticPackPanel6943 alloc] init]); }
 - (void)showManualPanel { afPushCard(self, [[AntForestManualPanel alloc] init]); }
 
 - (void)exportRiskCooldown {
@@ -13031,7 +13326,12 @@ static void afVpnCollect493(UIView *v, NSMutableString *allText, NSMutableArray<
 //   误判为支付宝 VPN 风控弹窗, 刷「命中[VPN] 根类=...」并误写3分钟软降温。
 static BOOL afIsPluginOwnClass493(NSString *name) {
     if ([name hasPrefix:@"AntForest"]) return YES;
-    if ([name hasPrefix:@"AF"] && ([name containsString:@"SettingsDirectory"] ||
+    // v6.9.43: 插件自有 AF 前缀面板/控制器统一放行（AFRoutineStatusPanel / AFDailyTaskStatusPanel /
+    //   AFKeepAliveCenterPanel / AFRPCCapturePanel / AFSerialLivePanel6943 / AFDiagnosticPackPanel6943 等）。
+    //   诊断包面板展示全量 NSLog，必然含「拦截/检测到/风控」等词，若不排除会被误判为风控弹窗并写3分钟软降温。
+    if ([name hasPrefix:@"AF"] && ([name containsString:@"Panel"] ||
+                                   [name containsString:@"Controller"] ||
+                                   [name containsString:@"SettingsDirectory"] ||
                                    [name containsString:@"TaskOrder"])) return YES;
     return NO;
 }

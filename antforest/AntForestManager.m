@@ -14,6 +14,13 @@
 #import <objc/message.h>
 #import "Tool.h"
 
+// ===== v6.9.43: 诊断包（全量运行日志）=============
+//   NSLog 全量进诊断包（含不进合并日志的「诊断 ·」与官方探针/异常），诊断包外仍照常 NSLog。
+//   仅在 AntForestManager.m / PortEntry.m 生效，纯记录层，不发包、不改任何判据/门禁/风控。
+void AFDiagNSLog6943(NSString *fmt, ...);
+#undef NSLog
+#define NSLog(...) AFDiagNSLog6943(__VA_ARGS__)
+
 // v6.9.19 ③: 链尾补跑排队手动动作定义在 AutomationControl 分类，主实现内需前向声明
 @interface AntForestManager (AFDrainQueuedManualActions6919)
 - (void)afDrainQueuedManualActions6919;
@@ -22,6 +29,9 @@
 @interface AntForestManager (AFManualOceanQuery6921)
 - (void)queryOceanTaskListWithForce:(BOOL)force manual:(BOOL)manual;
 @end
+
+// v6.9.43: 本轮模块证据（纯展示，定义见文件中部 live 状态区）
+static void afLiveMarkEvidence6943(NSString *stage);
 
 @implementation AntForestManager
 
@@ -2534,8 +2544,98 @@ static void afWaterDiagDrop6942(void) {
     return sharedLock;
 }
 
+// ===== v6.9.43: 诊断包（全量运行日志）存储层（可跨重启保留，上限 4000 条）=====
+static NSMutableArray<NSString *> *sAFDiagPackLines6943 = nil;
+static NSLock *sAFDiagPackLock6943 = nil;
+static NSString *afDiagPackPath6943(void) {
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [doc stringByAppendingPathComponent:@"AntForestDiagnosticPack.log"];
+}
+static dispatch_queue_t afDiagPackQueue6943(void) {
+    static dispatch_queue_t q = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{ q = dispatch_queue_create("com.antforestport.diagpack6943", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+static void afDiagPackEnsure6943(void) {
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        sAFDiagPackLock6943 = [[NSLock alloc] init];
+        NSString *content = [NSString stringWithContentsOfFile:afDiagPackPath6943() encoding:NSUTF8StringEncoding error:nil];
+        content = [content stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
+        NSArray<NSString *> *lines = content.length ? [content componentsSeparatedByString:@"\n"] : @[];
+        sAFDiagPackLines6943 = [NSMutableArray arrayWithArray:lines];
+        if (sAFDiagPackLines6943.count > 4000) {
+            [sAFDiagPackLines6943 removeObjectsInRange:NSMakeRange(0, sAFDiagPackLines6943.count - 4000)];
+        }
+    });
+}
+static void afDiagPackAppend6943(NSString *line) {
+    if (!line.length) return;
+    afDiagPackEnsure6943();
+    NSString *flat = [line stringByReplacingOccurrencesOfString:@"\n" withString:@" / "];
+    NSString *entry = [NSString stringWithFormat:@"%@ %@", getCurrentDateTimeString(), flat];
+    [sAFDiagPackLock6943 lock];
+    [sAFDiagPackLines6943 addObject:entry];
+    if (sAFDiagPackLines6943.count > 4000) [sAFDiagPackLines6943 removeObjectAtIndex:0];
+    [sAFDiagPackLock6943 unlock];
+    dispatch_async(afDiagPackQueue6943(), ^{
+        @try {
+            NSString *path = afDiagPackPath6943();
+            static NSUInteger sAFDiagPackAppendCount6943 = 0;
+            sAFDiagPackAppendCount6943++;
+            if (sAFDiagPackAppendCount6943 % 400 == 0) {
+                [sAFDiagPackLock6943 lock];
+                NSArray *snap = [sAFDiagPackLines6943 copy];
+                [sAFDiagPackLock6943 unlock];
+                [[[snap componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                return;
+            }
+            if (![[NSFileManager defaultManager] fileExistsAtPath:path]) [[NSData data] writeToFile:path atomically:YES];
+            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+            [fh seekToEndOfFile];
+            [fh writeData:[[entry stringByAppendingString:@"\n"] dataUsingEncoding:NSUTF8StringEncoding]];
+            [fh closeFile];
+        } @catch (NSException *e) {}
+    });
+}
+// NSLog 全量记录（含官方探针/异常）；recordStage 已单独留档一次，避免 [Diag] 双份
+void AFDiagNSLog6943(NSString *fmt, ...) {
+    if (!fmt) return;
+    va_list ap;
+    va_start(ap, fmt);
+    if (![fmt hasPrefix:@"[AntForestPort][Diag]"]) {
+        va_list cp;
+        va_copy(cp, ap);
+        NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:cp];
+        va_end(cp);
+        afDiagPackAppend6943([@"NSLog · " stringByAppendingString:(msg ?: fmt)]);
+    }
+    NSLogv(fmt, ap);
+    va_end(ap);
+}
+NSArray<NSString *> *afDiagPackRead6943(void) {
+    afDiagPackEnsure6943();
+    [sAFDiagPackLock6943 lock];
+    NSArray *out = [sAFDiagPackLines6943 copy];
+    [sAFDiagPackLock6943 unlock];
+    return out;
+}
+void afDiagPackClear6943(void) {
+    afDiagPackEnsure6943();
+    [sAFDiagPackLock6943 lock];
+    [sAFDiagPackLines6943 removeAllObjects];
+    [sAFDiagPackLock6943 unlock];
+    dispatch_async(afDiagPackQueue6943(), ^{
+        @try { [[NSFileManager defaultManager] removeItemAtPath:afDiagPackPath6943() error:nil]; } @catch (NSException *e) {}
+    });
+}
+
 - (void)recordStage:(NSString *)stage {
     if (!stage.length) return;
+    // v6.9.43: 全量留档诊断包 + 本轮模块证据（纯展示，不影响调度/日志正文）
+    afDiagPackAppend6943(stage);
+    afLiveMarkEvidence6943(stage);
     if ([stage hasPrefix:@"诊断 ·"]) {
         NSLog(@"[AntForestPort][Diag] %@", stage);
         return;
@@ -4233,6 +4333,191 @@ static NSArray<NSString *> *afSerialScenesForStepKey6919(NSString *stepKey) {
 static NSString *afRoutineLiveTraceKey(NSString *day) {
     return afStatsScopedKey([NSString stringWithFormat:@"afRoutineLiveTrace_%@", day.length ? day : @""]);
 }
+// ===== v6.9.43: 任务实时动态（内存状态机 + 本轮模块证据）=====
+//   参考太子专属版 3.3.4 serialLiveHUDInfo/AFTaskDynamicSplitRows 的口径：
+//   状态来自调度器内存事实（模式/步序/阶段/等待原因/上限/放行），模块状态来自
+//   「本轮步骤快照 + 每模块证据三集合」，不再靠日志短语/NSUserDefaults 300s 过期轨迹猜。
+//   纯展示：不参与任何调度判断、不发包、不改门禁/风控/去重/入账。
+static NSInteger sLiveRunMode6943 = -1;
+static NSUInteger sLiveTotalSteps6943 = 0;
+static NSUInteger sLiveStepIndex6943 = 0;
+static NSString *sLiveStepKey6943 = nil;
+static NSString *sLiveStepName6943 = nil;
+static NSString *sLivePhase6943 = nil;
+static NSString *sLiveWaitName6943 = nil;
+static NSTimeInterval sLiveWaitSince6943 = 0;
+static NSTimeInterval sLiveWaitLimit6943 = 0;
+static NSTimeInterval sLiveStepStarted6943 = 0;
+static NSTimeInterval sLiveUpdated6943 = 0;
+static BOOL sLiveBgYield6943 = NO;
+static NSArray<NSString *> *sLiveStepKeys6943 = nil;
+static NSMutableSet<NSString *> *sLiveEvidence6943 = nil;
+static NSMutableSet<NSString *> *sLiveNoWork6943 = nil;
+static NSMutableSet<NSString *> *sLiveSaturated6943 = nil;
+static NSMutableSet<NSString *> *sLiveTimedOutKeys6943 = nil;
+
+static void afLiveBegin6943(NSInteger mode, NSArray<NSString *> *stepKeys) {
+    sLiveRunMode6943 = mode;
+    sLiveStepKeys6943 = [stepKeys copy] ?: @[];
+    sLiveTotalSteps6943 = sLiveStepKeys6943.count;
+    sLiveStepIndex6943 = 0;
+    sLiveStepKey6943 = @"-";
+    sLiveStepName6943 = @"-";
+    sLivePhase6943 = @"已启动";
+    sLiveWaitName6943 = nil;
+    sLiveWaitSince6943 = 0;
+    sLiveWaitLimit6943 = 0;
+    sLiveStepStarted6943 = 0;
+    sLiveBgYield6943 = NO;
+    sLiveUpdated6943 = [[NSDate date] timeIntervalSince1970];
+    if (!sLiveEvidence6943) sLiveEvidence6943 = [NSMutableSet set];
+    if (!sLiveNoWork6943) sLiveNoWork6943 = [NSMutableSet set];
+    if (!sLiveSaturated6943) sLiveSaturated6943 = [NSMutableSet set];
+    if (!sLiveTimedOutKeys6943) sLiveTimedOutKeys6943 = [NSMutableSet set];
+    [sLiveEvidence6943 removeAllObjects];
+    [sLiveNoWork6943 removeAllObjects];
+    [sLiveSaturated6943 removeAllObjects];
+    [sLiveTimedOutKeys6943 removeAllObjects];
+}
+static void afLiveSetStep6943(NSUInteger idx, NSString *key, NSString *name, NSString *phase) {
+    sLiveStepIndex6943 = idx;
+    sLiveStepKey6943 = [key copy] ?: @"-";
+    sLiveStepName6943 = [name copy] ?: @"-";
+    sLivePhase6943 = [phase copy] ?: @"执行中";
+    sLiveWaitName6943 = nil;
+    sLiveWaitSince6943 = 0;
+    sLiveWaitLimit6943 = 0;
+    sLiveStepStarted6943 = [[NSDate date] timeIntervalSince1970];
+    sLiveBgYield6943 = NO;
+    sLiveUpdated6943 = sLiveStepStarted6943;
+}
+static void afLiveSetWaiting6943(NSString *prevName, NSTimeInterval since, NSTimeInterval limit) {
+    sLivePhase6943 = @"等待上一步";
+    sLiveWaitName6943 = [prevName copy] ?: @"前序模块";
+    sLiveWaitSince6943 = since;
+    sLiveWaitLimit6943 = limit;
+    sLiveUpdated6943 = [[NSDate date] timeIntervalSince1970];
+}
+static void afLiveSetPhase6943(NSString *phase) {
+    sLivePhase6943 = [phase copy] ?: @"-";
+    sLiveUpdated6943 = [[NSDate date] timeIntervalSince1970];
+    if (![phase isEqualToString:@"等待上一步"]) {
+        sLiveWaitName6943 = nil;
+        sLiveWaitSince6943 = 0;
+        sLiveWaitLimit6943 = 0;
+    }
+}
+static void afLiveMarkTimedOut6943(NSString *key) {
+    if (!key.length) return;
+    if (!sLiveTimedOutKeys6943) sLiveTimedOutKeys6943 = [NSMutableSet set];
+    [sLiveTimedOutKeys6943 addObject:key];
+}
+
+// 本轮模块证据：从 recordStage 日志归类（产出 / 无新任务 / 饱和），按轮清空
+static NSArray<NSString *> *afLiveNoWorkWords6943(void) {
+    static NSArray *w = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{ w = @[@"当前无待领待做", @"无待领待做", @"任务已全部完成", @"已全部完成", @"当前有效",
+                                   @"今日已满额", @"已打满", @"今日次数已全部摸完", @"需手动交互已跳过", @"暂无可用场次", @"任务已完结",
+                                   @"已完结", @"无需再读", @"暂无需", @"剩余 0 次", @"已全部摸完", @"已全部用完",
+                                   @"次数已用完", @"已全部贴完", @"已全部调度执行完毕"]; });
+    return w;
+}
+static NSArray<NSString *> *afLiveSaturatedWords6943(void) {
+    static NSArray *w = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{ w = @[@"剩余 0 次", @"次数已用完", @"已全部用完", @"已全部摸完", @"今日已满额", @"已打满"]; });
+    return w;
+}
+static NSArray<NSString *> *afLiveOutputWords6943(void) {
+    static NSArray *w = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{ w = @[@"已领取", @"领取", @"获得", @"成功", @"已完成", @"记账", @"结算", @"抽中", @"已兑换",
+                                   @"已收", @"已自动", @"已作答", @"已发起", @"已开通", @"已缓存", @"已稳拿", @"贴罚单",
+                                   @"已请走", @"已追加", @"已满额", @"已打满", @"已提交领取", @"自动打卡完成", @"次完成",
+                                   @"已结束", @"已执行完毕", @"已提交", @"已刮开", @"掷骰", @"已收取", @"已确认", @"已全部贴完"]; });
+    return w;
+}
+static NSArray<NSString *> *afLiveNegativeWords6943(void) {
+    static NSArray *w = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{ w = @[@"早退", @"跳过", @"暂无", @"正在", @"等待", @"超时", @"异常", @"未成功", @"挂起", @"熔断",
+                                   @"上限", @"尚未", @"重试", @"未收到", @"不再", @"暂不", @"未通过", @"中止", @"未能", @"未启动",
+                                   @"冷却", @"风控保护", @"未响应", @"无可用", @"未绑定", @"未就绪", @"无需", @"暂缓", @"未发现",
+                                   @"未开", @"失败", @"未提交", @"未认领", @"暂无需", @"未完", @"无标题栏"]; });
+    return w;
+}
+static BOOL afLiveUIOnly6943(NSString *stage) {
+    static NSArray *w = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{ w = @[@"功能已", @"设置总开关", @"（总开关）", @"已绑定", @"H5 Bridge", @"（任务与",
+                                   @"（清理与", @"（做任务集肥料）", @"（攒豆联动抽抽乐）", @"（立即执行）",
+                                   @"收摊重摆时长", @"（大富翁）", @"立即执行"]; });
+    for (NSString *x in w) if ([stage containsString:x]) return YES;
+    return NO;
+}
+static NSString *afLiveModKeyForStage6943(NSString *stage) {
+    if (!stage.length) return nil;
+    if ([stage hasPrefix:@"诊断 ·"]) return nil;
+    if ([stage hasPrefix:@"能量雨"]) return @"rain";
+    if ([stage hasPrefix:@"打地鼠"] || [stage hasPrefix:@"赚能量"]) return @"mole";
+    if ([stage hasPrefix:@"光盘"] || [stage hasPrefix:@"绿色打卡"]) return @"eco";
+    if ([stage hasPrefix:@"蚂蚁庄园"]) return @"manor";
+    if ([stage hasPrefix:@"金豆夺宝"]) return @"golden";
+    if ([stage hasPrefix:@"芭芭农场"]) return @"farm";
+    if ([stage hasPrefix:@"蚂蚁新村"]) return @"village";
+    if ([stage hasPrefix:@"领奖励"] || [stage hasPrefix:@"森林寻宝"] || [stage hasPrefix:@"绿洲乐园"] || [stage hasPrefix:@"阶梯大奖"]) return @"reward";
+    if ([stage hasPrefix:@"新版保护地"]) return @"patrol";
+    if ([stage hasPrefix:@"神奇海洋"]) {
+        if ([stage containsString:@"清理"] || [stage containsString:@"帮好友"] || [stage containsString:@"欢迎"]) return @"ocean";
+        return @"oceanTasks";
+    }
+    if ([stage hasPrefix:@"AI摸鱼"]) return @"aifish";
+    if ([stage hasPrefix:@"神奇物种"]) return @"dodo";
+    return nil;
+}
+static void afLiveMarkEvidence6943(NSString *stage) {
+    if (!stage.length || afLiveUIOnly6943(stage)) return;
+    NSString *key = afLiveModKeyForStage6943(stage);
+    if (!key.length) return;
+    @synchronized([AntForestManager class]) {
+        if (!sLiveNoWork6943) sLiveNoWork6943 = [NSMutableSet set];
+        if (!sLiveEvidence6943) sLiveEvidence6943 = [NSMutableSet set];
+        if (!sLiveSaturated6943) sLiveSaturated6943 = [NSMutableSet set];
+        BOOL noWork = NO, sat = NO;
+        for (NSString *x in afLiveNoWorkWords6943()) if ([stage containsString:x]) { noWork = YES; break; }
+        if (noWork) {
+            [sLiveNoWork6943 addObject:key];
+            for (NSString *x in afLiveSaturatedWords6943()) if ([stage containsString:x]) { sat = YES; break; }
+            if (sat) [sLiveSaturated6943 addObject:key];
+            return;
+        }
+        BOOL fullQuota = [stage containsString:@"已满额"] || [stage containsString:@"已打满"];
+        if (!fullQuota) {
+            for (NSString *x in afLiveNegativeWords6943()) if ([stage containsString:x]) return;
+        }
+        BOOL output = NO;
+        for (NSString *x in afLiveOutputWords6943()) if ([stage containsString:x]) { output = YES; break; }
+        if (!output) return;
+        [sLiveEvidence6943 addObject:key];
+    }
+}
+static BOOL afLiveHasEvidence6943(NSString *key) { @synchronized([AntForestManager class]) { return [sLiveEvidence6943 containsObject:key]; } }
+static BOOL afLiveHasNoWork6943(NSString *key) { @synchronized([AntForestManager class]) { return [sLiveNoWork6943 containsObject:key]; } }
+static BOOL afLiveHasTimedOut6943(NSString *key) { @synchronized([AntForestManager class]) { return [sLiveTimedOutKeys6943 containsObject:key]; } }
+static BOOL afLiveKeyEnabled6943(NSString *key) {
+    AntForestManager *m = [AntForestManager sharedInstance];
+    if ([key isEqualToString:@"rain"]) return m.enableAutoRain;
+    if ([key isEqualToString:@"mole"]) return m.enableAutoEarn;
+    if ([key isEqualToString:@"eco"]) return m.enableAutoEcoLife;
+    if ([key isEqualToString:@"manor"]) return m.enableAutoManor;
+    if ([key isEqualToString:@"golden"]) return m.enableAutoGoldenBean;
+    if ([key isEqualToString:@"farm"]) return m.enableAutoFarmTasks;
+    if ([key isEqualToString:@"village"]) return m.enableAutoAntVillage;
+    if ([key isEqualToString:@"reward"]) return m.enableAutoRewardTasks;
+    if ([key isEqualToString:@"patrol"]) return m.enableAutoPatrolNew;
+    if ([key isEqualToString:@"ocean"]) return m.enableCleanOcean;
+    if ([key isEqualToString:@"oceanTasks"]) return m.enableAutoOceanTasks;
+    if ([key isEqualToString:@"aifish"]) return m.enableAutoAIFish;
+    if ([key isEqualToString:@"dodo"]) return m.enableAutoDodoTasks;
+    return NO;
+}
+
 static void afPersistRoutineLiveTraceStep(NSString *step, NSInteger idx, NSInteger total, NSInteger runMode, NSString *waitName) {
     NSString *day = getCurrentDateString();
     if (!day.length) return;
@@ -19275,6 +19560,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sMonopolyBatchSettledAt6936 = 0;
             sSerialBgYieldCount6940 = 0;
             [sSerialBgAbandonedKeys6941 removeAllObjects];
+            // v6.9.43: 内存实时快照起点（模式/步数/步骤键快照 + 清空本轮证据集合），纯展示
+            afLiveBegin6943(runMode, stepKeys);
             
             __block void (^runStepAtIndex)(NSUInteger);
             __block NSUInteger sWaitingStepIdx = NSNotFound;
@@ -19291,6 +19578,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialRoutineSilentScout = NO;
                         sSerialActiveStepKey6919 = nil;
                         sSerialNextStepKey6932 = nil; // v6.9.33: 门禁退出同步清活跃/下一步骤键
+                        afLiveSetPhase6943(@"已停止");
                     }
                     runStepAtIndex = nil;
                     return;
@@ -19325,6 +19613,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     if (remain6935 > 0 && sSerialRoundExtCount6935 < 2 && myRunToken == sSerialRoutineRunToken) {
                         sSerialRoundExtCount6935++;
                         anyStepTimedOut = YES;
+                        afLiveSetPhase6943(@"总时长预算收口·约2分钟后接续");
                         clearStaleQueue6916();
                         sSerialStepGateOpen6919 = YES;
                         sSerialStepFinalLogHit6920 = YES;   // 接续不再等上一步终态信号
@@ -19357,6 +19646,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sSerialActiveStepKey6919 = nil;
                     sSerialNextStepKey6932 = nil; // v6.9.33: 异常收口同步清下一步骤键
                     sSerialRoundExtCount6935 = 0;
+                    afLiveSetPhase6943(@"总时长预算收口");
                     [strongSelf recordStage:@"日常任务：本轮串行链已达总时长上限，提前收口（剩余未派发步骤交补漏轮处理）"];
                     runStepAtIndex(steps.count);
                     return;
@@ -19468,6 +19758,9 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             [sSerialBgAbandonedKeys6941 addObject:bgKey6941];
                         }
                         sSerialBrowseGen6941++;
+                        afLiveMarkTimedOut6943(bgKey6941);
+                        sLiveBgYield6943 = YES;
+                        afLiveSetPhase6943(@"后台放行（待回前台补漏）");
                         NSString *bgName6940 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
                         if (!bgName6940.length) bgName6940 = @"前序模块";
                         [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』25 秒无新动作（WebView 被系统挂起），不判完成、直接放行下一步，留待回前台补漏", bgName6940]];
@@ -19488,6 +19781,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         }
                         afPersistRoutineLiveTraceStep(idx < stepKeys.count ? afTaskOrderShortName6538(stepKeys[idx]) : @"等待",
                                                           (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, prevStep6556);
+                        // v6.9.43: 同时写内存实时快照（等待原因 + 等待起点 + 该模块看门狗上限）
+                        afLiveSetWaiting6943(prevStep6556, nowW, afSerialStepWatchdogSec6923(prevKey6920));
                     }
                     NSTimeInterval waitElapsed6923 = nowW - sWaitingStepSince;
                     NSTimeInterval warnAt6923 = afSerialStepWatchdogSec6923(prevKey6920);
@@ -19511,6 +19806,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialRecoverLogBaseline6925 = sSerialStepLogCount6920;
                         sSerialIdleStreak6920 = 0;
                         [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：『%@』超 %.0fs 硬上限仍未到完成信号，本轮安全收口清在途队列，遗留任务交补漏轮重捞", prevName6923, hardCap6923]];
+                        afLiveSetPhase6943(@"硬上限安全收口");
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         if (runStepAtIndex) runStepAtIndex(idx);
@@ -19525,6 +19821,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     sSerialFastGapFill6936 = YES;
                     anyStepTimedOut = YES;
                     clearStaleQueue6916();
+                    afLiveSetPhase6943(@"连续未确认提前收口");
                     [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 连续 2 步未获确认（无动作或无回包，页面/桥可能不可用），提前收口本轮，剩余 %lu 步约 3 分钟后快速补漏",
                                              (unsigned long)(steps.count - idx)]];
                     sSerialStepFinalLogHit6920 = YES;
@@ -19544,6 +19841,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialStepGateOpen6919 = YES;
                         // v6.5.56 B档只读轨迹：本轮结束，清当前步骤（供右上角进度显示「闲」）
                         afPersistRoutineLiveTraceStep(@"", (NSInteger)steps.count, (NSInteger)steps.count, (NSInteger)runMode, nil);
+                        afLiveSetPhase6943(@"已下发完毕");
                         NSString *doneDay = getCurrentDateString();
                         NSTimeInterval doneNow = [[NSDate date] timeIntervalSince1970];
                         sLastAutoRoundEnd6920 = doneNow; // v6.9.20 ④: 相邻两轮最小间隔锚点
@@ -19721,6 +20019,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 sMonopolyBatchSettledAt6936 = 0;
                 // v6.5.56 B档只读轨迹：记录当前步骤/等待模块（纯展示，不改任何调度判据）
                 afPersistRoutineLiveTraceStep(stepName5656, (NSInteger)idx, (NSInteger)steps.count, (NSInteger)runMode, nil);
+                // v6.9.43: 内存实时快照同步当前步骤/起始时刻（不走 NSUserDefaults，无 300 秒过期）
+                afLiveSetStep6943(idx, activeStepKey6919, stepName5656, @"执行中");
                 afSaveResumeStepIndex((NSInteger)runMode, idx);
                 // v6.9.26 ③: 记录当日首轮已派发步骤断点（仅 runMode==0；planSig 一致才在重启后续跑）
                 afSaveResumeDispatched6926(getCurrentDateString(), (NSInteger)runMode, idx, stepKeys);
@@ -22308,11 +22608,19 @@ static NSString *sAFLogLoadedScope6545 = nil;
         @"doneRan": @(doneRan),
         @"totalItems": @(totalItems),
         @"nextMin": @(nextMin),
-        @"activeStep": trace[@"step"] ?: @"",
-        @"waitName": trace[@"waitName"] ?: @"",
-        @"stepIdx": trace[@"idx"] ?: @(0),
-        @"stepTotal": trace[@"total"] ?: @(0),
-        @"runMode": trace[@"runMode"] ?: @(0),
+        // v6.9.43: 优先读内存实时快照（无 300 秒过期；含阶段/等待上限/后台放行），无则回退旧磁盘轨迹
+        @"activeStep": (sLiveTotalSteps6943 > 0) ? (sLiveStepName6943 ?: @"") : (trace[@"step"] ?: @""),
+        @"waitName": (sLiveTotalSteps6943 > 0) ? (sLiveWaitName6943 ?: @"") : (trace[@"waitName"] ?: @""),
+        @"stepIdx": (sLiveTotalSteps6943 > 0) ? @(sLiveStepIndex6943) : (trace[@"idx"] ?: @(0)),
+        @"stepTotal": (sLiveTotalSteps6943 > 0) ? @(sLiveTotalSteps6943) : (trace[@"total"] ?: @(0)),
+        @"runMode": (sLiveTotalSteps6943 > 0) ? @(sLiveRunMode6943) : (trace[@"runMode"] ?: @(0)),
+        @"livePhase": sLivePhase6943 ?: @"",
+        @"liveStepKey": sLiveStepKey6943 ?: @"",
+        @"liveWaitLimit": @((NSInteger)sLiveWaitLimit6943),
+        @"liveWaitSince": @((NSInteger)sLiveWaitSince6943),
+        @"liveStepStarted": @((NSInteger)sLiveStepStarted6943),
+        @"liveBgYield": @(sLiveBgYield6943),
+        @"liveUpdatedAt": @((NSInteger)sLiveUpdated6943),
         // v6.9.19 ⑤: 真实串行状态（完成确认闸门 / 本模块刷新轮次 / 排队手工单跑），纯展示只读
         @"serialStepGateOpen": @(sSerialStepGateOpen6919),
         @"serialStepRefreshRounds": @(sSerialStepRefreshRounds6919),
@@ -22348,15 +22656,26 @@ static NSString *sAFLogLoadedScope6545 = nil;
         NSString *wait = s[@"waitName"] ?: @"";
         NSInteger elapsed = [s[@"runElapsedSec"] integerValue];
         NSInteger waitElapsed = [s[@"waitElapsedSec"] integerValue];
+        NSInteger waitLimit = [s[@"liveWaitLimit"] integerValue];
+        NSInteger idx = [s[@"stepIdx"] integerValue];
+        NSInteger total = [s[@"stepTotal"] integerValue];
+        // v6.9.43: 步骤带 x/y 步序（内存实时快照）；等待带「已等/看门狗上限」更准确
+        NSString *stepTag = step.length ? step : @"巡检";
+        if (step.length && total > 0) {
+            stepTag = [NSString stringWithFormat:@"%@ %ld/%ld", step, (long)MIN(idx + 1, total), (long)total];
+        }
         if (wait.length) {
             // v6.5.65: 薛版格式「日常任务 %@ · 等%@ %lds」已含「等」，waitName 不得再以「等/等待」开头，
             //   兼容当天残留的旧轨迹值，剥掉重复前缀，杜绝「等等待」三连字。
             while ([wait hasPrefix:@"等"]) wait = [wait substringFromIndex:1];
             if (!wait.length) wait = @"前序模块";
-            // v6.9.16 ④: 等待态显示真实等待秒数（最多 90s），非等待态才显示整轮耗时。
-            return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", step.length ? step : @"巡检", wait, (long)waitElapsed];
+            // v6.9.43: 有看门狗上限则显示「已等/上限」，否则退回已等秒数
+            if (waitLimit > 0) {
+                return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %ld/%lds", stepTag, wait, (long)waitElapsed, (long)waitLimit];
+            }
+            return [NSString stringWithFormat:@"日常任务 %@ · 等%@ %lds", stepTag, wait, (long)waitElapsed];
         }
-        if (step.length) return [NSString stringWithFormat:@"日常任务 %@ · %lds", step, (long)elapsed];
+        if (step.length) return [NSString stringWithFormat:@"日常任务 %@ · %lds", stepTag, (long)elapsed];
         return [NSString stringWithFormat:@"日常任务 巡检中 · %lds", (long)elapsed];
     }
     // 门禁/冷却态：以「日常任务」开头，按薛版常量表给短状态词
@@ -22374,6 +22693,98 @@ static NSString *sAFLogLoadedScope6545 = nil;
     }
     // 空闲态：日常任务 + 薛版空闲文案
     return [NSString stringWithFormat:@"日常任务 %@", [self afNextRoutineRunTimePhrase]];
+}
+
+- (NSDictionary<NSString *, id> *)afSerialLiveHUDInfo6943 {
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    BOOL hasLive = (sLiveTotalSteps6943 > 0);
+    NSString *mode = !hasLive ? @"未启动"
+        : (sLiveRunMode6943 == 0 ? @"首轮全量"
+        : (sLiveRunMode6943 == 1 ? @"静默补漏"
+        : (sLiveRunMode6943 == 2 ? @"低频侦察" : @"手动重跑")));
+    NSUInteger idx = hasLive ? MIN(sLiveStepIndex6943, sLiveTotalSteps6943) : 0;
+    CGFloat progress = hasLive ? (CGFloat)idx / (CGFloat)MAX((NSUInteger)1, sLiveTotalSteps6943) : 0.0;
+    NSString *stepText = hasLive
+        ? [NSString stringWithFormat:@"第 %lu/%lu 步 · %@", (unsigned long)(idx + 1), (unsigned long)sLiveTotalSteps6943, sLiveStepName6943 ?: @"-"]
+        : @"本轮尚未启动";
+    NSString *phase = hasLive ? (sLivePhase6943 ?: @"执行中") : @"未启动";
+    BOOL waiting = hasLive && [phase isEqualToString:@"等待上一步"] && sLiveWaitSince6943 > 0;
+    NSString *subText = @"";
+    if (waiting) {
+        NSTimeInterval we = MAX(0.0, now - sLiveWaitSince6943);
+        if (sLiveWaitLimit6943 > 0) {
+            subText = [NSString stringWithFormat:@"等「%@」%.0f/%.0fs", sLiveWaitName6943 ?: @"前序模块", we, sLiveWaitLimit6943];
+        } else {
+            subText = [NSString stringWithFormat:@"等「%@」%.0fs", sLiveWaitName6943 ?: @"前序模块", we];
+        }
+    } else if (hasLive && sLiveStepStarted6943 > 0) {
+        subText = [NSString stringWithFormat:@"本步已运行 %.0fs", MAX(0.0, now - sLiveStepStarted6943)];
+    } else {
+        subText = hasLive ? phase : @"等待后台巡检或手动触发";
+    }
+    // 本轮模块三态：按本轮 stepKeys 快照 + 每模块证据（完成/无新任务/已放行/待重查/执行中/待跑/不涉及/关闭）
+    NSArray<NSString *> *order = afTaskOrderCurrentKeys();
+    NSArray<NSString *> *snapshot = sLiveStepKeys6943 ?: @[];
+    BOOL chainDone = hasLive && ([phase containsString:@"已下发完毕"] || (sLiveRunMode6943 == 0 && [sLastRoutineCompletedDay isEqualToString:getCurrentDateString()]));
+    BOOL chainLive = hasLive && snapshot.count > 0 && ![phase containsString:@"已停止"] && ![phase containsString:@"已下发完毕"] && !waiting;
+    NSMutableDictionary<NSString *, NSNumber *> *lastPos = [NSMutableDictionary dictionary];
+    for (NSUInteger i = 0; i < snapshot.count; i++) {
+        NSString *gk = afTaskOrderGroupKey6926(snapshot[i]);
+        if (gk.length) lastPos[gk] = @(i);
+    }
+    NSSet<NSString *> *roundKeys = [NSSet setWithArray:lastPos.allKeys ?: @[]];
+    NSString *curGroup = afTaskOrderGroupKey6926(sLiveStepKey6943 ?: @"");
+    NSMutableArray<NSDictionary *> *main = [NSMutableArray array];
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    for (NSString *key in order) {
+        BOOL enabled = afLiveKeyEnabled6943(key);
+        BOOL inRound = !hasLive || snapshot.count == 0 || [roundKeys containsObject:key];
+        NSString *state = @"关闭", *tone = @"gray";
+        if (!inRound) {
+            // 补漏/侦察轮不含本轮步骤：开启的标「不涉及」，关着的标「关闭」，都收进折叠分组
+            state = enabled ? @"不涉及" : @"关闭";
+            tone = @"gray";
+        } else if (enabled) {
+            state = @"待跑"; tone = @"red";
+            NSNumber *pos = lastPos[key];
+            BOOL passed = chainDone || (hasLive && pos && pos.integerValue < (NSInteger)sLiveStepIndex6943);
+            if (passed) {
+                if (afLiveHasEvidence6943(key)) { state = @"完成"; tone = @"green"; }
+                else if (afLiveHasNoWork6943(key)) { state = @"无新任务"; tone = @"blue"; }
+                else if (afLiveHasTimedOut6943(key)) { state = @"已放行"; tone = @"orange"; }
+                else { state = @"待重查"; tone = @"orange"; }
+            } else if (chainLive && [key isEqualToString:curGroup]) {
+                state = @"执行中"; tone = @"red";
+            }
+        }
+        NSDictionary *row = @{@"key": key, @"name": afTaskOrderShortName6538(key), @"state": state, @"tone": tone};
+        if (inRound) [main addObject:row]; else [out addObject:row];
+    }
+    // 本轮顺序摘要（按本轮快照去重保序，同名不重复）
+    NSMutableArray<NSString *> *orderNames = [NSMutableArray array];
+    for (NSString *k in snapshot) {
+        NSString *nm = afTaskOrderShortName6538(afTaskOrderGroupKey6926(k));
+        if (nm.length && ![orderNames containsObject:nm]) [orderNames addObject:nm];
+    }
+    if (!orderNames.count) {
+        for (NSString *k in order) {
+            NSString *nm = afTaskOrderShortName6538(k);
+            if (nm.length) [orderNames addObject:nm];
+        }
+    }
+    NSString *orderText = orderNames.count ? [orderNames componentsJoinedByString:@" → "] : @"-";
+    NSArray *energy = @[
+        @{@"name": @"收自己", @"state": self.enableSelfCollect ? @"开" : @"关", @"tone": self.enableSelfCollect ? @"green" : @"gray"},
+        @{@"name": @"偷取", @"state": self.enableAutoCollect ? @"开" : @"关", @"tone": self.enableAutoCollect ? @"green" : @"gray"},
+        @{@"name": @"复活", @"state": self.enableAutoRevive ? @"开" : @"关", @"tone": self.enableAutoRevive ? @"green" : @"gray"},
+        @{@"name": @"浇水", @"state": self.enableAutoWater ? @"开" : @"关", @"tone": self.enableAutoWater ? @"green" : @"gray"},
+    ];
+    return @{
+        @"mode": mode, @"hasLive": @(hasLive), @"idx": @(idx), @"total": @(sLiveTotalSteps6943),
+        @"progress": @(MIN(MAX(progress, 0.0), 1.0)), @"stepText": stepText, @"phase": phase,
+        @"subText": subText, @"rows": main, @"outRows": out, @"orderText": orderText,
+        @"energy": energy, @"running": @(sSerialRoutineRunning),
+    };
 }
 
 - (NSString *)quietWindowsDescription {
@@ -23920,7 +24331,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.42"
+#define AF_PLUGIN_VERSION @"6.9.43"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
