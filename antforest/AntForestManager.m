@@ -1057,6 +1057,13 @@ static NSArray<NSString *> *waterQueue = nil;
 static NSString *waterCurrentUserId = nil;
 static NSString *waterCurrentBizNo = nil;
 static NSString *waterRunReason = nil;
+// v6.9.42: 浇水日志精简——单好友过程诊断先进缓冲，成功只留 1 行、失败才整段展开；已浇满跳过收尾合并。
+static NSMutableArray<NSString *> *sWaterDiagBuf6942 = nil;
+static NSInteger sWaterBatchSucc6942 = 0;
+static NSInteger sWaterBatchSkip6942 = 0;
+static NSInteger sWaterBatchFail6942 = 0;
+static NSInteger sWaterBatchGrams6942 = 0;
+static NSTimeInterval sWaterBatchStart6942 = 0;
 static BOOL waterFriendRefreshPending = NO;
 static BOOL waterLaunchAttempted = NO;
 static BOOL collectAfterLaunchWater = NO;
@@ -2100,9 +2107,44 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     }
 }
 
+// v6.9.42: 浇水过程日志缓冲（成功丢弃、失败整段展开、避免每位好友 16 行刷屏）
+static void afWaterDiag6942(NSString *line) {
+    if (!line.length) return;
+    if (!sWaterDiagBuf6942) sWaterDiagBuf6942 = [NSMutableArray array];
+    [sWaterDiagBuf6942 addObject:line];
+}
+static void afWaterDiagFlush6942(void) {
+    if (!sWaterDiagBuf6942.count) return;
+    NSArray<NSString *> *lines6942 = [sWaterDiagBuf6942 copy];
+    [sWaterDiagBuf6942 removeAllObjects];
+    for (NSString *l6942 in lines6942) [[AntForestManager sharedInstance] recordStage:l6942];
+}
+static void afWaterDiagDrop6942(void) {
+    [sWaterDiagBuf6942 removeAllObjects];
+}
+
 - (void)waterFinishCurrentFriendWithStatus:(NSString *)status {
     NSString *name = [self waterDisplayNameForUser:waterCurrentUserId];
-    if (status.length) [self recordStage:[NSString stringWithFormat:@"浇水 · %@：%@", name, status]];
+    if (status.length) {
+        if ([status isEqualToString:@"本次完成"]) {
+            // v6.9.42: 成功好友只留 1 行（过程诊断整段丢弃，避免 16 行/好友刷屏）
+            sWaterBatchSucc6942++;
+            sWaterBatchGrams6942 += (NSInteger)waterSucceededCount * (NSInteger)self.waterGrams;
+            afWaterDiagDrop6942();
+            [self recordStage:[NSString stringWithFormat:@"浇水 · %@：成功 %lu/%lu，%ld g%@", name, (unsigned long)waterSucceededCount, (unsigned long)waterTargetCount, (long)self.waterGrams, self.waterReminderEnabled ? @"（已发送提醒）" : @""]];
+        } else if ([status containsString:@"今日已浇满"] || [status containsString:@"黑名单"] || [status containsString:@"无效好友"]) {
+            // v6.9.42: 跳过类静默计数，收尾合并成 1 行
+            sWaterBatchSkip6942++;
+            afWaterDiagDrop6942();
+        } else {
+            // v6.9.42: 失败/异常才把该好友过程诊断整段展开，排障信息不丢
+            sWaterBatchFail6942++;
+            afWaterDiagFlush6942();
+            [self recordStage:[NSString stringWithFormat:@"浇水 · %@：%@", name, status]];
+        }
+    } else {
+        afWaterDiagDrop6942();
+    }
     waterQueueIndex++;
     waterCurrentUserId = nil;
     waterCurrentBizNo = nil;
@@ -2119,7 +2161,17 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     waterRunning = NO;
     waterAwaitingHome = waterAwaitingLimit = waterAwaitingTransfer = NO;
     waterRequestToken++;
-    [self recordStage:[NSString stringWithFormat:@"浇水 · 任务结束：%@", reason]];
+    // v6.9.42: 收尾合并——跳过好友 1 行 + 任务结束 1 行（含成功/跳过/失败/总量/耗时），失败好友详情已在各自行展开
+    if (sWaterBatchSkip6942 > 0) {
+        [self recordStage:[NSString stringWithFormat:@"浇水 · %ld 位好友已跳过（今日已浇满/黑名单/无效好友）", (long)sWaterBatchSkip6942]];
+    }
+    double cost6942 = sWaterBatchStart6942 > 0 ? ([[NSDate date] timeIntervalSince1970] - sWaterBatchStart6942) : 0;
+    if (sWaterBatchSucc6942 > 0 || sWaterBatchFail6942 > 0 || sWaterBatchSkip6942 > 0) {
+        [self recordStage:[NSString stringWithFormat:@"浇水 · 任务结束：%@（成功 %ld 位 / 跳过 %ld 位 / 失败 %ld 位，共 %ld g，耗时 %.0f 秒）", reason, (long)sWaterBatchSucc6942, (long)sWaterBatchSkip6942, (long)sWaterBatchFail6942, (long)sWaterBatchGrams6942, cost6942]];
+    } else {
+        [self recordStage:[NSString stringWithFormat:@"浇水 · 任务结束：%@", reason]];
+    }
+    afWaterDiagDrop6942();
     waterQueue = nil;
     waterCurrentUserId = nil;
     waterCurrentBizNo = nil;
@@ -2190,7 +2242,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
         @"transferType": @"WATERING",
         @"version": @"20241025"
     };
-    [self recordStage:[NSString stringWithFormat:@"浇水 · 诊断：请求第 %lu/%lu 次浇水（提醒=%@）", (unsigned long)(waterSucceededCount + 1), (unsigned long)waterTargetCount, self.waterReminderEnabled ? @"开" : @"关"]];
+    afWaterDiag6942([NSString stringWithFormat:@"浇水 · 诊断：请求第 %lu/%lu 次浇水（提醒=%@）", (unsigned long)(waterSucceededCount + 1), (unsigned long)waterTargetCount, self.waterReminderEnabled ? @"开" : @"关"]);
     [self waterSendRPC:@"alipay.antmember.forest.h5.transferEnergy" body:body];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!waterRunning || requestToken != waterRequestToken || !waterAwaitingTransfer) return;
@@ -2233,6 +2285,13 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     waterQueue = friends;
     waterQueueIndex = 0;
     waterRunReason = reason ?: @"手动浇水";
+    // v6.9.42: 本轮浇水统计与诊断缓冲复位
+    sWaterBatchSucc6942 = 0;
+    sWaterBatchSkip6942 = 0;
+    sWaterBatchFail6942 = 0;
+    sWaterBatchGrams6942 = 0;
+    sWaterBatchStart6942 = [[NSDate date] timeIntervalSince1970];
+    afWaterDiagDrop6942();
     [self recordStage:[NSString stringWithFormat:@"浇水 · %@开始：%lu 位好友，%ld g，每人补足至每日 3 次", waterRunReason, (unsigned long)friends.count, (long)self.waterGrams]];
     [self waterStartNextFriend];
 }
@@ -2304,13 +2363,13 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
         NSString *bizNo = [resData[@"bizNo"] isKindOfClass:NSString.class] ? resData[@"bizNo"] : ([waterFindValue(resData, @"bizNo", 0) isKindOfClass:NSString.class] ? waterFindValue(resData, @"bizNo", 0) : nil);
         if (!bizNo.length) return;
         waterCurrentBizNo = bizNo;
-        [self recordStage:@"浇水 · 已获取好友主页凭据"];
+        afWaterDiag6942(@"浇水 · 已获取好友主页凭据");
         [self waterRequestLimit];
         return;
     }
     if (waterAwaitingLimit) {
         if (!waterFindValue(resData, @"waterLimit", 0)) return;
-        [self recordStage:@"浇水 · 已通过浇水限额校验"];
+        afWaterDiag6942(@"浇水 · 已通过浇水限额校验");
         [self waterTransferOnce];
         return;
     }
@@ -2322,7 +2381,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
         args[@"contactsDicArray"] || (resData[@"resultCode"] == nil && resData[@"success"] == nil)) {
         return;
     }
-    [self recordStage:[NSString stringWithFormat:@"浇水 · 诊断：收取回包 %@", waterResponseSummary(args)]];
+    afWaterDiag6942([NSString stringWithFormat:@"浇水 · 诊断：收取回包 %@", waterResponseSummary(args)]);
     if (!waterResponseSucceeded(args)) {
         NSString *code = waterResponseCode(args);
         NSString *wSummary = waterResponseSummary(args) ?: @"";
@@ -2362,7 +2421,7 @@ static NSTimeInterval sReviveRobFlagScanActiveAt = 0;
     NSMutableDictionary *counts = waterDailyCounts();
     counts[waterCurrentUserId] = @([counts[waterCurrentUserId] integerValue] + 1);
     saveWaterDailyCounts(counts);
-    [self recordStage:[NSString stringWithFormat:@"浇水 · %@：成功 %lu/%lu，%ld g%@", [self waterDisplayNameForUser:waterCurrentUserId], (unsigned long)waterSucceededCount, (unsigned long)waterTargetCount, (long)self.waterGrams, self.waterReminderEnabled ? @"（已发送提醒）" : @""]];
+    afWaterDiag6942([NSString stringWithFormat:@"浇水 · %@：成功 %lu/%lu，%ld g%@", [self waterDisplayNameForUser:waterCurrentUserId], (unsigned long)waterSucceededCount, (unsigned long)waterTargetCount, (long)self.waterGrams, self.waterReminderEnabled ? @"（已发送提醒）" : @""]);
     if (waterSucceededCount >= waterTargetCount) [self waterFinishCurrentFriendWithStatus:@"本次完成"];
     else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kWaterTransferCooldown * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (waterRunning) [self waterRequestFriendHome]; });
 }
@@ -13917,12 +13976,14 @@ static NSString *afV781ErrDetail687(NSDictionary *rd) {
     BOOL enabled = afV781Bool680(sm[@"enabled"]);
     NSInteger cost = afV781Int680(sm[@"costFood"]);
     NSInteger stock = self.lastManorFoodStock;
-    NSInteger reserve = self.manorMakeSnackReserveFood > 0 ? self.manorMakeSnackReserveFood : 1710;
+    // v6.9.42: 默认保留线 1710 → 180（原值几乎永不做面包：需库存≥1710+cost≈1770，而上限 1800；
+    //   对齐上游 makesnack 只留一顿 180g 保底，再叠加单次≤3 份与每日一次频率约束）
+    NSInteger reserve = self.manorMakeSnackReserveFood > 0 ? self.manorMakeSnackReserveFood : 180;
     NSInteger earliest = MAX((NSInteger)0, MIN((NSInteger)23, self.manorMakeSnackEarliestHour));
     NSInteger curHour = [[NSCalendar currentCalendar] component:NSCalendarUnitHour fromDate:[NSDate date]];
-    if (!enabled || cost <= 0 || stock <= 0) { [self afV781LogResult687:@"零食机做面包" ok:NO detail:@"零食机未开启或无库存"]; return; }
+    if (!enabled || cost <= 0 || stock <= 0) { [self afV781LogResult687:@"零食机做面包" ok:NO detail:[NSString stringWithFormat:@"零食机未开启或无库存（enabled=%d，costFood=%ld，stock=%ld）", enabled ? 1 : 0, (long)cost, (long)stock]]; return; }
     if (curHour < earliest) { [self afV781LogResult687:@"零食机做面包" ok:NO detail:[NSString stringWithFormat:@"未到最早小时 %ld 点", (long)earliest]]; return; }
-    if (stock - cost < reserve) { [self afV781LogResult687:@"零食机做面包" ok:NO detail:[NSString stringWithFormat:@"余粮 %ldg 低于保留线 %ldg", (long)stock, (long)reserve]]; return; }
+    if (stock - cost < reserve) { [self afV781LogResult687:@"零食机做面包" ok:NO detail:[NSString stringWithFormat:@"余粮 %ldg，做 1 份扣 %ldg 后剩 %ldg 会低于保留线 %ldg", (long)stock, (long)cost, (long)(stock - cost), (long)reserve]]; return; }
     NSInteger count = (stock - reserve) / cost;
     if (count < 1) count = 1;
     if (count > 3) count = 3; // 单次最多 3 份，防饲料耗尽/风控
@@ -18590,10 +18651,10 @@ static BOOL oceanPlanLoggedThisRound = NO;
     // 走完整扫描+串行链入口（post-scan 错峰触发 scheduleSerialRoutineModules，此时 runMode=0 全量）
     [self autoCollectBubblesWithRush:YES];
 
-    // 约 90 秒后解除重跑防重入标志，恢复原有后台任务运作
+    // 约 90 秒后解除重跑防重入标志，恢复后台常规调度
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         sForceRerunInProgress697 = NO;
-        [self recordStage:@"日常任务 · 重跑已完成，恢复原有后台任务运作"];
+        [self recordStage:@"日常任务 · 手动重跑已结束，后台常规调度恢复"];
     });
 }
 
@@ -23859,7 +23920,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.41"
+#define AF_PLUGIN_VERSION @"6.9.42"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

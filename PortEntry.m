@@ -14,7 +14,7 @@
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.41"
+#define AF_VERSION_TAG  @"v6.9.42"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5369,6 +5369,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【浇水日志精简+做面包保留线下调+重跑文案】v6.9.42：①浇水日志精简（方案A）——真机 01-01 日志里每位好友成功打 16 行（凭据/限额/请求第N次/回包/成功N/本次完成，×3 次浇水），51 位好友把 284 条日志打满、其他模块日志全被挤掉；现单好友过程诊断先进缓冲：成功只留 1 行「浇水 · 好友：成功 3/3，66 g」，失败/异常才把该好友凭据/限额/请求/回包整段展开（排障信息一条不少），今日已浇满/黑名单/无效好友跳过静默计数、收尾合并 1 行「N 位好友已跳过」，任务结束行附「成功 X 位 / 跳过 Y 位 / 失败 Z 位，共 W g，耗时 T 秒」；仅日志口径，零发包/判据/去重/风控改动。②零食机做面包保留线默认 1710→180（对齐上游 makesnack 只留一顿 180g 保底）：原 1710 需库存≥1710+cost≈1770 才触发而上限仅 1800，几乎永不做面包；老默认 1710 一次性迁移到 180（用户手设其他值不动）；「余粮 1726g 低于保留线 1710g」文案修正为「余粮 Xg，做 1 份扣 Yg 后剩 Zg 会低于保留线 Rg」，未开启日志补 enabled/costFood/stock。③「日常任务 · 重跑已完成，恢复原有后台任务运作」改为「日常任务 · 手动重跑已结束，后台常规调度恢复」。",
                 @"【后台收口四处补漏：闸门洞+浏览倒计时失效+迟到日志隔离+计数复位】v6.9.41：针对 v6.9.40 后台快速收口复核出的 4 个问题：①闸门条件有洞——旧判定要求「闸门未开」才收口，但「终态已命中、运行锁被后台冻结的回包占住」这条路径闸门已开、锁未空，会掉进等待分支却永不触发后台收口，仍干等 150/240/330s；现去掉该前置条件（进等待分支时 afBusy 本来就为真）。②浏览倒计时被误切后仍会迟到执行——浏览 N 秒是原生 dispatch_after(N+1) 静默等待（30 秒浏览=33 秒无日志 > 25 秒阈值），被放行后倒计时到点仍会写「浏览…完成」并提交领奖，串到下一步；现加浏览代际号，后台放行时 +1，旧倒计时比对不一致直接 return，不写日志不领奖。③迟到日志串台——领奖励/寻宝/乐园的查询回包在后台被冻结、回前台才回来（真机 18:13:50 那条「领奖励：已全部完成」就是 17:44 派发的回包 29 分钟后落到「森林寻宝」步骤上）；现把被放弃的步骤键记入集合，当前步骤不是它时该模块前缀日志只显示、不计入当前步动作日志数、不参与终态判定，该步重新派发时移除。④后台放行计数只在正常收尾清零，若本轮因门禁退出/预算收口未走收尾会残留到下一轮，现轮次起点也清零。仅后台路径判据与日志归属，前台行为不变；零新增发包、零风控/门禁/入账/调度顺序改动。",
                 @"【后台快速收口（方案A）】v6.9.40：针对真机 12-31 18:24 日志「真后台跑不动链路、每步空等几分钟」：App 在后台时 WKWebView 的 WebContent 进程被 iOS 挂起，H5 任务只留一条「正在拉取…」就再无回包，而在途任务占着四把锁令 v6.9.37 的 18 秒空闲兜底不成立，领奖励卡满 330s 硬上限、森林寻宝从 17:50 一直等到 18:13 预算收口（6 步补漏拖了 41 分钟，真正干活的只有 2 分钟）。现加「后台快速收口」：App 处于后台（UIApplicationStateBackground，不是 != Active，避免通知中心/来电等 inactive 误伤）且本步满 25 秒没有新动作日志时，清在途队列直接放行下一步——不判完成、不写 #full、不计看门狗次数；后台不累计未确认连击且禁用「连续 2 步早停」，避免后台 3 分钟快补漏空转与回前台后残留早停；该步留给回前台后的补漏/断点续跑重捞。前台逻辑与判据完全不变；零新增发包、零门禁/风控/入账/调度顺序改动。收尾时补一条「本轮 N 步因后台被放行跳过」汇总。注：H5 页面类任务仍无法在后台完成（iOS 限制），要完整跑完需保持 App 在前台。",
                 @"【打勾判据改为「此刻无可自动待办」】v6.9.39：针对真机 12-31 16:09 日志「庄园 8/31、农场 5/12、领奖励 25/34 跑了这么多轮还没打勾」：v6.9.38 用「未完成项里没有失败项」当打勾门槛太死——跨端跳转 Session 过期、服务端未下发令牌、后台无 UI 进小游戏失败等平台侧不可完成项也会被记进今日失败表并熔断，于是这个数字永远 >0，领奖励/庄园/农场跑完所有可自动项也永远不给 ✓。现改为按「此刻有没有可自动执行任务」判定：列表解析去重后若没有任何任务要入队（pendingAuto=0）、全局队列空闲且模块今日已完成数 >0，就认定剩余项全是手动交互/条件不满足/今日已熔断，写 #full 并打 ✓（同时写 #fullVerified6939 免被每日纠偏误清）；只要还有一项可自动执行任务（含活跃时段外未入队）就保持「部分 a/b」。覆盖领奖励（含摸鱼/物种/保护地同管线）、蚂蚁庄园、芭芭农场、神奇海洋；新增一条 NSLog 看板打勾依据日志便于核对。纯看板记账，零新增发包，零门禁/判据/风控/入账 / 调度排序改动。",
@@ -10104,7 +10105,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
             cell.accessoryView = sw;
         } else if (indexPath.row == 6) {
             cell.textLabel.text = @"做面包保留饲料";
-            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld g（默认 1710）", (long)MAX((NSInteger)0, mgr.manorMakeSnackReserveFood)];
+            cell.detailTextLabel.text = [NSString stringWithFormat:@"%ld g（默认 180）", (long)MAX((NSInteger)0, mgr.manorMakeSnackReserveFood)];
         } else if (indexPath.row == 7) {
             cell.textLabel.text = @"做面包最早小时";
             NSInteger h687 = MAX((NSInteger)0, MIN((NSInteger)23, mgr.manorMakeSnackEarliestHour));
@@ -10174,7 +10175,7 @@ static NSArray<NSString *> *afV781SwitchTitles687(void) {
     } else {
         if (indexPath.row == 6) {
             NSInteger cur = MAX((NSInteger)0, mgr.manorMakeSnackReserveFood);
-            afPresentTextInput(self, @"做面包保留饲料", @"零食机做面包时保留的饲料下限（g），默认 1710，按「蚂蚁庄园设置」可调整。", [NSString stringWithFormat:@"%ld", (long)cur], @"例如 1710", ^(NSString *text) {
+            afPresentTextInput(self, @"做面包保留饲料", @"零食机做面包时保留的饲料下限（g），默认 180（只留一顿保底），按「蚂蚁庄园设置」可调整。", [NSString stringWithFormat:@"%ld", (long)cur], @"例如 180", ^(NSString *text) {
                 NSInteger val = text.integerValue;
                 val = MAX((NSInteger)0, MIN((NSInteger)1800, val));
                 mgr.manorMakeSnackReserveFood = val;
@@ -11597,7 +11598,16 @@ static void initializeManager(void) {
     manager.enableManorFamily = [defaults objectForKey:@"enableManorFamily"] ? [defaults boolForKey:@"enableManorFamily"] : YES;
     manager.enableManorKitchenAI = [defaults objectForKey:@"enableManorKitchenAI"] ? [defaults boolForKey:@"enableManorKitchenAI"] : YES;
     manager.enableManorMakeSnack = [defaults objectForKey:@"enableManorMakeSnack"] ? [defaults boolForKey:@"enableManorMakeSnack"] : YES;
-    NSInteger reserve687 = [defaults objectForKey:@"manorMakeSnackReserveFood"] ? [defaults integerForKey:@"manorMakeSnackReserveFood"] : 1710;
+    NSInteger reserve687 = [defaults objectForKey:@"manorMakeSnackReserveFood"] ? [defaults integerForKey:@"manorMakeSnackReserveFood"] : 180;
+    // v6.9.42: 老默认 1710 几乎永不触发做面包（需库存≥1710+cost≈1770 而上限 1800），一次性迁移到新默认 180
+    //   （仅当未迁移过且当前值为老默认 1710 时迁移；用户手动设过别的值不动）
+    if (![defaults boolForKey:@"afSnackReserveMigrated6942"]) {
+        [defaults setBool:YES forKey:@"afSnackReserveMigrated6942"];
+        if (![defaults objectForKey:@"manorMakeSnackReserveFood"] || reserve687 == 1710) {
+            reserve687 = 180;
+            [defaults setInteger:reserve687 forKey:@"manorMakeSnackReserveFood"];
+        }
+    }
     manager.manorMakeSnackReserveFood = MAX(0, MIN(reserve687, 1800));
     NSInteger earliest687 = [defaults objectForKey:@"manorMakeSnackEarliestHour"] ? [defaults integerForKey:@"manorMakeSnackEarliestHour"] : 0;
     manager.manorMakeSnackEarliestHour = MAX(0, MIN(earliest687, 23));

@@ -99,7 +99,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (assign, nonatomic) BOOL enableManorFamily; // 亲密家庭签到/任务/权益
 @property (assign, nonatomic) BOOL enableManorKitchenAI; // AI 厨房做饭与任务领奖
 @property (assign, nonatomic) BOOL enableManorMakeSnack; // 零食机做面包
-@property (assign, nonatomic) NSInteger manorMakeSnackReserveFood; // 做面包保留饲料下限（默认 1710g）
+@property (assign, nonatomic) NSInteger manorMakeSnackReserveFood; // 做面包保留饲料下限（v6.9.42 起默认 180g，对齐上游只留一顿保底）
 @property (assign, nonatomic) NSInteger manorMakeSnackEarliestHour; // 做面包最早允许小时（0=不限）
 @property (assign, nonatomic) BOOL enableManorLeyuanGames; // 小鸡乐园改分与游戏任务
 @property (assign, nonatomic) BOOL enableManorLeyuanMall; // 乐园集市与庄园游戏中心宝箱
