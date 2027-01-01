@@ -20,7 +20,7 @@ extern void afDiagPackClear6943(void);
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.47"
+#define AF_VERSION_TAG  @"v6.9.48"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5408,6 +5408,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【绿洲乐园开关贴右修复+设置页开关约束自动化自检】v6.9.48：修 v6.9.46 新增「绿洲乐园（限时福利/宝箱）」设置行时漏写 UISwitch 的贴右约束（默认坐标 (0,0) 落到行左侧、盖住图标区），现补上与其它行一致的 trailingAnchor = 行尾 -18 / centerY 居中；同时把「新增设置行开关必须带 trailingAnchor」做成静态自检硬规则：扫描 PortEntry.m 里所有 `[行 addSubview:某Switch]`，逐个校验存在对应 `某Switch.trailingAnchor` 约束，缺失即自检报错拦在推送前，避免同类漏约束再次发生。纯布局修复，零逻辑/发包/门禁/风控改动。",
                 @"【绿洲乐园单独上日常任务状态+保留无纸化阅读】v6.9.47：①按你的选择，日常任务状态清单不再用绿洲替换无纸化，改为保留「无纸化阅读」并单独新增「绿洲乐园」，15 项变 16 项（3 列胶囊网格自然排 6 行）；无纸化阅读仍按原开关 enableBookRead 与 BOOKREAD 进度显示，绿洲乐园走独立开关 enableAutoLeyuanTasks、独立完成短语与完成集合键「绿洲乐园#full」，两者互不串算；②同步补齐 v6.9.46 漏改的展示层：dailyTaskStatusSnapshot 写死清单（轻面板/复制文案实际数据源）、重度面板回填关键词表、长按补跑映射（绿洲乐园→leyuan，无纸化阅读→bookread 保留）全部补齐，完成集合关键词表扩为 16 项；③设置/总闸提示与使用说明里的「15 项」同步改为「16 项」。纯展示/导航口径，零发包、零调度/门禁/风控/入账改动，串行链执行完全不受影响。",
                 @"【绿洲独立开关+无纸化静态抓登录态前置步+会员领取日志】v6.9.46：①绿洲乐园从领奖励开关拆出独立开关 enableAutoLeyuanTasks（未设置过时默认继承旧领奖励开关值一次，升级行为不突变）：设置页新增「绿洲乐园（限时福利/宝箱）」独立开关行（原行改为「领奖励 & 森林寻宝」），调度链 reward/xunbao/rewardFinal 只看领奖励开关、leyuan 只看绿洲开关，绿洲查询入口/出队复查/游戏中心附加任务/宝箱开奖/任务入队门禁/回包总门禁全部改查绿洲开关，完成记账从「领奖励」独立为「绿洲乐园」（完成短语表与完成集合键独立，不再互相串算）；②日常任务状态面板 15 项把「无纸化阅读」换成「绿洲乐园」（独立开关 + 独立完成标记），无纸化阅读开关/胶囊/长按补跑/定时器/读进度记录全部保留；③无纸化阅读并入串行链首轮：新增前置步 bookReadToken + bookRead（同属一个模块，进度只算 1 项），前置步后台静态抓登录态（AFBookRead 新增 hasCachedToken/hasAnyLoginSeed/clearCachedToken/afStaticFetchLoginState：Cookie 有效直接沿用，否则用存档 authCode 纯 HTTP 静态换 token，不跳页；失败清失效 authCode 并打标记），等待期间不判零动作、不做空闲兜底、也绝不拖累其它模块；静态抓失败且完全无登录种子时才前台拉起阅读小程序抓取（仅前台、按账号 240 秒冷却、今日满额跳过、已有种子绝不跳页），bookRead 步只下发不等阅读耗时（独立线程继续跑）；④新增会员领取日志：本地持久化（按账号隔离、最多 120 条、重启保留、主日志滚动不丢），记录会员签到（新签/今日已签/未成功）与会员积分领取、芝麻粒一键收取、福利金签到、芝麻粒任务、福利金任务每次成功/未成功结果；设置页第 7 组新增「会员领取日志（本地记录）」可查看/清空。零新增支付宝 RPC 发包、零风控/入账/成功判据放宽（无纸化仍走自身阅读网关与既有门禁）。",
                 @"【数据总览（每日能量归档）+柱图曲线】v6.9.45：①新增每日能量归档（NSUserDefaults，按 UID 隔离，最多保留 31 天）：每次今日能量累加（收气泡/能量雨/打地鼠/物种刮卡/保护地巡护）、跨天清零前（把昨天收盘值写到昨天日期桶，不记到今天）、打开数据总览时都会落当天真值；不补造历史、零发包、不改任何入账口径。②新面板「数据总览」：最近 7 天（7 根柱，每根 1 天）/ 最近 30 天（6 根柱，每 5 天并 1 根、柱底标桶起始日）分段切换并记住选择，布局按「今天在最右」；绿柱柱顶标真实克数（今天那根更亮、日期标红），叠加红色平滑曲线；两列大数字「🍃 近 7/30 天收获」与「📈 累计收获」，下方「今日 / 区间日均 / 本地已记录天数」。③入口两处：主面板统计卡「累计」那一行点击（带 › 提示）弹出数据总览（关闭按钮返回），设置 → 数据总览（每日能量归档）。纯展示，零新增发包、零调度/门禁/风控/入账改动；无纸化与设置总览卡按你的要求本版不动。",
@@ -6851,6 +6852,8 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         [oceanSwitch.trailingAnchor constraintEqualToAnchor:ocean.trailingAnchor constant:-18], [oceanSwitch.centerYAnchor constraintEqualToAnchor:ocean.centerYAnchor],
         [oceanTasksSwitch.trailingAnchor constraintEqualToAnchor:oceanTasks.trailingAnchor constant:-18], [oceanTasksSwitch.centerYAnchor constraintEqualToAnchor:oceanTasks.centerYAnchor],
         [rewardSwitch.trailingAnchor constraintEqualToAnchor:reward.trailingAnchor constant:-18], [rewardSwitch.centerYAnchor constraintEqualToAnchor:reward.centerYAnchor],
+        // v6.9.48: 绿洲乐园开关漏了贴右约束（默认落 (0,0) 跑到左侧盖住图标），补齐与其它行一致
+        [leyuanSwitch.trailingAnchor constraintEqualToAnchor:leyuanTasks.trailingAnchor constant:-18], [leyuanSwitch.centerYAnchor constraintEqualToAnchor:leyuanTasks.centerYAnchor],
         [aiFishSwitch.trailingAnchor constraintEqualToAnchor:aiFish.trailingAnchor constant:-18], [aiFishSwitch.centerYAnchor constraintEqualToAnchor:aiFish.centerYAnchor],
         [dodoTasksSwitch.trailingAnchor constraintEqualToAnchor:dodoTasks.trailingAnchor constant:-18], [dodoTasksSwitch.centerYAnchor constraintEqualToAnchor:dodoTasks.centerYAnchor],
         [farmTasksSwitch.trailingAnchor constraintEqualToAnchor:farmTasks.trailingAnchor constant:-18], [farmTasksSwitch.centerYAnchor constraintEqualToAnchor:farmTasks.centerYAnchor],
