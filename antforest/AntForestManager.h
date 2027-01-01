@@ -366,6 +366,12 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+// v6.9.49: 无纸化阅读凭据失效自动重抓（AFBookRead 跨类调用；实现在 AntForestManager.m 的 CustomSettings 分类）
+@interface AntForestManager (AFBookReadCredentialRecovery6949)
+- (void)afBookReadBackgroundOpenForToken6926;
+- (void)afBookReadReloginPageIfAllowed6949;
+@end
+
 // v6.0.3 新增能力（实现在 PortEntry.m）
 @interface AntForestManager (AF61Additions)
 - (void)afRecordFriendRank61ForUser:(NSString *)userId energy:(NSInteger)grams isSelf:(BOOL)isSelf isAnimal:(BOOL)isAnimal;

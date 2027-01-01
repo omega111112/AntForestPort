@@ -35,6 +35,11 @@ void AFDiagNSLog6943(NSString *fmt, ...);
 @interface AntForestManager (AFBookReadToken6926)
 - (void)afPrepareBookReadTokenForSerial6926;
 - (void)afBookReadBackgroundOpenForToken6926;
+// v6.9.49: 凭据失效自动重抓（对齐太子 3.3.4-71/74）
+- (NSString *)afBookReadAuthFailedKey6949;
+- (NSString *)afBookReadSeedOpenAtKey6949;
+- (BOOL)afBookReadSeedOpenAllowedNow6949;
+- (void)afBookReadReloginPageIfAllowed6949;
 @end
 // v6.9.43: 本轮模块证据（纯展示，定义见文件中部 live 状态区）
 static void afLiveMarkEvidence6943(NSString *stage);
@@ -22943,28 +22948,75 @@ static NSString *sAFLogLoadedScope6545 = nil;
 
 // v6.9.46: 无登录种子（无缓存 token / 无 Cookie / 无存档 authCode）时才前台拉起阅读小程序抓登录态：
 //   仅在 App 前台尝试、按 UID 240 秒冷却、今日满额跳过、已有任意种子绝不跳页；复用既有 startOneTapFromSettings 内核
-- (void)afBookReadBackgroundOpenForToken6926 {
-    AFBookRead *reader = [AFBookRead shared];
-    if (![reader enabled] || [reader doneToday]) return;
-    if ([AFBookRead hasAnyLoginSeed]) return;
-    if ([UIApplication sharedApplication].applicationState != UIApplicationStateActive) {
-        [self recordStage:@"无纸化阅读 · 当前 App 不在前台，暂不拉起阅读小程序抓取登录态"];
-        return;
-    }
+// v6.9.49 对齐太子 3.3.4-71：与 AFBookRead 的 BRScopedKey(@"afBookReadAuthCodeFailed") 同口径，按 UID 隔离
+- (NSString *)afBookReadAuthFailedKey6949 {
     NSString *uid = self.myUserId;
     if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
     if (!uid.length) uid = @"default";
-    NSString *key = [NSString stringWithFormat:@"afBookReadBgSeedOpenAt6926_%@", uid];
+    return [NSString stringWithFormat:@"afBookReadAuthCodeFailed_%@", uid];
+}
+- (NSString *)afBookReadSeedOpenAtKey6949 {
+    NSString *uid = self.myUserId;
+    if (!uid.length) uid = [[NSUserDefaults standardUserDefaults] stringForKey:@"lastKnownUserId"] ?: @"";
+    if (!uid.length) uid = @"default";
+    return [NSString stringWithFormat:@"afBookReadBgSeedOpenAt_%@", uid];
+}
+// 只读准入：主路径日志与真正拉起共用同一口径；静态换 token 失败（缺页面跳转 URL 上下文）时无视 seed 与冷却必须跳页
+- (BOOL)afBookReadSeedOpenAllowedNow6949 {
+    if ([[NSUserDefaults standardUserDefaults] boolForKey:[self afBookReadAuthFailedKey6949]]) return YES;
+    if ([AFBookRead hasAnyLoginSeed]) return NO;
     NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
-    NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:key];
-    if (now - last < 240.0) {
-        [self recordStage:[NSString stringWithFormat:@"无纸化阅读 · 拉起阅读页抓登录态冷却中（还需 %.0fs），本轮不重复跳页", 240.0 - (now - last)]];
+    NSTimeInterval last = [[NSUserDefaults standardUserDefaults] doubleForKey:[self afBookReadSeedOpenAtKey6949]];
+    return (now - last >= 180.0);
+}
+- (void)afBookReadBackgroundOpenForToken6926 {
+    AFBookRead *reader = [AFBookRead shared];
+    if (![reader enabled]) return;
+    if ([reader doneToday]) return;
+    if (![self afBookReadSeedOpenAllowedNow6949]) {
+        [self recordStage:@"无纸化阅读 · 拉起阅读页抓登录态未放行（已有登录种子或 180 秒冷却中）"];
         return;
     }
-    [[NSUserDefaults standardUserDefaults] setDouble:now forKey:key];
+    BOOL forcedByAuthFail = [[NSUserDefaults standardUserDefaults] boolForKey:[self afBookReadAuthFailedKey6949]];
+    if (forcedByAuthFail) [[NSUserDefaults standardUserDefaults] removeObjectForKey:[self afBookReadAuthFailedKey6949]];
+    [[NSUserDefaults standardUserDefaults] setDouble:[[NSDate date] timeIntervalSince1970] forKey:[self afBookReadSeedOpenAtKey6949]];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    [self recordStage:@"无纸化阅读 · 无可用登录态，拉起阅读小程序抓取登录态（抓到即自动关闭并开读）"];
+    [self recordStage:forcedByAuthFail
+        ? @"无纸化阅读 · 静态登录失败（缺页面跳转 URL 上下文），前台跳阅读页抓 token，抓到后自动回插件页并直接开读"
+        : @"无纸化阅读 · 凭据为空，直接前台跳转阅读页抓取登录态（抓到即返回蚂蚁森林首页）"];
     [AFBookRead startOneTapFromSettings];
+}
+
+// v6.9.49 对齐太子 3.3.4-1：缓存 token 失效时后台静态重抓登录态（不跳页）；
+//   静态抓不到再转前台跳页抓取；90 秒冷却 + 在途合并，绝不每轮反复横跳。
+static NSTimeInterval sAFBookTokenReloginLastAt6949 = 0;
+static BOOL sAFBookTokenReloginInFlight6949 = NO;
+- (void)afBookReadReloginPageIfAllowed6949 {
+    if (sAFBookTokenReloginInFlight6949) return;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - sAFBookTokenReloginLastAt6949 < 90.0) {
+        [self recordStage:[NSString stringWithFormat:@"无纸化阅读 · token 失效自动重拉：冷却中（%.0fs 后再试）", 90.0 - (now - sAFBookTokenReloginLastAt6949)]];
+        return;
+    }
+    sAFBookTokenReloginLastAt6949 = now;
+    sAFBookTokenReloginInFlight6949 = YES;
+    [self recordStage:@"无纸化阅读 · token 失效自动重拉：后台静态抓取登录态（不跳转页面）"];
+    __weak AntForestManager *wm = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        BOOL ok = [[AFBookRead shared] afStaticFetchLoginState];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sAFBookTokenReloginInFlight6949 = NO;
+            __strong AntForestManager *sm = wm;
+            if (!sm) return;
+            if (!ok) {
+                [sm recordStage:@"无纸化阅读 · 后台静态重抓：暂无可用静态登录态，改为前台跳阅读页抓取（90 秒冷却后再试）"];
+                [sm afBookReadBackgroundOpenForToken6926];
+                return;
+            }
+            [sm recordStage:@"无纸化阅读 · 新 token 已抓取，自动续跑一轮"];
+            [[AFBookRead shared] runFromHomeLoop];
+        });
+    });
 }
 
 - (NSDictionary<NSString *, id> *)afSerialLiveHUDInfo6943 {
@@ -24618,7 +24670,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.48"
+#define AF_PLUGIN_VERSION @"6.9.49"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

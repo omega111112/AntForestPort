@@ -81,6 +81,9 @@ static NSTimeInterval gBROneTapAutoOpenAt = 0;
 - (void)runLoopWithAuthCode:(NSString *)authCode;
 @end
 
+// v6.9.49 对齐太子 3.3.4-74：凭据不可信时统一「清失效凭据 → 前台跳阅读页重抓」（实现放在主循环之后）
+static void BRForceRefreshCredentials(NSString *reason);
+
 @implementation AFBookRead
 
 + (instancetype)shared {
@@ -867,16 +870,15 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
             authCode = [[NSUserDefaults standardUserDefaults] stringForKey:BRScopedKey(@"afBookReadAuthCode")];
         }
         if (!authCode.length) {
-            // 页面其实一直在发 Bearer，只是这一轮还没轮到抓包回调；别再教用户"去打开一次小程序"
+            // v6.9.49 对齐太子 3.3.4-74：tokenValid 刚判这张缓存 token 失效，绝不再当「上次抓到的 token」重用来硬闯网关
             NSString *seen = [[NSUserDefaults standardUserDefaults] stringForKey:kBRTokenKey];
+            gBRTokenFromPage = NO;
             if (seen.length) {
-                token = seen;
-                gBRTokenFromPage = NO;   // 这是缓存里的旧 token，不是页面这次给的
-                BRLog(@"无纸化阅读 · 用上次抓到的 token 继续（网关头里就是它）");
+                BRForceRefreshCredentials(@"无纸化阅读 · 缓存 token 与 Cookie 均失效（无静态登录态），改为前台跳阅读页重抓凭据");
             } else {
                 BRLog(@"无纸化阅读 · 还没有可用 token：等页面发出带 Authorization 的请求，抓到就自动开始（一般 2~5 秒）");
-                return;
             }
+            return;
         } else {
         BRLog(@"无纸化阅读 · 正在用 authCode 登录阅读网关…");
         NSString *resp = BRRequest(@"POST", @"/authorization",
@@ -888,11 +890,19 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         if (code != 2000 || !tk.length) {
             NSString *msg = [jo isKindOfClass:NSDictionary.class] ? (jo[@"msg"] ?: @"") : @"";
             BRLog([NSString stringWithFormat:@"无纸化阅读 · 登录失败（code=%ld %@）", (long)code, msg]);
+            // v6.9.49 对齐太子 3.3.4-71：静态 POST /authorization 缺页面跳转 URL 上下文，code=-1 即网关不认；
+            //   清失效凭据并强制前台跳阅读页重抓登录态
+            [AFBookRead clearCachedToken];
+            [[NSUserDefaults standardUserDefaults] removeObjectForKey:BRScopedKey(@"afBookReadAuthCode")];
+            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
+            BRLog(@"无纸化阅读 · 静态换 token 失败（缺页面跳转 URL 上下文），改为前台跳阅读页抓登录态");
+            [[AntForestManager sharedInstance] afBookReadBackgroundOpenForToken6926];
             return;
         }
         token = tk;
         [self saveToken:token];
         [[NSUserDefaults standardUserDefaults] setObject:authCode forKey:BRScopedKey(@"afBookReadAuthCode")];
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
         BRLog(@"无纸化阅读 · 登录成功，token 已缓存");
         BRTryCloseAutoOpenedReaderMini();
         }
@@ -907,12 +917,17 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     }
     if (!pro0) {
         if (!gBRTokenFromPage) {
-            // 缓存里的 token 已经过期：这一轮一张书也别试（试了就是 0 收益 + 刷一串书名）。
-            // 老老实实等页面发出带鉴权的请求，抓到新 token 会自己再来一遍。
-            BRLog(@"无纸化阅读 · 缓存 token 已失效，本轮先不动：等页面重新登录（进首页或翻一页书都行），拿到新 token 立刻自动开跑");
+            // v6.9.49 对齐太子 3.3.4-74：缓存 token 已过期 → 清掉后后台静态重抓（不跳页），
+            //   静态重抓失败由 afBookReadReloginPageIfAllowed6949 继续转前台跳页抓 Cookie/token
+            BRLog(@"无纸化阅读 · 缓存 token 已失效：后台静态重抓登录态（不跳转页面）");
+            [AFBookRead clearCachedToken];
+            [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
+            [[AntForestManager sharedInstance] afBookReadReloginPageIfAllowed6949];
             return;
         }
-        BRLog(@"无纸化阅读 · 进度接口没给数据（页面 token 也暂未生效），先拿一本书试报一节；连章节都取不到会直接停");
+        // 连进度接口都探不通 = 网关没认这套凭据，绝不再「先拿一本书试报一节」空跑一轮
+        BRForceRefreshCredentials(@"无纸化阅读 · 进度接口探活未通过（网关拒绝/凭据不全），本轮不空跑，改为跳页重抓页面凭据");
+        return;
     }
 
     NSInteger total = 150, current = 0, gained = 0, idxFail = 0, stall = 0, bookFail = 0;
@@ -936,7 +951,8 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         if (![jo isKindOfClass:NSDictionary.class]) {
             idxFail++;
             if (idxFail >= 3) {
-                BRLog(@"无纸化阅读 · 书城接口连续 3 次没响应（token 可能已失效），本轮停");
+                BRLog(@"无纸化阅读 · 书城接口连续 3 次没响应（网关拒绝/凭据不全），本轮停");
+                BRForceRefreshCredentials(@"无纸化阅读 · 书城连续失败，清失效凭据后跳阅读页重抓 Cookie/minimark/token");
                 break;
             }
             continue;
@@ -1142,6 +1158,25 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
     BRLog([NSString stringWithFormat:@"无纸化阅读 · 本轮结束，进度 %ld/%ld g（新增 %ldg）", (long)current, (long)total, (long)gained]);
 }
 
+// v6.9.49 对齐太子 3.3.4-74：凭据不可信时统一走「清失效凭据 → 强制前台跳阅读页重抓 Cookie/minimark/token」。
+//   180 秒冷却收口，绝不每轮循环反复横跳；沿用按 UID 的失败标记旁路冷却与 seed 准入。
+static void BRForceRefreshCredentials(NSString *reason) {
+    static NSTimeInterval sBRCredRefreshLastAt = 0;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    if (now - sBRCredRefreshLastAt < 180.0) {
+        BRLog([NSString stringWithFormat:@"无纸化阅读 · 凭据重抓冷却中（%.0fs），本轮不重复跳页", 180.0 - (now - sBRCredRefreshLastAt)]);
+        return;
+    }
+    sBRCredRefreshLastAt = now;
+    [AFBookRead clearCachedToken];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:BRScopedKey(@"afBookReadAuthCode")];
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:BRScopedKey(@"afBookReadAuthCodeFailed")];
+    BRLog(reason);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[AntForestManager sharedInstance] afBookReadBackgroundOpenForToken6926];
+    });
+}
+
 // v6.5.3 移植：首页后台循环入口——用已缓存的 Cookie/token 直接跑一轮上报。
 //   不依赖任何页面 webview；没有缓存登录态时会打一条低频日志后返回，等进一次阅读页抓登录态。
 - (void)runFromHomeLoop {
@@ -1200,16 +1235,25 @@ static NSString *BRHeaderValue(NSURLRequest *req, NSString *name) {
         BRLog(@"无纸化阅读 · 今日阅读能量已满额，不用再打开小程序");
         return;
     }
-    if (gBRRunning) {
-        BRLog(@"无纸化阅读 · 自动阅读正在执行中，不用重复打开小程序");
-        return;
-    }
-    // 已有缓存登录态 → 直接开读，不重复打开小程序（token 失效由既有 runLoop 探测与清理）
+    // 已有缓存登录态 → 直接开读，不重复打开小程序（token 失效由 runLoop 探测并自动触发重抓）
     if ([s cachedToken].length || BRStoredCookie().length || BRJarCookie().length) {
+        if (gBRRunning) {
+            BRLog(@"无纸化阅读 · 自动阅读正在执行中，不用重复打开小程序");
+            return;
+        }
         BRLog(@"无纸化阅读 · 已有缓存登录令牌，直接开始阅读，不重复打开阅读小程序");
         [s startWithAuthCode:nil];
         return;
     }
+    // v6.9.49: 凭据失效重抓/无种子拉起走同一条前台跳页链，20 秒内不重复拉起
+    NSTimeInterval tapNow = [NSDate date].timeIntervalSince1970;
+    if (gBROneTapAutoOpenAt > 0 && tapNow - gBROneTapAutoOpenAt < 20.0) {
+        BRLog(@"无纸化阅读 · 正在拉起阅读小程序抓取登录态，不重复打开");
+        return;
+    }
+    // v6.9.49: 新开一轮抓取，重置上一轮页面看门狗状态，确保新页面能重新接管（不被旧 180 秒窗口挡住）
+    gBRStartedForPage = NO;
+    gBRWatchStartedAt = 0;
     // 无登录态 → 主动拉起阅读小程序，无感抓登录态（复用既有 isBookReadURL → watchReaderPage 与网络嗅探内核）
     gBROneTapAutoOpenAt = [NSDate date].timeIntervalSince1970;
     BRLog(@"无纸化阅读 · 还没有阅读登录态，自动进一次阅读小程序抓取（免手动操作）");
