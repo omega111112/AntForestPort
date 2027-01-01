@@ -296,7 +296,7 @@ static NSArray<NSString *> *afDailyDoneKeywords6518(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
         kws = @[@"能量雨", @"打地鼠", @"蚂蚁庄园", @"芭芭农场", @"金豆", @"保护地", @"海洋",
-                @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"绿洲乐园", @"捐蛋", @"捐步"];
+                @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"绿洲乐园", @"无纸化阅读", @"捐蛋", @"捐步"];
     });
     return kws;
 }
@@ -22690,6 +22690,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
         makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：金豆乐园砸蛋", @"金豆夺宝：金猫矿工下钩", @"金豆夺宝：求签夺宝", @"金豆夺宝：今日", @"金豆夺宝：当前有效支金豆任务已全部完成"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
         makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
         makeItem(@"领奖励", @"REWARD", self.enableAutoRewardTasks && globalOn, @[@"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"], @[@"VITALITY", @"DRAW", @"LOTTERY", @"LEYUAN", @"SIGN_TODAY"], NO),
+        makeItem(@"绿洲乐园", @"", self.enableAutoLeyuanTasks && globalOn, @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"], @[@"LEYUAN"], NO),
         makeItem(@"保护地", @"MONOPOLY", self.enableAutoPatrolNew && globalOn, @[@"新版保护地：当前所有任务奖励已全部领取完毕"], @[@"MONOPOLY", @"HSDWY"], NO),
         makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"], @[@"OCEAN", @"RESCUE"], YES),
         makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：今日可用摸鱼次数已全部摸完"], @[@"AIFISH"], NO),
@@ -24617,7 +24618,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.46"
+#define AF_PLUGIN_VERSION @"6.9.47"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"

@@ -20,7 +20,7 @@ extern void afDiagPackClear6943(void);
 
 // ===== v6.0.2 品牌与版本集中定义：所有界面显示统一取这里，升版本只改这两行 =====
 #define AF_BRAND_NAME   @"ZL专属版"
-#define AF_VERSION_TAG  @"v6.9.46"
+#define AF_VERSION_TAG  @"v6.9.47"
 
 // v6.0.0 移植：统计按uid隔离 —— 与 AntForestManager.m 内 helper 同逻辑(清空按钮需读写同一作用域)。
 static NSString *afPortStatsScope(void) {
@@ -5408,6 +5408,7 @@ static NSArray<NSDictionary<NSString *, NSString *> *> *afSettingsGroups6541(voi
             @"title": @"知遥版 v3.4.0 · 交互与调度增强（本次更新）",
             @"icon": @"wand.and.stars",
             @"items": @[
+                @"【绿洲乐园单独上日常任务状态+保留无纸化阅读】v6.9.47：①按你的选择，日常任务状态清单不再用绿洲替换无纸化，改为保留「无纸化阅读」并单独新增「绿洲乐园」，15 项变 16 项（3 列胶囊网格自然排 6 行）；无纸化阅读仍按原开关 enableBookRead 与 BOOKREAD 进度显示，绿洲乐园走独立开关 enableAutoLeyuanTasks、独立完成短语与完成集合键「绿洲乐园#full」，两者互不串算；②同步补齐 v6.9.46 漏改的展示层：dailyTaskStatusSnapshot 写死清单（轻面板/复制文案实际数据源）、重度面板回填关键词表、长按补跑映射（绿洲乐园→leyuan，无纸化阅读→bookread 保留）全部补齐，完成集合关键词表扩为 16 项；③设置/总闸提示与使用说明里的「15 项」同步改为「16 项」。纯展示/导航口径，零发包、零调度/门禁/风控/入账改动，串行链执行完全不受影响。",
                 @"【绿洲独立开关+无纸化静态抓登录态前置步+会员领取日志】v6.9.46：①绿洲乐园从领奖励开关拆出独立开关 enableAutoLeyuanTasks（未设置过时默认继承旧领奖励开关值一次，升级行为不突变）：设置页新增「绿洲乐园（限时福利/宝箱）」独立开关行（原行改为「领奖励 & 森林寻宝」），调度链 reward/xunbao/rewardFinal 只看领奖励开关、leyuan 只看绿洲开关，绿洲查询入口/出队复查/游戏中心附加任务/宝箱开奖/任务入队门禁/回包总门禁全部改查绿洲开关，完成记账从「领奖励」独立为「绿洲乐园」（完成短语表与完成集合键独立，不再互相串算）；②日常任务状态面板 15 项把「无纸化阅读」换成「绿洲乐园」（独立开关 + 独立完成标记），无纸化阅读开关/胶囊/长按补跑/定时器/读进度记录全部保留；③无纸化阅读并入串行链首轮：新增前置步 bookReadToken + bookRead（同属一个模块，进度只算 1 项），前置步后台静态抓登录态（AFBookRead 新增 hasCachedToken/hasAnyLoginSeed/clearCachedToken/afStaticFetchLoginState：Cookie 有效直接沿用，否则用存档 authCode 纯 HTTP 静态换 token，不跳页；失败清失效 authCode 并打标记），等待期间不判零动作、不做空闲兜底、也绝不拖累其它模块；静态抓失败且完全无登录种子时才前台拉起阅读小程序抓取（仅前台、按账号 240 秒冷却、今日满额跳过、已有种子绝不跳页），bookRead 步只下发不等阅读耗时（独立线程继续跑）；④新增会员领取日志：本地持久化（按账号隔离、最多 120 条、重启保留、主日志滚动不丢），记录会员签到（新签/今日已签/未成功）与会员积分领取、芝麻粒一键收取、福利金签到、芝麻粒任务、福利金任务每次成功/未成功结果；设置页第 7 组新增「会员领取日志（本地记录）」可查看/清空。零新增支付宝 RPC 发包、零风控/入账/成功判据放宽（无纸化仍走自身阅读网关与既有门禁）。",
                 @"【数据总览（每日能量归档）+柱图曲线】v6.9.45：①新增每日能量归档（NSUserDefaults，按 UID 隔离，最多保留 31 天）：每次今日能量累加（收气泡/能量雨/打地鼠/物种刮卡/保护地巡护）、跨天清零前（把昨天收盘值写到昨天日期桶，不记到今天）、打开数据总览时都会落当天真值；不补造历史、零发包、不改任何入账口径。②新面板「数据总览」：最近 7 天（7 根柱，每根 1 天）/ 最近 30 天（6 根柱，每 5 天并 1 根、柱底标桶起始日）分段切换并记住选择，布局按「今天在最右」；绿柱柱顶标真实克数（今天那根更亮、日期标红），叠加红色平滑曲线；两列大数字「🍃 近 7/30 天收获」与「📈 累计收获」，下方「今日 / 区间日均 / 本地已记录天数」。③入口两处：主面板统计卡「累计」那一行点击（带 › 提示）弹出数据总览（关闭按钮返回），设置 → 数据总览（每日能量归档）。纯展示，零新增发包、零调度/门禁/风控/入账改动；无纸化与设置总览卡按你的要求本版不动。",
                 @"【进度按本轮模块计数】v6.9.44：任务状态栏只有 15 个任务、右上角进度却显示 16，是因为进度分母一直是「串行步骤数」：领奖励拆 4 步（领奖励/森林寻宝/绿洲乐园/阶梯大奖）、庄园拆 3 步（庄园日常/小鸡睡觉/庄园抽抽乐）、海洋拆 2 步（海洋清理/海洋任务），全部模块开启时其实是 18 步；而状态栏 15 项是固定今日清单（含 无纸化阅读/捐蛋/捐步 这三个不在串行链里的项），两套口径本就不一致。现右上角进度与「任务实时动态」面板的 x/y 统一改为「本轮模块数」：内部子步只算其所在模块一项，分母=本轮实际入链模块数（补漏/侦察轮只算残留模块），分子=当前模块序号，与动态面板胶囊网格行数一一对应；进度条按「模块序号 + 模块内子步比例」平滑推进；动态面板主标题改为「第 X/Y 项 · 模块名（子步 a/b：子步名）」，状态栏「N 项 · M 步」步数明细保留不变。仅展示口径，零新增发包、零调度/门禁/风控/入账改动。",
@@ -6668,7 +6669,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     UIButton *captureLogRow = [self settingsButtonWithTitle:@"查看抓包记录" detail:@"复制或清空已记录的请求与回包" icon:@"list.bullet.rectangle" action:@selector(showRPCCapture)];
 
     AntForestManager *mgrS = AntForestManager.sharedInstance;
-    UIButton *dailyTaskRow = [self settingsButtonWithTitle:@"日常任务总闸（15 项）" detail:@"关着时 15 项日常任务一律不发请求（看板 15 项、串行链 13 模块）；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束" icon:@"switch.2" action:@selector(handleTopTipTapped) showChevron:NO];
+    UIButton *dailyTaskRow = [self settingsButtonWithTitle:@"日常任务总闸（16 项）" detail:@"关着时 16 项日常任务一律不发请求（看板 16 项、串行链模块单独计）；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束" icon:@"switch.2" action:@selector(handleTopTipTapped) showChevron:NO];
     self.dailyTasksRowButton = dailyTaskRow;
     UISwitch *dailyTaskSwitch = [[UISwitch alloc] init]; dailyTaskSwitch.on = mgrS.enableDailyTasks; afFixSwitchAutoLayoutSize(dailyTaskSwitch); [dailyTaskSwitch addTarget:self action:@selector(toggleDailyTasks:) forControlEvents:UIControlEventValueChanged]; [dailyTaskRow addSubview:dailyTaskSwitch]; self.dailyTasksSwitch = dailyTaskSwitch;
     // v6.5.38: 任务执行顺序入口（严格对照薛宇航"点开逐项调先后，越靠上越先跑"）
@@ -7392,7 +7393,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"enableDailyTasks"];
         [NSUserDefaults.standardUserDefaults synchronize];
         if (self.dailyTasksSwitch) self.dailyTasksSwitch.on = YES;
-        [mgr recordStage:@"任务总闸 · 已开启（15 项日常任务恢复按各开关运行）"];
+        [mgr recordStage:@"任务总闸 · 已开启（16 项日常任务恢复按各开关运行）"];
         [[NSNotificationCenter defaultCenter] postNotificationName:@"AFDailyTasksChanged" object:nil];
         [self updateSettingsTopTip];
         afShowToast(@"任务总闸已开启");
@@ -7411,8 +7412,8 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
         card.backgroundColor = [UIColor colorWithRed:1.0 green:0.58 blue:0.0 alpha:0.18];
         icon.tintColor = UIColor.systemOrangeColor;
         self.quietTipLabel.textColor = UIColor.systemOrangeColor;
-        self.quietTipLabel.text = @"任务总闸已关闭，下方 15 项任务开关暂不生效 · 点此开启";
-        card.accessibilityLabel = @"任务总闸：点击直接开启 15 项日常任务。";
+        self.quietTipLabel.text = @"任务总闸已关闭，下方 16 项任务开关暂不生效 · 点此开启";
+        card.accessibilityLabel = @"任务总闸：点击直接开启 16 项日常任务。";
     } else {
         card.backgroundColor = afAlpha(afAccentGreen(), 0.13);
         icon.tintColor = afDeepTeal();
@@ -7430,7 +7431,7 @@ static void afLiveFillPills6943(UIStackView *stack, NSArray<NSDictionary *> *row
     [mgr recordStage:[NSString stringWithFormat:@"任务总闸 · 已%@", sender.on ? @"开启" : @"关闭"]];
     [[NSNotificationCenter defaultCenter] postNotificationName:@"AFDailyTasksChanged" object:nil];
     [self updateSettingsTopTip];
-    afShowToast(sender.on ? @"任务总闸已开启" : @"任务总闸已关闭，15 项任务暂停");
+    afShowToast(sender.on ? @"任务总闸已开启" : @"任务总闸已关闭，16 项任务暂停");
 }
 
 - (void)toggleLateNightThrottle:(UISwitch *)sender {
@@ -9608,7 +9609,7 @@ static BOOL afIsQuietDisplayLog6934(NSString *raw) {
     NSArray<NSString *> *titles = @[@"偷取能量", @"任务总闸", @"定时关闭", @"后台循环"];
     NSArray<NSString *> *exps = @[
         @"偷取能量（自动收取）：智能扫描好友成熟能量并自动收取。受全局自动化总控，并受森林风控冷却约束；关闭后不会扫描好友能量。",
-        @"任务总闸：控制 15 项日常任务整体（看板 15 项、串行链 13 模块）。关闭时这些任务一律不发请求；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束。设置页顶部提示卡变橙时可点开直接开启。",
+        @"任务总闸：控制 16 项日常任务整体（看板 16 项、串行链模块单独计）。关闭时这些任务一律不发请求；与全局自动化、静默时段是“与”的关系，步数模拟不受总闸约束。设置页顶部提示卡变橙时可点开直接开启。",
         @"定时关闭：到达设定时刻（默认 23:00）自动关闭全局自动化并停掉真后台，不会自动恢复。点此列的时间按钮可修改关闭时刻。",
         @"后台循环：按设定分钟数（默认 5 分钟，范围 1–60）在后台循环巡检收能量、照看庄园与任务；它只决定多久跑一轮，不决定跑哪些任务。"
     ];
@@ -11525,7 +11526,7 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
     NSString *today = afDailyTaskTodayString640();
     // 15 项关键词（与 AntForestManager.m 的 afDailyDoneKeywords6518 一一对应）。
     NSArray<NSString *> *keywords = @[@"能量雨", @"打地鼠", @"蚂蚁庄园", @"芭芭农场", @"金豆", @"保护地", @"海洋",
-                                      @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"无纸化阅读", @"捐蛋", @"捐步"];
+                                      @"物种", @"领奖励", @"摸鱼", @"光盘", @"蚂蚁新村", @"绿洲乐园", @"无纸化阅读", @"捐蛋", @"捐步"];
     // 读当前 UID + 今天的标记字典。
     NSMutableDictionary *doneMap = [[mgr afDailyDoneMap6518ForDay:today] mutableCopy] ?: [NSMutableDictionary dictionary];
     // v6.5.59 升级回填：v6.5.58 原生已确认成功并写了 afDonateDoneDay658_*，但当时未同步看板 #full；
@@ -11576,10 +11577,11 @@ static NSArray<NSDictionary *> *afDailyTaskItems(void) {
         @[@"海洋",       @"海洋",       @"enableAutoOceanTasks",@"OCEAN"],
         @[@"物种",       @"物种",       @"enableAutoDodoTasks", @"DODO"],
         @[@"领奖励",     @"领奖励",     @"enableAutoRewardTasks",@"REWARD"],
+        @[@"绿洲乐园",   @"绿洲乐园",   @"enableAutoLeyuanTasks",@""],
         @[@"摸鱼",       @"摸鱼",       @"enableAutoAIFish",    @"AIFISH"],
         @[@"光盘",       @"光盘",       @"enableAutoEcoLife",   @""],
         @[@"新村",       @"蚂蚁新村",   @"enableAutoAntVillage",@""],
-        @[@"绿洲乐园",   @"绿洲乐园",   @"enableAutoLeyuanTasks",@""],
+        @[@"无纸化阅读", @"无纸化阅读", @"enableBookRead",      @"BOOKREAD"],
         @[@"捐蛋",       @"捐蛋",       @"afEnableDonate61",    @""],
         @[@"捐步",       @"捐步",       @"afEnableDonate61",    @""],
     ];
@@ -11712,6 +11714,7 @@ static NSString *afDailyTaskRerunAction6912(NSString *name) {
     if ([name isEqualToString:@"摸鱼"]) return @"aifish";
     if ([name isEqualToString:@"物种"]) return @"dodo";
     if ([name isEqualToString:@"新村"]) return @"village";
+    if ([name isEqualToString:@"绿洲乐园"]) return @"leyuan";
     if ([name isEqualToString:@"无纸化阅读"]) return @"bookread";
     if ([name isEqualToString:@"捐蛋"]) return @"eggsdonate";
     if ([name isEqualToString:@"捐步"]) return @"walkdonate";
