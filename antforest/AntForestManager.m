@@ -4107,6 +4107,20 @@ static BOOL afIsManualTaskKey6956(NSString *taskKey) {
     }
     return NO;
 }
+// v6.9.57: 失败原因账本 —— 记录每个今日失败任务「为什么失败」：manual=服务端 400000040/不支持RPC（需端内手动交互），
+//   retry=重试耗尽/每日上限等真失败。用于：①历史失败缓存一次性迁移（把 v6.9.55 之前在失败表里、没有原因、
+//   也不在手动账本里的旧项放行重试一次，让 400000040 的项归入手动账本、真能自动的项补做完成）；
+//   ②摘要「今日尝试未成功」只统计真失败，不把手动项再算进去，也不让旧版失败表挡住面板打勾。
+static NSMutableDictionary<NSString *, NSString *> *gDailyFailReasons = nil;
+static void afNoteFailReason6957(NSString *key, NSString *reason) {
+    if (!key.length || !reason.length) return;
+    if (!gDailyFailReasons) gDailyFailReasons = [NSMutableDictionary dictionary];
+    gDailyFailReasons[key] = reason;
+}
+static void afClearFailReason6957(NSString *key) {
+    if (!key.length || !gDailyFailReasons) return;
+    [gDailyFailReasons removeObjectForKey:key];
+}
 static NSMutableSet<NSString *> *gDailyLoggedClaimKeys = nil;
 static NSString *gDailyTaskDate = nil;
 static NSString *gCurrentExecutingTaskKey = nil;
@@ -4881,6 +4895,8 @@ static void initDailyTaskCache(void) {
         [gDailyLoggedClaimKeys removeAllObjects];
         if (!gDailyManualTasks) gDailyManualTasks = [NSMutableSet set];
         [gDailyManualTasks removeAllObjects]; // v6.9.55: 跨天清手动任务账
+        if (!gDailyFailReasons) gDailyFailReasons = [NSMutableDictionary dictionary];
+        [gDailyFailReasons removeAllObjects]; // v6.9.57: 跨天清失败原因账
         [gDailyTaskExecCounts removeAllObjects];
         afResetTaskCooldownAll6950(); // v6.9.50: 跨天清空短冷却
         if (!gFarmTaskRetryCounts) {
@@ -4909,6 +4925,15 @@ static void initDailyTaskCache(void) {
             gDailyFailedTasks = [NSMutableSet setWithArray:failed ?: @[]];
             NSArray *manual6955 = [defaults objectForKey:afStatsScopedKey(@"vitality_daily_manual")];
             gDailyManualTasks = [NSMutableSet setWithArray:manual6955 ?: @[]];
+            // v6.9.57: 读取失败原因账（旧版缓存没有此键则为空）
+            NSDictionary *reasons6957 = [defaults dictionaryForKey:afStatsScopedKey(@"vitality_daily_fail_reason")];
+            gDailyFailReasons = [NSMutableDictionary dictionary];
+            if ([reasons6957 isKindOfClass:NSDictionary.class]) {
+                for (id rk in reasons6957) {
+                    id rv = reasons6957[rk];
+                    if ([rk isKindOfClass:NSString.class] && [rv isKindOfClass:NSString.class]) gDailyFailReasons[rk] = rv;
+                }
+            }
             if (![defaults boolForKey:@"vitality_failed_reset_v331_leyuan3"]) {
                 NSMutableSet *keepFailed = [NSMutableSet set];
                 for (NSString *fk in gDailyFailedTasks) {
@@ -4933,10 +4958,38 @@ static void initDailyTaskCache(void) {
                 [defaults setBool:YES forKey:@"vitality_failed_reset_v332_farm1"];
                 [defaults synchronize];
             }
+            // v6.9.57: 一次性历史失败缓存迁移 —— v6.9.55 之前失败表把「400000040 需手动交互」与真失败混写且无原因记录，
+            //   v6.9.55/56 又因这些项整天被失败表跳过而永远扫不到 400000040，手动账本一直为空，导致
+            //   「4 项需手动交互已跳过；其中 4 项今日尝试未成功」自相矛盾、且 failedRemain>0 让面板永远不打勾。
+            //   这里只对「在失败表、但原因账无记录、也不在手动账本」的旧项放行一次重试：
+            //   真手动项会重新收到 400000040 → 记 manual；真能自动的项直接补做完成；其它仍失败 → 记 retry。
+            //   此后所有失败/手动都有原因记录，不再重复触发；失败表里已有 retry 原因的新数据不受影响。
+            if (![defaults boolForKey:@"vitality_fail_reason_migrated_v6957"]) {
+                [defaults setBool:YES forKey:@"vitality_fail_reason_migrated_v6957"];
+                NSMutableArray<NSString *> *legacyUnknown6957 = [NSMutableArray array];
+                for (NSString *fk6957 in gDailyFailedTasks) {
+                    if (gDailyFailReasons[fk6957]) continue;
+                    if (afIsManualTaskKey6956(fk6957)) continue;
+                    [legacyUnknown6957 addObject:fk6957];
+                }
+                if (legacyUnknown6957.count > 0) {
+                    for (NSString *fk6957 in legacyUnknown6957) {
+                        [gDailyFailedTasks removeObject:fk6957];
+                        afClearTaskCooldown6950(fk6957);
+                        if (gVitalityTaskRetryCounts) [gVitalityTaskRetryCounts removeObjectForKey:fk6957];
+                    }
+                    [defaults setObject:gDailyFailedTasks.allObjects forKey:afStatsScopedKey(@"vitality_daily_failed")];
+                    [defaults synchronize];
+                    NSString *names6957 = [legacyUnknown6957 componentsJoinedByString:@", "];
+                    [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"失败缓存迁移 · 清理 %lu 项旧版无原因失败记录（%@），下次刷新将重新尝试一次以区分「需手动交互」与「今日尝试未成功」", (unsigned long)legacyUnknown6957.count, names6957]];
+                }
+            }
         } else {
             gDailyCompletedTasks = [NSMutableSet set];
             gDailyFailedTasks = [NSMutableSet set];
             gDailyManualTasks = [NSMutableSet set];
+            if (!gDailyFailReasons) gDailyFailReasons = [NSMutableDictionary dictionary];
+            [gDailyFailReasons removeAllObjects];
             [sVitalityQueuedKeys6916 removeAllObjects];
             [sClaimedStageFingerprints6924 removeAllObjects]; // v6.9.24: 阶段指纹当日有效，跨天清零
             [sExecutingStageFp6924 removeAllObjects];
@@ -4952,6 +5005,7 @@ static void initDailyTaskCache(void) {
             [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_completed")];
             [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_failed")];
             [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_manual")];
+            [defaults setObject:@{} forKey:afStatsScopedKey(@"vitality_daily_fail_reason")];
             [defaults synchronize];
             NSLog(@"[AntForestPort] 日期已跨天（%@），彻底清空任务完成缓存与待执行队列", today);
         }
@@ -4970,6 +5024,7 @@ static void saveDailyTaskCache(void) {
     [defaults setObject:[gDailyCompletedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_completed")];
     [defaults setObject:[gDailyFailedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_failed")];
     if (gDailyManualTasks) [defaults setObject:[gDailyManualTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_manual")];
+    [defaults setObject:(gDailyFailReasons ? [gDailyFailReasons copy] : @{}) forKey:afStatsScopedKey(@"vitality_daily_fail_reason")];
     [defaults synchronize];
 }
 
@@ -10603,6 +10658,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                                 sFarmRepeatClaimCounts6920[resolvedKey] = @(afRepeatCnt6920);
                                 if (afRepeatCnt6920 >= 2) {
                                     [gDailyFailedTasks addObject:resolvedKey];
+                                    afNoteFailReason6957(resolvedKey, @"retry");
                                     [sFarmRepeatClaimCounts6920 removeObjectForKey:resolvedKey];
                                     shouldLogClaimSuccess = NO;
                                     afStopRepeat6920 = YES;
@@ -10617,6 +10673,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                             }
                         }
                         if (gDailyManualTasks) [gDailyManualTasks removeObject:resolvedKey]; // v6.9.55
+                        afClearFailReason6957(resolvedKey); // v6.9.57
                         // v6.9.50: 领取成功即视为推进——清重试计数与冷却（多圈任务每圈都是合法成功，不能被 3 次重试熔断）
                         [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
                         afClearTaskCooldown6950(resolvedKey);
@@ -10738,6 +10795,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                     [gDailyFailedTasks addObject:resolvedKey];
                     if (!gDailyManualTasks) gDailyManualTasks = [NSMutableSet set];
                     [gDailyManualTasks addObject:resolvedKey]; // v6.9.55: 记「需端内手动交互」，不再与真失败混算
+                    afNoteFailReason6957(resolvedKey, @"manual"); // v6.9.57: 失败原因=需端内手动交互
                     [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
                     [gFarmTaskRetryCounts removeObjectForKey:resolvedKey];
                     if (vitalityTaskQueue.count > 0) {
@@ -11144,6 +11202,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                 @synchronized(self) {
                     [gDailyCompletedTasks addObject:taskKey];
                     if (gDailyManualTasks) [gDailyManualTasks removeObject:taskKey]; // v6.9.55
+                    afClearFailReason6957(taskKey); // v6.9.57
                     saveDailyTaskCache();
                 }
                 if (!isAccOrParentStat && !isFarmIgnoredScene) {
@@ -11186,6 +11245,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                         NSInteger currRetries = [gVitalityTaskRetryCounts[taskKey] integerValue];
                         if (currRetries < 3) {
                             [gDailyFailedTasks removeObject:taskKey];
+                            afClearFailReason6957(taskKey);
                         }
                     }
                     saveDailyTaskCache();
@@ -11218,11 +11278,25 @@ static NSInteger afTaskDedupScore6955(id obj) {
             
             // 针对失败任务/冷却中的任务，坚决跳过，杜绝重复排队重试导致死循环
             // v6.9.50: 冷却中（10 分钟）暂不排队、也不计入「需手动交互已跳过」，到期自动恢复尝试
+            // v6.9.57: 服务端已明确可领奖（FINISHED/CAN_RECEIVE 或进度已达/完成次数已到）——典型是用户在端内手动把任务做了——
+            //   旧逻辑仍按失败表/重试耗尽 continue 跳过，既不领奖也不计完成，用户手动做了但面板一直显示未完成；
+            //   领奖是安全动作（不会 400000040），这里放行领奖并清掉旧失败/手动/原因记录，让它正常入队领取。
+            BOOL afClaimableNow6957 = (isStatusCanReceive || isProgressMet || isDoneTimesMet);
             if ([gDailyFailedTasks containsObject:taskKey] || afTaskCoolingDown6950(taskKey)) {
-                if ([gDailyFailedTasks containsObject:taskKey] && leyuanTasks && [leyuanTasks containsObject:t]) {
-                    leyuanSkippedCount++;
+                if (!afClaimableNow6957) {
+                    if ([gDailyFailedTasks containsObject:taskKey] && leyuanTasks && [leyuanTasks containsObject:t]) {
+                        leyuanSkippedCount++;
+                    }
+                    continue;
                 }
-                continue;
+                @synchronized(self) {
+                    if ([gDailyFailedTasks containsObject:taskKey]) [gDailyFailedTasks removeObject:taskKey];
+                    if (gDailyManualTasks) [gDailyManualTasks removeObject:taskKey];
+                    afClearFailReason6957(taskKey);
+                    afClearTaskCooldown6950(taskKey);
+                    saveDailyTaskCache();
+                }
+                [self recordStage:[NSString stringWithFormat:@"任务中心：任务「%@」服务端已可领取，放行领奖并清除旧失败记录（端内手动完成后由此领奖）", taskTitle]];
             }
 
             // 阶梯大奖 (阶段宝箱 / 额外累计奖励) 优先提取处理，坚决排除出普通任务过滤体系并设置独立防死循环
@@ -11241,6 +11315,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                     @synchronized(self) {
                         if (![gDailyFailedTasks containsObject:accTaskKey]) {
                             [gDailyFailedTasks addObject:accTaskKey];
+                            afNoteFailReason6957(accTaskKey, @"retry");
                             saveDailyTaskCache();
                         }
                     }
@@ -11312,8 +11387,10 @@ static NSInteger afTaskDedupScore6955(id obj) {
                         // 多圈任务已打满今日圈数上限 → 记为今日已完成，不再报「需手动交互」
                         [gDailyCompletedTasks addObject:taskKey];
                         [gDailyFailedTasks removeObject:taskKey];
+                        afClearFailReason6957(taskKey);
                     } else if (![gDailyFailedTasks containsObject:taskKey]) {
                         [gDailyFailedTasks addObject:taskKey];
+                        afNoteFailReason6957(taskKey, @"retry");
                     }
                     saveDailyTaskCache();
                 }
@@ -11921,6 +11998,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                     }
                     if ([gDailyFailedTasks containsObject:taskKey]) {
                         [gDailyFailedTasks removeObject:taskKey];
+                        afClearFailReason6957(taskKey);
                     }
                     afClearTaskCooldown6950(taskKey);
                     [gVitalityTaskRetryCounts removeObjectForKey:taskKey];
@@ -11973,8 +12051,10 @@ static NSInteger afTaskDedupScore6955(id obj) {
                     if (roundLimit6950 > 1) {
                         [gDailyCompletedTasks addObject:taskKey];
                         [gDailyFailedTasks removeObject:taskKey];
+                        afClearFailReason6957(taskKey);
                     } else if (![gDailyFailedTasks containsObject:taskKey]) {
                         [gDailyFailedTasks addObject:taskKey];
+                        afNoteFailReason6957(taskKey, @"retry");
                     }
                     saveDailyTaskCache();
                 }
@@ -13150,6 +13230,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
         gDailyCompletedTasks = nil;
         gDailyFailedTasks = nil;
         gDailyManualTasks = nil;               // v6.9.55: 切号清手动任务账
+        gDailyFailReasons = nil;               // v6.9.57: 切号清失败原因账
         gTaskCooldownUntil6950 = nil;          // v6.9.50: 切号清空短冷却
         gTaskCooldownLogAt6950 = nil;
         sEcoLifeDoneDate = nil;               // 光盘每日完成
@@ -18952,6 +19033,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                     @synchronized(self) {
                         if ([gDailyCompletedTasks containsObject:taskKey]) [gDailyCompletedTasks removeObject:taskKey];
                         if ([gDailyFailedTasks containsObject:taskKey]) [gDailyFailedTasks removeObject:taskKey];
+                        afClearFailReason6957(taskKey);
                         if (gFarmTaskRetryCounts[taskKey]) {
                             [gFarmTaskRetryCounts removeObjectForKey:taskKey];
                         }
@@ -19048,6 +19130,7 @@ static BOOL afGbIsHardBlockedTask(NSString *cfgType, NSString *taskId, NSString 
                             if (retries >= 2) {
                                 NSLog(@"🌾 [芭芭农场] 任务【%@】(%@) 已尝试执行但服务端仍未完成，自动标记今日跳过避免重复刷屏", taskTitle, retryKey);
                                 [gDailyFailedTasks addObject:taskKey];
+                                afNoteFailReason6957(taskKey, @"retry"); // v6.9.57
                                 saveDailyTaskCache();
                                 [skippedDiagList addObject:[NSString stringWithFormat:@"%@[需手动交互]", taskTitle]];
                                 continue;
@@ -25128,7 +25211,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.56"
+#define AF_PLUGIN_VERSION @"6.9.57"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
