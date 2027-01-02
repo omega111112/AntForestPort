@@ -8068,7 +8068,12 @@ static NSString *afUrlEncodeQueryComponent(NSString *str) {
         NSDictionary *respJson = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
         NSArray *retArr = ([respJson isKindOfClass:NSDictionary.class] && [respJson[@"ret"] isKindOfClass:NSArray.class]) ? respJson[@"ret"] : nil;
         NSString *ret0 = (retArr.count > 0 && [retArr.firstObject isKindOfClass:NSString.class]) ? retArr.firstObject : @"";
-        BOOL needTokenRetry = ([ret0 containsString:@"FAIL_SYS_TOKEN_EMPTY"] || [ret0 containsString:@"FAIL_SYS_TOKEN_EXOIRED"] || [ret0 containsString:@"FAIL_SYS_ILLEGAL_ACCESS"]);
+        // v6.9.53: 真机 01-02 09:14:24「跨端任务上报“去淘宝花花乐领红包”：Session过期」——服务端返回
+        //   FAIL_SYS_SESSION_EXPIRED::Session过期（会话/令牌失效），原先不在重试名单里，直接放弃上报导致该任务
+        //   领奖失败被计入「需手动交互已跳过」。现把 SESSION 类失效并入令牌重试口径：与原有重试同一前提
+        //   （仅当服务端已随包下发新的 _m_h5_tk cookie 时用新令牌重试一次，attempt==0 限一次，不额外多发请求）。
+        BOOL needTokenRetry = ([ret0 containsString:@"FAIL_SYS_TOKEN_EMPTY"] || [ret0 containsString:@"FAIL_SYS_TOKEN_EXOIRED"] || [ret0 containsString:@"FAIL_SYS_ILLEGAL_ACCESS"] ||
+                               [ret0 containsString:@"SESSION_EXPIRED"] || [ret0 containsString:@"SESSION_INVALID"] || [ret0 containsString:@"Session过期"]);
         if (needTokenRetry && gotNewCookie && attempt == 0) {
             [strongSelf invokeTaobaoH5MtopApi:apiName dataDict:dataDict referer:referer taskTitle:taskTitle attempt:1];
             return;
@@ -10846,6 +10851,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         //   同时统计其中命中失败列表的项数：失败项=本可自动但没做成，此时看板不得打 ✓。
         NSMutableArray<NSString *> *unfinishedTitles6938 = [NSMutableArray array];
         NSInteger failedRemain6938 = 0;
+        // v6.9.53: 单独统计冷却中的未完成项（v6.9.50 起失败不再写失败表而是 10 分钟短冷却），
+        //   用于在汇总文案里区分「需手动交互」与「今日尝试未成功/冷却中稍后自动重试」。
+        NSInteger coolingRemain6953 = 0;
         // v6.5.51: 按每个任务自身 sceneCode 分别累计模块进度(done/total)，一次回包可同时刷新多个模块，
         //   避免全部归到 respSceneCode 单个模块、以及农场被 sceneTotalCount 排除导致永不显示进度。纯展示记账。
         NSMutableDictionary<NSString *, NSNumber *> *moduleTotal6551 = [NSMutableDictionary dictionary];
@@ -11024,6 +11032,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 @synchronized(self) {
                     if ([gDailyFailedTasks containsObject:taskKey]) failedRemain6938++;
                 }
+                if (afTaskCoolingDown6950(taskKey)) coolingRemain6953++;
             }
             
             // 如果存在待领奖且之前在失败列表中，仅在重试未超限时给予机会，绝不无限制抹除重试计数
@@ -11578,6 +11587,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             }
             BOOL autoFullOK6939 = (pendingAuto6939 == 0 && sceneDoneCount > 0);
             NSInteger failedRemainSnap6939 = failedRemain6938;
+            NSInteger coolingSnap6953 = coolingRemain6953; // v6.9.53
             __weak typeof(self) weakSelf6926 = self;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 if (sPlanAnnounceSeq6926 != seq6926) return; // 1.5 秒内又收到新待办并规划，撤销过期的「已全部完成」
@@ -11643,7 +11653,16 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                             if (skipPreview6938.count > 0) {
                                 hint6938 = [NSString stringWithFormat:@"，如：%@%@", [skipPreview6938 componentsJoinedByString:@"、"], (skippedCnt > (NSInteger)skipPreview6938.count ? @" 等" : @"")];
                             }
-                            [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项，其余 %ld 项需手动交互已跳过%@）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926, (long)skippedCnt, hint6938]];
+                            // v6.9.53: 细分口径——保留原句结构（下游正则/看板判据依赖「需手动交互已跳过」），
+                            //   只在末尾补注「其中今日尝试未成功 / 冷却中稍后自动重试」，不再把暂未成功的可自动项一律说成需手动。
+                            NSString *why6953 = @"";
+                            if (failedRemainSnap6939 > 0 || coolingSnap6953 > 0) {
+                                NSMutableArray<NSString *> *whyParts6953 = [NSMutableArray array];
+                                if (failedRemainSnap6939 > 0) [whyParts6953 addObject:[NSString stringWithFormat:@"%ld 项今日尝试未成功", (long)failedRemainSnap6939]];
+                                if (coolingSnap6953 > 0) [whyParts6953 addObject:[NSString stringWithFormat:@"%ld 项冷却中稍后自动重试", (long)coolingSnap6953]];
+                                why6953 = [NSString stringWithFormat:@"；其中%@", [whyParts6953 componentsJoinedByString:@"、"]];
+                            }
+                            [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项，其余 %ld 项需手动交互已跳过%@%@）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926, (long)skippedCnt, hint6938, why6953]];
                         } else {
                             [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926]];
                         }
@@ -19918,8 +19937,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 if (runMode == 0) {
                     if (![orderSig6538 isEqualToString:sLastTaskOrderSig6538]) {
                         sLastTaskOrderSig6538 = [orderSig6538 copy];
+                        // v6.9.53: 名单改为「实际本次要跑的 stepKeys」按序去重，与步数严格对齐；
+                        //   原先遍历 afTaskOrderCurrentKeys() 会把今日已跳过（如能量雨/打地鼠/保护地）与
+                        //   本次未启用的模块一起列出，日志出现「（10 步）能量雨、打地鼠、领奖励…光盘打卡」13 个名字的错位。
                         NSMutableArray *names6538 = [NSMutableArray array];
-                        for (NSString *k6538 in afTaskOrderCurrentKeys()) [names6538 addObject:afTaskOrderShortName6538(k6538)];
+                        for (NSString *k6538 in stepKeys) {
+                            NSString *nm6538 = afTaskOrderShortName6538(k6538);
+                            if (nm6538.length && ![names6538 containsObject:nm6538]) [names6538 addObject:nm6538];
+                        }
                         [[AntForestManager sharedInstance] recordStage:[NSString stringWithFormat:@"任务调度 · 本轮按你排的顺序出发（%lu 步）%@", (unsigned long)steps.count, [names6538 componentsJoinedByString:@"、"]]];
                     }
                 } else {
@@ -24930,7 +24955,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.52"
+#define AF_PLUGIN_VERSION @"6.9.53"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
