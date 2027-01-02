@@ -4260,8 +4260,23 @@ static NSTimeInterval afSerialStepHardCap6923(NSString *stepKey) {
 //   现剩余 >0 时把本步刷新轮次上限由 2 放宽到 12，等摸完打终态（150s/240s 看门狗仍兜底），
 //   剩余=0 或跨天恢复 2 轮，不无限等、不新增发包。
 static NSInteger sAIFishRemainMirror6926 = -1;
+// v6.9.52: 多圈/多次任务动态刷新预算——6 圈任务每批只推进 1 圈，固定 2 轮刷新只够 3 批就把本步切走
+//   （真机 2027-01-02 09:17~09:18 绿洲「玩一玩挪了个箭/消到你手软」各领 3 圈后 09:18:23 被切到阶梯大奖）；
+//   现按「已用刷新轮次 + 剩余待推进圈数 + 1」抬高本步刷新上限（封顶 12，看门狗 240s 仍兜底），
+//   只有真正入队推进了多圈/多次任务才抬高，冷却/失败/无待办时保持 2 轮不变，不新增发包。
+static NSInteger sSerialStepMultiCap6952 = 0;
+static void afNoteStepMultiRoundCap6952(NSInteger totalRounds, NSInteger doneBefore) {
+    if (totalRounds <= 1) return;
+    if (totalRounds > 10) totalRounds = 10; // 与 effectiveLimit 同封顶
+    NSInteger remain = totalRounds - doneBefore;
+    if (remain < 1) return; // 已打满，不再抬预算
+    NSInteger want = (NSInteger)sSerialStepRefreshRounds6919 + remain + 1;
+    if (want > 12) want = 12;
+    if (want > sSerialStepMultiCap6952) sSerialStepMultiCap6952 = want;
+}
 static NSInteger afSerialStepRefreshCap6926(NSString *stepKey) {
     if ([stepKey isEqualToString:@"aifish"] && sAIFishRemainMirror6926 > 0) return 12;
+    if (sSerialStepMultiCap6952 > 2) return MIN(sSerialStepMultiCap6952, 12);
     return 2;
 }
 // v6.9.25 ①: 终态撤销只认当前模块场景前缀——共享 vitalityTaskQueue 下别的模块打「正在完成/领取/规划」
@@ -4381,6 +4396,7 @@ static void afResetSerialGateState6920(void) {
     sSerialActiveStepKey6919 = nil;
     sSerialNextStepKey6932 = nil; // v6.9.33: 重置时一并清「下一步骤」键，防异常收尾残留脏值
     sSerialStepRefreshRounds6919 = 0;
+    sSerialStepMultiCap6952 = 0; // v6.9.52: 每步/接续/重置时清动态刷新预算
     sSerialIdleStreak6920 = 0;
     sSerialStepLogCount6920 = 0;
     sSerialStepFinalLogHit6920 = NO;
@@ -11349,6 +11365,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 @synchronized(self) {
                     gDailyTaskExecCounts[taskKey] = @([gDailyTaskExecCounts[taskKey] integerValue] + 1);
                 }
+                afNoteStepMultiRoundCap6952((roundLimit6950 > 1) ? roundLimit6950 : rightsTimesLimit, MAX(rightsTimes, dailyExecs6950)); // v6.9.52
                 [newlyParsedTasks addObject:@{
                     @"action": @"receive",
                     @"taskType": taskType,
@@ -11361,6 +11378,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 @synchronized(self) {
                     gDailyTaskExecCounts[taskKey] = @([gDailyTaskExecCounts[taskKey] integerValue] + 1);
                 }
+                afNoteStepMultiRoundCap6952((roundLimit6950 > 1) ? roundLimit6950 : rightsTimesLimit, MAX(rightsTimes, dailyExecs6950)); // v6.9.52
                 if (requiresTimedBrowse) {
                     // 仅对明确要求倒计时/停留指定时长的任务进行定时停留
                     [newlyParsedTasks addObject:@{
@@ -11748,6 +11766,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     [gVitalityTaskRetryCounts removeObjectForKey:taskKey];
                     saveDailyTaskCache();
                 }
+                afNoteStepMultiRoundCap6952((roundLimit6950 > 1) ? roundLimit6950 : rightsTimesLimit, MAX(rightsTimes, dailyExecs6950)); // v6.9.52
                 [tasksToQueue addObject:@{
                     @"action": @"receive",
                     @"taskType": taskType,
@@ -11826,6 +11845,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     @synchronized(self) {
                         gDailyTaskExecCounts[taskKey] = @([gDailyTaskExecCounts[taskKey] integerValue] + 1);
                     }
+                    afNoteStepMultiRoundCap6952((roundLimit6950 > 1) ? roundLimit6950 : rightsTimesLimit, MAX(rightsTimes, dailyExecs6950)); // v6.9.52
                     NSInteger browseSec = extractTaskBrowseSeconds(t, bizInfo, taskTitle);
                     if (browseSec > 0) {
                         NSString *jumpUrl = bizInfo[@"targetUrl"] ?: bizInfo[@"jumpUrl"] ?: @"";
@@ -19982,6 +20002,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
             __block NSUInteger sWaitingStepIdx = NSNotFound;
             __block NSTimeInterval sWaitingStepSince = 0;
             __block BOOL anyStepTimedOut = NO;
+            __block BOOL sRefreshCapLogged6952 = NO; // v6.9.52: 刷新上限放行只记一条日志
             // v6.9.51: 轮询代次——每次进入 runStepAtIndex 自增，本轮所有 1.5s/120s 延时回调只认自己那一代，
             //   上一代残留的过期回调直接作废，杜绝旧轮询帧在新一步继续推进/重置等待计时（假「等待已 150s」日志）
             __block NSUInteger sRunLoopGen6951 = 0;
@@ -20041,6 +20062,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialNextStepKey6932 = nil;       // v6.9.35: 收口段清活跃/下一步骤键
                         sSerialStepLogCount6920 = 0;
                         sSerialStepRefreshRounds6919 = 0;
+                        sSerialStepMultiCap6952 = 0; // v6.9.52: 每步/接续/重置时清动态刷新预算
                         sSerialWatchdogWarned6923 = NO;
                         sSerialSafeRecoverCount6923 = 0;    // 接续段重新给 1 次安全收口额度
                         sSerialIdleStreak6920 = 1;          // 接续回来先过 1 次 1.5s 稳定确认再派发
@@ -20124,6 +20146,13 @@ static BOOL oceanPlanLoggedThisRound = NO;
                                              afModuleSettled6925 ||
                                              afIdleSettled6930);
                 BOOL afRefreshCap6920 = (sSerialStepRefreshRounds6919 >= afSerialStepRefreshCap6926(prevKey6920));
+                if (afRefreshCap6920 && !afFinalSatisfied6920 && !sRefreshCapLogged6952) {
+                    // v6.9.52: 因刷新上限放行时留一条可诊断日志（说明是刷新轮次用尽，不是误判完成）
+                    sRefreshCapLogged6952 = YES;
+                    NSString *capName6952 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                    if (!capName6952.length) capName6952 = @"前序模块";
+                    [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · 『%@』刷新轮次已达上限 %ld 轮仍未收到终态信号，放行下一步（未完成项交补漏轮继续）", capName6952, (long)sSerialStepRefreshRounds6919]];
+                }
                 if (afLocksFree6920 && (afFinalSatisfied6920 || afRefreshCap6920)) {
                     // 全链唯一开闸出口：模块级完成信号到齐才开闸，杜绝绕过终态的第二条开闸路径
                     sSerialStepGateOpen6919 = YES;
@@ -20437,6 +20466,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 if (activeStepKey6919.length) [sSerialBgAbandonedKeys6941 removeObject:activeStepKey6919];
                 sSerialStepGateOpen6919 = NO;
                 sSerialStepRefreshRounds6919 = 0;
+                sSerialStepMultiCap6952 = 0; // v6.9.52: 每步/接续/重置时清动态刷新预算
+                sRefreshCapLogged6952 = NO;
                 sSerialStepLogCount6920 = 0;
                 sSerialStepFinalLogHit6920 = NO;
                 sSerialWatchdogWarned6923 = NO;
@@ -24899,7 +24930,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.51"
+#define AF_PLUGIN_VERSION @"6.9.52"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
