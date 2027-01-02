@@ -9904,7 +9904,16 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         afAddEnergyBreakdown61(energyGram, @"species"); // v6.5.9 分类修正：神奇物种独立分项，不再混进领奖/好友
                         [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】获得 %ldg 能量（今日累计 %ldg）", cardName, (long)energyGram, (long)self.todayCollectedEnergy]];
                     } else {
-                        [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡【%@】已刮开", cardName]];
+                        // v6.9.54: 对齐太子 3.3.4-1 全修⑤——无能量刮刮卡原逐张刷「已刮开」，改 10 秒汇总计数
+                        static NSInteger sDodoScratchZeroCnt6954 = 0;
+                        static NSTimeInterval sDodoScratchZeroAt6954 = 0;
+                        sDodoScratchZeroCnt6954++;
+                        NSTimeInterval nowScratchZero6954 = [[NSDate date] timeIntervalSince1970];
+                        if (nowScratchZero6954 - sDodoScratchZeroAt6954 >= 10.0) {
+                            sDodoScratchZeroAt6954 = nowScratchZero6954;
+                            [self recordStage:[NSString stringWithFormat:@"神奇物种：刮刮卡已刮开 %ld 张（无能量，10 秒汇总）", (long)sDodoScratchZeroCnt6954]];
+                            sDodoScratchZeroCnt6954 = 0;
+                        }
                     }
                 } else {
                     NSLog(@"[AntForestPort][AntDodo] scratchCard 失败: code=%@ desc=%@", resCode, resDesc);
@@ -10231,13 +10240,31 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     NSDictionary *popup = [ext[@"popup"] isKindOfClass:NSDictionary.class] ? ext[@"popup"] : nil;
                     likeEnergy += [popup[@"rightsNums"] integerValue];
                 }
+                // v6.9.54: 对齐太子 3.3.4-1 全修⑤——心动小鱼点赞 1g 原每轮逐条打 10 行刷屏，
+                //   改为 10 秒汇总一条：首条即时反馈，10 秒内的后续点赞累计合并；纯日志，不改记账/发包/判据。
+                static NSInteger sAIFishLikeEnergySum6954 = 0;
+                static NSTimeInterval sAIFishLikeSumAt6954 = 0;
                 if (likeEnergy > 0) {
-                    [self recordStage:[NSString stringWithFormat:@"AI摸鱼：心动小鱼点赞获得 %ldg 绿色能量", (long)likeEnergy]];
+                    sAIFishLikeEnergySum6954 += likeEnergy;
+                    NSTimeInterval nowLikeSum6954 = [[NSDate date] timeIntervalSince1970];
+                    if (nowLikeSum6954 - sAIFishLikeSumAt6954 >= 10.0) {
+                        sAIFishLikeSumAt6954 = nowLikeSum6954;
+                        if (sAIFishLikeEnergySum6954 > likeEnergy) {
+                            [self recordStage:[NSString stringWithFormat:@"AI摸鱼：心动小鱼点赞累计获得 %ldg 绿色能量（10 秒汇总）", (long)sAIFishLikeEnergySum6954]];
+                        } else {
+                            [self recordStage:[NSString stringWithFormat:@"AI摸鱼：心动小鱼点赞获得 %ldg 绿色能量", (long)sAIFishLikeEnergySum6954]];
+                        }
+                        sAIFishLikeEnergySum6954 = 0;
+                    }
                 }
                 if ((data[@"appraiseRewardRemainNum"] != nil && [data[@"appraiseRewardRemainNum"] integerValue] <= 0) || (likeRewards != nil && likeEnergy == 0)) {
                     @synchronized(self) {
                         [gDailyCompletedTasks addObject:@"AIFISH_LIKE_LIMIT"];
                         saveDailyTaskCache();
+                    }
+                    if (sAIFishLikeEnergySum6954 > 0) {
+                        [self recordStage:[NSString stringWithFormat:@"AI摸鱼：心动小鱼点赞累计获得 %ldg 绿色能量（10 秒汇总）", (long)sAIFishLikeEnergySum6954]];
+                        sAIFishLikeEnergySum6954 = 0;
                     }
                     [self recordStage:@"AI摸鱼：今日心动小鱼点赞奖励已达上限"];
                 }
@@ -24955,7 +24982,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.53"
+#define AF_PLUGIN_VERSION @"6.9.54"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
