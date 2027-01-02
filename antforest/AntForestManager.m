@@ -4088,6 +4088,25 @@ static NSMutableSet<NSString *> *gDailyFailedTasks = nil;
 //   要求真玩游戏的「玩XX消耗90个包子」「通过9次副本」）不再与「今日尝试未成功」混算，
 //   摘要只把它们说成「需手动交互已跳过」，不再误报成失败项，也用于看板 ✓ 的失败项判定。
 static NSMutableSet<NSString *> *gDailyManualTasks = nil;
+// v6.9.56: 「需手动交互」键兼容匹配 —— 400000040 回包登记的是 resolvedKey（respSceneCode:respTaskType），
+//   绿洲/乐园任务回包场景常是 COMMON/GAME，而列表解析用的是列表里的 sceneCode（LEYUAN/COMMON 等），
+//   两边场景码不一致时旧判据 containsObject:taskKey 匹配不到，手动项仍被算进「今日尝试未成功」。
+//   现按 taskType 后缀兜底匹配（taskType 在同一任务上是稳定的）。
+static BOOL afIsManualTaskKey6956(NSString *taskKey) {
+    if (!taskKey.length || !gDailyManualTasks.count) return NO;
+    if ([gDailyManualTasks containsObject:taskKey]) return YES;
+    NSRange r = [taskKey rangeOfString:@":"];
+    if (r.location == NSNotFound) return NO;
+    NSString *tt = [taskKey substringFromIndex:r.location + 1];
+    if (!tt.length) return NO;
+    for (NSString *mk in gDailyManualTasks) {
+        if (![mk isKindOfClass:NSString.class]) continue;
+        NSRange mr = [mk rangeOfString:@":"];
+        if (mr.location == NSNotFound) continue;
+        if ([[mk substringFromIndex:mr.location + 1] isEqualToString:tt]) return YES;
+    }
+    return NO;
+}
 static NSMutableSet<NSString *> *gDailyLoggedClaimKeys = nil;
 static NSString *gDailyTaskDate = nil;
 static NSString *gCurrentExecutingTaskKey = nil;
@@ -4188,6 +4207,12 @@ static NSInteger sSerialLastCountedStepIdx6936 = -1;     // 已做过「未留�
 // v6.9.40: 后台降级快速收口计数——App 在后台时 WebView 被系统挂起，派发出去的任务常只留一条
 //   「正在拉取…」就再无回包，在途任务占住四把锁，18 秒空闲兜底不成立，只能干等 150/240/330s 看门狗
 static NSInteger sSerialBgYieldCount6940 = 0;
+// v6.9.56: 后台停滞放行去重 —— 旧逻辑在「25 秒无新动作」时每次都清队列放行并打日志，
+//   但若运行锁立刻被挂起中的异步任务重新占住（后台回包被冻结/新刷新在途），下一轮 1.5s 轮询又会命中同一判据，
+//   造成同一模块「25 秒无新动作」每 1.5 秒刷一条、真机 4 分钟刷 70 余条并把日志缓冲冲掉、链条也不推进。
+//   现改为：同一等待步骤只放行并记一次日志；放行后锁仍被占住则静默重试，连续 8 次（约 12 秒）仍无法推进即本轮收口。
+static NSString *sSerialBgStallKey6956 = nil;
+static NSInteger sSerialBgStallRepeats6956 = 0;
 // v6.9.41: 后台放行时被放弃的步骤键集合——这些模块在 WebView 恢复后仍会补打迟到日志，
 //   当前步骤已不是它时不得计入当前步动作日志数/终态判定（只显示、不参与判据）；该步重新派发时移除。
 static NSMutableSet<NSString *> *sSerialBgAbandonedKeys6941 = nil;
@@ -4416,6 +4441,8 @@ static void afResetSerialGateState6920(void) {
     sSerialFastGapFill6936 = NO;
     sSerialLastCountedStepIdx6936 = -1;
     sSerialBgYieldCount6940 = 0;
+    sSerialBgStallKey6956 = nil; // v6.9.56: 后台停滞去重状态一并复位
+    sSerialBgStallRepeats6956 = 0;
     [sSerialBgAbandonedKeys6941 removeAllObjects];
     sSerialBrowseGen6941++;
     sMonopolyBatchSettledAt6936 = 0;
@@ -10900,6 +10927,8 @@ static NSInteger afTaskDedupScore6955(id obj) {
             }
             if (droppedDup6955 > 0) {
                 NSLog(@"[AntForestPort] 任务列表去重：收到 %lu 条，合并重复 %ld 条后剩 %lu 条", (unsigned long)allTaskList.count, (long)droppedDup6955, (unsigned long)deduped6955.count);
+                // v6.9.56: 去重结果写进面板日志，便于确认去重是否命中（此前只有 NSLog，导出日志看不到）
+                [self recordStage:[NSString stringWithFormat:@"任务列表 · 去重：收到 %lu 条，合并重复 %ld 条后剩 %lu 条", (unsigned long)allTaskList.count, (long)droppedDup6955, (unsigned long)deduped6955.count]];
                 allTaskList = deduped6955;
             }
         }
@@ -11136,7 +11165,7 @@ static NSInteger afTaskDedupScore6955(id obj) {
                 }
                 @synchronized(self) {
                     // v6.9.55: 「需手动交互」不算真失败（不计入「今日尝试未成功」），只有真正尝试未成功的才计数
-                    BOOL isManual6955 = (gDailyManualTasks && [gDailyManualTasks containsObject:taskKey]);
+                    BOOL isManual6955 = afIsManualTaskKey6956(taskKey); // v6.9.56: 场景码不一致也按 taskType 兜底认手动
                     if ([gDailyFailedTasks containsObject:taskKey] && !isManual6955) failedRemain6938++;
                 }
                 if (afTaskCoolingDown6950(taskKey)) coolingRemain6953++;
@@ -20131,6 +20160,8 @@ static BOOL oceanPlanLoggedThisRound = NO;
             sSerialStepNoActionLogged6936 = NO;
             sMonopolyBatchSettledAt6936 = 0;
             sSerialBgYieldCount6940 = 0;
+            sSerialBgStallKey6956 = nil; // v6.9.56: 新一轮清后台停滞去重状态
+            sSerialBgStallRepeats6956 = 0;
             [sSerialBgAbandonedKeys6941 removeAllObjects];
             sSerialBookTokenWaiting6926 = NO; // v6.9.46: 新一轮清前置等待标志，避免上一轮异常残留挡住本轮
             // v6.9.43: 内存实时快照起点（模式/步数/步骤键快照 + 清空本轮证据集合），纯展示
@@ -20330,32 +20361,61 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     //   现改为：后台且本步满 25 秒没有任何新动作日志时，清在途队列直接放行下一步；
                     //   不判完成、不写 #full、不计看门狗次数、不累计未确认连击（后台禁用早停，避免 3 分钟快补漏空转），
                     //   该步留给回前台后的补漏/断点续跑重捞。前台行为完全不变。
-                    NSTimeInterval afLastAct6940 = (sSerialLastStepLogAt6930 > 0) ? sSerialLastStepLogAt6930 : sSerialStepDispatchedAt6936;
+                    NSTimeInterval afLastAct6940 = MAX(sSerialStepDispatchedAt6936, sSerialLastStepLogAt6930); // v6.9.56: 不让上一步残留日志时间提前触发 25 秒判定
                     // v6.9.41: 去掉「闸门未开」前置条件——进入本等待分支时 afBusy6920 本就为真（闸门关或锁未空）；
                     //   旧条件漏掉「终态已命中、但运行锁被后台冻结的回包占住」这条路径，那种情况仍会干等 150/240/330s。
                     BOOL afBgStall6940 = (afInBg6940 &&
                                           sSerialStepDispatchedAt6936 > 0 && afLastAct6940 > 0 &&
                                           afNow6930 - afLastAct6940 >= 25.0);
                     if (afBgStall6940) {
-                        clearStaleQueue6916();
-                        sSerialStepGateOpen6919 = YES;
-                        sSerialIdleStreak6920 = 0;
-                        sSerialBgYieldCount6940++;
-                        anyStepTimedOut = YES;
-                        // v6.9.41: 被放弃的步骤登记 + 浏览倒计时失效，防止迟到日志/迟到领奖串到下一步
                         NSString *bgKey6941 = (idx > 0 && idx - 1 < stepKeys.count) ? stepKeys[idx - 1] : nil;
-                        if (bgKey6941.length) {
-                            if (!sSerialBgAbandonedKeys6941) sSerialBgAbandonedKeys6941 = [NSMutableSet set];
-                            if (sSerialBgAbandonedKeys6941.count > 24) [sSerialBgAbandonedKeys6941 removeAllObjects];
-                            [sSerialBgAbandonedKeys6941 addObject:bgKey6941];
+                        BOOL afBgAlready6956 = (bgKey6941.length > 0 && sSerialBgAbandonedKeys6941 &&
+                                                [sSerialBgAbandonedKeys6941 containsObject:bgKey6941] &&
+                                                [sSerialBgStallKey6956 isEqualToString:bgKey6941]);
+                        if (!afBgAlready6956) {
+                            clearStaleQueue6916();
+                            sSerialStepGateOpen6919 = YES;
+                            sSerialIdleStreak6920 = 0;
+                            sSerialBgYieldCount6940++;
+                            anyStepTimedOut = YES;
+                            // v6.9.41: 被放弃的步骤登记 + 浏览倒计时失效，防止迟到日志/迟到领奖串到下一步
+                            if (bgKey6941.length) {
+                                if (!sSerialBgAbandonedKeys6941) sSerialBgAbandonedKeys6941 = [NSMutableSet set];
+                                if (sSerialBgAbandonedKeys6941.count > 24) [sSerialBgAbandonedKeys6941 removeAllObjects];
+                                [sSerialBgAbandonedKeys6941 addObject:bgKey6941];
+                            }
+                            sSerialBrowseGen6941++;
+                            afLiveMarkTimedOut6943(bgKey6941);
+                            sLiveBgYield6943 = YES;
+                            afLiveSetPhase6943(@"后台放行（待回前台补漏）");
+                            NSString *bgName6940 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                            if (!bgName6940.length) bgName6940 = @"前序模块";
+                            [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』25 秒无新动作（WebView 被系统挂起），不判完成、直接放行下一步，留待回前台补漏", bgName6940]];
+                            sSerialBgStallKey6956 = bgKey6941; // v6.9.56: 同一等待步骤只放行/记一次日志
+                            sSerialBgStallRepeats6956 = 1;
+                        } else {
+                            // v6.9.56: 本步已放行过，但锁仍被挂起中的任务占住（后台回包冻结/刷新在途反复占锁）：
+                            //   静默重试不再刷屏；连续 8 次（约 12 秒）仍推不动 → 本轮收口，剩余步骤留待回前台/补漏轮
+                            sSerialBgStallRepeats6956++;
+                            if (sSerialBgStallRepeats6956 >= 8) {
+                                sSerialBgStallRepeats6956 = 0;
+                                sSerialBgStallKey6956 = nil;
+                                anyStepTimedOut = YES;
+                                clearStaleQueue6916();
+                                sSerialStepGateOpen6919 = YES;
+                                sSerialStepFinalLogHit6920 = YES;
+                                sSerialIdleStreak6920 = 1;
+                                sSerialLastCountedStepIdx6936 = (NSInteger)(steps.count - 1);
+                                sSerialActiveStepKey6919 = nil;
+                                sSerialNextStepKey6932 = nil;
+                                afLiveSetPhase6943(@"后台锁占用·本轮收口");
+                                NSString *bgName6956 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
+                                if (!bgName6956.length) bgName6956 = @"前序模块";
+                                [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』放行后运行锁仍被挂起任务占住约 12 秒（后台无法继续推进），本轮提前收口、不判完成，剩余步骤留待回前台/补漏轮重跑", bgName6956]];
+                                runStepAtIndex(steps.count);
+                                return;
+                            }
                         }
-                        sSerialBrowseGen6941++;
-                        afLiveMarkTimedOut6943(bgKey6941);
-                        sLiveBgYield6943 = YES;
-                        afLiveSetPhase6943(@"后台放行（待回前台补漏）");
-                        NSString *bgName6940 = (idx > 0 && idx - 1 < stepKeys.count) ? afSerialStepDisplayName6929(stepKeys, idx - 1) : @"前序模块";
-                        if (!bgName6940.length) bgName6940 = @"前序模块";
-                        [strongSelf recordStage:[NSString stringWithFormat:@"任务调度 · App 在后台，『%@』25 秒无新动作（WebView 被系统挂起），不判完成、直接放行下一步，留待回前台补漏", bgName6940]];
                     }
                     if (afBusy6920) sSerialIdleStreak6920 = 0;
                     else sSerialIdleStreak6920++;
@@ -25068,7 +25128,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.55"
+#define AF_PLUGIN_VERSION @"6.9.56"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
