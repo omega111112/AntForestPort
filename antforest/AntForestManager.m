@@ -744,6 +744,9 @@ static NSString *afModuleKeyForSceneCode6550(NSString *sceneCode) {
         [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] ||
         [sceneCode hasPrefix:@"BABA_"]) return @"FARM";
     if ([sceneCode containsString:@"ANTFARM_FOOD"] || [sceneCode containsString:@"MANOR"]) return @"MANOR";
+    // v6.9.55: 绿洲乐园/森林寻宝补独立进度键（原先返回 nil，面板永远拿不到 乐园 x/y 进度，只显示「已完N/待跑」）
+    if ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"COMMON"] || [sceneCode containsString:@"GAME"]) return @"LEYUAN";
+    if ([sceneCode containsString:@"DRAW"] || [sceneCode containsString:@"LOTTERY"]) return @"DRAW";
     // 只认主线活力值/能量任务为 REWARD；DRAW/LOTTERY/LEYUAN 归森林寻宝/绿洲乐园，不并入领奖励以免错算。
     if ([sceneCode containsString:@"VITALITY"] || [sceneCode containsString:@"ENERGY_TASK"]) return @"REWARD";
     return nil;
@@ -777,7 +780,7 @@ static NSString *afFullKwForDailyModKey(NSString *modKey) {
             @"MANOR": @"蚂蚁庄园", @"GOLDENBEAN": @"金豆", @"FARM": @"芭芭农场",
             @"REWARD": @"领奖励", @"MONOPOLY": @"保护地", @"OCEAN": @"海洋",
             @"AIFISH": @"摸鱼", @"DODO": @"物种", @"VILLAGE": @"蚂蚁新村",
-            @"BOOKREAD": @"无纸化阅读"
+            @"BOOKREAD": @"无纸化阅读", @"LEYUAN": @"绿洲乐园"
         };
     });
     return map[modKey];
@@ -800,7 +803,7 @@ static NSArray<NSArray<NSString *> *> *afDailyFullPhrases6543(void) {
             @[@"光盘", @"光盘行动：今日已完成光盘打卡"],
             @[@"蚂蚁新村", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 今日加速产币任务已全部完成"],
             @[@"无纸化阅读", @"无纸化阅读 · 今日已完成", @"无纸化阅读 · 今日已满额"],
-            @[@"绿洲乐园", @"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"],
+            @[@"绿洲乐园", @"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前有效乐园任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"],
             @[@"捐蛋", @"捐蛋成功·已核实", @"今日已捐蛋(成功)"],
             @[@"捐步", @"捐步成功", @"今日已捐步(成功)"],
         ];
@@ -848,7 +851,7 @@ static NSString *afModKeyForFullKw6921(NSString *kw) {
             @"RAIN": @"能量雨", @"EARN": @"打地鼠", @"ECOLIFE": @"光盘", @"MANOR": @"蚂蚁庄园",
             @"GOLDENBEAN": @"金豆", @"FARM": @"芭芭农场", @"REWARD": @"领奖励", @"MONOPOLY": @"保护地",
             @"OCEAN": @"海洋", @"AIFISH": @"摸鱼", @"DODO": @"物种", @"VILLAGE": @"蚂蚁新村",
-            @"BOOKREAD": @"无纸化阅读"
+            @"BOOKREAD": @"无纸化阅读", @"LEYUAN": @"绿洲乐园"
         };
         for (NSString *k in fwd) m[fwd[k]] = k;
         rev = [m copy];
@@ -4081,6 +4084,10 @@ static NSMutableArray<NSDictionary *> *vitalityTaskQueue = nil;
 static BOOL vitalityTaskRunning = NO;
 static NSMutableSet<NSString *> *gDailyCompletedTasks = nil;
 static NSMutableSet<NSString *> *gDailyFailedTasks = nil;
+// v6.9.55: 「需端内手动交互」独立成账——服务端明确回 400000040/不支持rpc 的任务（如乐园/寻宝里
+//   要求真玩游戏的「玩XX消耗90个包子」「通过9次副本」）不再与「今日尝试未成功」混算，
+//   摘要只把它们说成「需手动交互已跳过」，不再误报成失败项，也用于看板 ✓ 的失败项判定。
+static NSMutableSet<NSString *> *gDailyManualTasks = nil;
 static NSMutableSet<NSString *> *gDailyLoggedClaimKeys = nil;
 static NSString *gDailyTaskDate = nil;
 static NSString *gCurrentExecutingTaskKey = nil;
@@ -4309,7 +4316,7 @@ static NSArray<NSString *> *afSerialFinalPhrases6920(NSString *stepKey) {
     if ([stepKey isEqualToString:@"village"]) return @[@"蚂蚁新村 · 今日加速产币任务已全部完成", @"蚂蚁新村 · 今日罚单已全部贴完", @"蚂蚁新村 · 当前账号未开通蚂蚁新村，今日不再检查"];
     if ([stepKey isEqualToString:@"reward"]) return @[@"领奖励：当前有效活力值任务已全部完成", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"];
     if ([stepKey isEqualToString:@"xunbao"]) return @[@"森林寻宝：当前有效寻宝任务已全部完成", @"森林寻宝：当前所有任务奖励已全部领取完毕"];
-    if ([stepKey isEqualToString:@"leyuan"]) return @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"];
+    if ([stepKey isEqualToString:@"leyuan"]) return @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前有效乐园任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"];
     if ([stepKey isEqualToString:@"rewardFinal"]) return @[@"领奖励：当前有效活力值任务已全部完成", @"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"];
     if ([stepKey isEqualToString:@"patrol"]) return @[@"新版保护地：当前有效巡护任务已全部完成", @"新版保护地：当前所有任务奖励已全部领取完毕"];
     if ([stepKey isEqualToString:@"oceanTasks"]) return @[@"神奇海洋：当前有效海洋任务已全部完成", @"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"];
@@ -4845,6 +4852,8 @@ static void initDailyTaskCache(void) {
         BOOL isCrossDay = (gDailyTaskDate.length > 0 && ![gDailyTaskDate isEqualToString:today]);
         gDailyTaskDate = today;
         [gDailyLoggedClaimKeys removeAllObjects];
+        if (!gDailyManualTasks) gDailyManualTasks = [NSMutableSet set];
+        [gDailyManualTasks removeAllObjects]; // v6.9.55: 跨天清手动任务账
         [gDailyTaskExecCounts removeAllObjects];
         afResetTaskCooldownAll6950(); // v6.9.50: 跨天清空短冷却
         if (!gFarmTaskRetryCounts) {
@@ -4871,6 +4880,8 @@ static void initDailyTaskCache(void) {
             gDailyCompletedTasks = [NSMutableSet setWithArray:completed ?: @[]];
             NSArray *failed = [defaults objectForKey:afStatsScopedKey(@"vitality_daily_failed")];
             gDailyFailedTasks = [NSMutableSet setWithArray:failed ?: @[]];
+            NSArray *manual6955 = [defaults objectForKey:afStatsScopedKey(@"vitality_daily_manual")];
+            gDailyManualTasks = [NSMutableSet setWithArray:manual6955 ?: @[]];
             if (![defaults boolForKey:@"vitality_failed_reset_v331_leyuan3"]) {
                 NSMutableSet *keepFailed = [NSMutableSet set];
                 for (NSString *fk in gDailyFailedTasks) {
@@ -4898,6 +4909,7 @@ static void initDailyTaskCache(void) {
         } else {
             gDailyCompletedTasks = [NSMutableSet set];
             gDailyFailedTasks = [NSMutableSet set];
+            gDailyManualTasks = [NSMutableSet set];
             [sVitalityQueuedKeys6916 removeAllObjects];
             [sClaimedStageFingerprints6924 removeAllObjects]; // v6.9.24: 阶段指纹当日有效，跨天清零
             [sExecutingStageFp6924 removeAllObjects];
@@ -4912,6 +4924,7 @@ static void initDailyTaskCache(void) {
             [defaults setObject:today forKey:afStatsScopedKey(@"vitality_task_cache_date")];
             [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_completed")];
             [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_failed")];
+            [defaults setObject:@[] forKey:afStatsScopedKey(@"vitality_daily_manual")];
             [defaults synchronize];
             NSLog(@"[AntForestPort] 日期已跨天（%@），彻底清空任务完成缓存与待执行队列", today);
         }
@@ -4929,6 +4942,7 @@ static void saveDailyTaskCache(void) {
     [defaults setObject:gDailyTaskDate forKey:afStatsScopedKey(@"vitality_task_cache_date")];
     [defaults setObject:[gDailyCompletedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_completed")];
     [defaults setObject:[gDailyFailedTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_failed")];
+    if (gDailyManualTasks) [defaults setObject:[gDailyManualTasks allObjects] forKey:afStatsScopedKey(@"vitality_daily_manual")];
     [defaults synchronize];
 }
 
@@ -9771,6 +9785,30 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
     return 0;
 }
 
+// v6.9.55: 同一回包里同一任务被多个容器重复下发时的「信息丰富度」评分：状态越靠后、权益次数越全分越高；
+//   绿洲家族的 COMMON/LEYUAN 主口径优先于 GAME 池副本，避免去重时留下只能报 400000040 的副本。
+static NSInteger afTaskDedupScore6955(id obj) {
+    if (![obj isKindOfClass:NSDictionary.class]) return -1;
+    NSDictionary *d = (NSDictionary *)obj;
+    NSDictionary *bi = [d[@"taskBaseInfo"] isKindOfClass:NSDictionary.class] ? d[@"taskBaseInfo"] : d;
+    NSString *st = [bi[@"taskStatus"] isKindOfClass:NSString.class] ? bi[@"taskStatus"] : ([d[@"taskStatus"] isKindOfClass:NSString.class] ? d[@"taskStatus"] : @"");
+    NSInteger rank = 1;
+    if ([st isEqualToString:@"FINISHED"] || [st isEqualToString:@"CAN_RECEIVE"] || [st isEqualToString:@"WAIT_AWARD"] ||
+        [st isEqualToString:@"WAIT_RECEIVE"] || [st isEqualToString:@"TO_RECEIVE"] || [st isEqualToString:@"SUCCESS"]) rank = 2;
+    else if ([st isEqualToString:@"RECEIVED"]) rank = 3;
+    NSDictionary *rights = [d[@"taskRights"] isKindOfClass:NSDictionary.class] ? d[@"taskRights"] : nil;
+    NSInteger rt = [rights[@"rightsTimes"] integerValue];
+    NSInteger rl = [rights[@"rightsTimesLimit"] integerValue];
+    if (rl <= 0) rl = [bi[@"rightsTimesLimit"] integerValue];
+    if (rl <= 0) rl = [d[@"rightsTimesLimit"] integerValue];
+    if (rt <= 0) rt = [bi[@"rightsTimes"] integerValue];
+    if (rt <= 0) rt = [d[@"rightsTimes"] integerValue];
+    NSInteger score = rank * 1000000 + rl * 1000 + MIN(rt, 999);
+    NSString *sc = [bi[@"sceneCode"] isKindOfClass:NSString.class] ? bi[@"sceneCode"] : ([d[@"sceneCode"] isKindOfClass:NSString.class] ? d[@"sceneCode"] : @"");
+    if ([sc containsString:@"COMMON"] || [sc containsString:@"LEYUAN"]) score += 500;
+    return score;
+}
+
 -(void)handleVitalityTaskListResponse:(id)args {
     if (!self.enableGlobalAutomation) return; // v6.5.53: 全局总开关门禁，避免总关关闭时被动回包仍刷领奖日志/规划发包
     if ((!self.enableAutoRewardTasks && !self.enableAutoLeyuanTasks && !self.enableAutoOceanTasks && !self.enableAutoAIFish && !self.enableAutoDodoTasks && !self.enableAutoFarmTasks && !self.enableAutoPatrolNew) || ![args isKindOfClass:NSDictionary.class]) return;
@@ -10551,6 +10589,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                 shouldLogClaimSuccess = YES;
                             }
                         }
+                        if (gDailyManualTasks) [gDailyManualTasks removeObject:resolvedKey]; // v6.9.55
                         // v6.9.50: 领取成功即视为推进——清重试计数与冷却（多圈任务每圈都是合法成功，不能被 3 次重试熔断）
                         [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
                         afClearTaskCooldown6950(resolvedKey);
@@ -10670,6 +10709,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 @synchronized(self) {
                     alreadyFailed = [gDailyFailedTasks containsObject:resolvedKey];
                     [gDailyFailedTasks addObject:resolvedKey];
+                    if (!gDailyManualTasks) gDailyManualTasks = [NSMutableSet set];
+                    [gDailyManualTasks addObject:resolvedKey]; // v6.9.55: 记「需端内手动交互」，不再与真失败混算
                     [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
                     [gFarmTaskRetryCounts removeObjectForKey:resolvedKey];
                     if (vitalityTaskQueue.count > 0) {
@@ -10825,6 +10866,42 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         NSArray *leyuanTasks = [playInfo[@"taskList"] isKindOfClass:NSArray.class] ? playInfo[@"taskList"] : nil;
         if (leyuanTasks.count > 0) {
             [allTaskList addObjectsFromArray:leyuanTasks];
+        }
+        // v6.9.55: 任务列表去重 —— 同一回包里同一任务被多个容器别名（forestTasksNew/taskList/topList/
+        //   taskTriggerPlayInfo）重复下发时，旧版会把同一条任务按多条计入 total/done/skipped，并把同一任务
+        //   重复入队/重复领奖打两遍「已领取」；真机 01-02 18:27 乐园摘要「8/12、4 项跳过」而界面实际 10 项、
+        //   仅 2 项手动未完成，就是重复条目虚增了 2 项并被算进跳过/失败。现按任务身份去重：绿洲家族
+        //   （LEYUAN/COMMON/GAME）按 taskType 去重（跨容器同 taskType 视为同一任务，保留信息更全的一条）；
+        //   其它模块只按 sceneCode:taskType 精确去重，绝不合并不同任务。
+        if (allTaskList.count > 1) {
+            NSMutableArray<NSDictionary *> *deduped6955 = [NSMutableArray arrayWithCapacity:allTaskList.count];
+            NSMutableDictionary<NSString *, NSNumber *> *idxByKey6955 = [NSMutableDictionary dictionary];
+            NSInteger droppedDup6955 = 0;
+            for (id rawT6955 in allTaskList) {
+                if (![rawT6955 isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *t0 = (NSDictionary *)rawT6955;
+                NSDictionary *bi0 = [t0[@"taskBaseInfo"] isKindOfClass:NSDictionary.class] ? t0[@"taskBaseInfo"] : t0;
+                NSString *sc0 = [bi0[@"sceneCode"] isKindOfClass:NSString.class] ? bi0[@"sceneCode"] : ([t0[@"sceneCode"] isKindOfClass:NSString.class] ? t0[@"sceneCode"] : ([t0[@"iepSceneCode"] isKindOfClass:NSString.class] ? t0[@"iepSceneCode"] : @"ANTFOREST_VITALITY_TASK"));
+                NSString *tt0 = [bi0[@"taskType"] isKindOfClass:NSString.class] ? bi0[@"taskType"] : ([t0[@"taskId"] isKindOfClass:NSString.class] ? t0[@"taskId"] : ([t0[@"deliveryId"] isKindOfClass:NSString.class] ? t0[@"deliveryId"] : @""));
+                if (!tt0.length) { [deduped6955 addObject:t0]; continue; }
+                BOOL isLeyuanFamily6955 = ([sc0 containsString:@"LEYUAN"] || [sc0 containsString:@"COMMON"] || [sc0 containsString:@"GAME"] ||
+                                           [tt0 containsString:@"LEYUAN"] || [tt0 containsString:@"ANTFOREST_COMMON"] || [tt0 containsString:@"ANTFOREST_GAME"]);
+                NSString *dk6955 = isLeyuanFamily6955 ? [@"LY:" stringByAppendingString:tt0] : [NSString stringWithFormat:@"%@:%@", sc0, tt0];
+                NSNumber *ei6955 = idxByKey6955[dk6955];
+                if (!ei6955) {
+                    idxByKey6955[dk6955] = @(deduped6955.count);
+                    [deduped6955 addObject:t0];
+                } else {
+                    droppedDup6955++;
+                    NSUInteger at6955 = ei6955.unsignedIntegerValue;
+                    NSDictionary *old6955 = deduped6955[at6955];
+                    if (afTaskDedupScore6955(t0) > afTaskDedupScore6955(old6955)) deduped6955[at6955] = t0;
+                }
+            }
+            if (droppedDup6955 > 0) {
+                NSLog(@"[AntForestPort] 任务列表去重：收到 %lu 条，合并重复 %ld 条后剩 %lu 条", (unsigned long)allTaskList.count, (long)droppedDup6955, (unsigned long)deduped6955.count);
+                allTaskList = deduped6955;
+            }
         }
         // 展开父子复合任务（如 TEST_LEAF_TASK 逛农场得落叶肥料 -> TEST_LEAF_CONVERT_TASK），自动完成带 autoCompleteTask=true 的子任务
         NSMutableArray<NSDictionary *> *expandedChildren = [NSMutableArray array];
@@ -11037,6 +11114,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (isAllFinished) {
                 @synchronized(self) {
                     [gDailyCompletedTasks addObject:taskKey];
+                    if (gDailyManualTasks) [gDailyManualTasks removeObject:taskKey]; // v6.9.55
                     saveDailyTaskCache();
                 }
                 if (!isAccOrParentStat && !isFarmIgnoredScene) {
@@ -11057,7 +11135,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     if (dispName6938.length) [unfinishedTitles6938 addObject:dispName6938];
                 }
                 @synchronized(self) {
-                    if ([gDailyFailedTasks containsObject:taskKey]) failedRemain6938++;
+                    // v6.9.55: 「需手动交互」不算真失败（不计入「今日尝试未成功」），只有真正尝试未成功的才计数
+                    BOOL isManual6955 = (gDailyManualTasks && [gDailyManualTasks containsObject:taskKey]);
+                    if ([gDailyFailedTasks containsObject:taskKey] && !isManual6955) failedRemain6938++;
                 }
                 if (afTaskCoolingDown6950(taskKey)) coolingRemain6953++;
             }
@@ -11628,6 +11708,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 });
                 NSTimeInterval nowSum = [[NSDate date] timeIntervalSince1970];
                 if (hasLeyuanSum6926) {
+                    // v6.9.55: 乐园列表无可自动待办且无跳过项 → 置 #full 让面板打勾
+                    if (leyuanSkipped6926 == 0) afMarkModuleFullVerified6939(@"绿洲乐园");
                     NSTimeInterval lastT = [sLastSceneSummaryLogAt[@"LEYUAN"] doubleValue];
                     if (!sSerialRoutineSilentScout && nowSum - lastT >= 60.0) {
                         sLastSceneSummaryLogAt[@"LEYUAN"] = @(nowSum);
@@ -11664,6 +11746,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                         else if ([modPrefix isEqualToString:@"神奇海洋"]) fullKw6939 = @"海洋";
                         else if ([modPrefix isEqualToString:@"神奇物种"]) fullKw6939 = @"物种";
                         else if ([modPrefix isEqualToString:@"新版保护地"]) fullKw6939 = @"保护地";
+                        // v6.9.55: 绿洲乐园此前不在打勾名单里（且拿不到 #full），面板永远不打勾；
+                        //   现补上：仅当「本次无可自动待办 + 无真失败项 + 无冷却中项」才置 ✓（手动项不算失败）。
+                        else if ([modPrefix isEqualToString:@"绿洲乐园"] && failedRemainSnap6939 == 0 && coolingSnap6953 == 0) fullKw6939 = @"绿洲乐园";
                         if (fullKw6939.length) {
                             afMarkModuleFullVerified6939(fullKw6939);
                             NSLog(@"[AntForestPort][看板] %@ 打勾：本次无可自动待办，已完成 %ld/%ld，其余 %ld 项已跳过（其中今日熔断 %ld 项）",
@@ -11687,7 +11772,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                 NSMutableArray<NSString *> *whyParts6953 = [NSMutableArray array];
                                 if (failedRemainSnap6939 > 0) [whyParts6953 addObject:[NSString stringWithFormat:@"%ld 项今日尝试未成功", (long)failedRemainSnap6939]];
                                 if (coolingSnap6953 > 0) [whyParts6953 addObject:[NSString stringWithFormat:@"%ld 项冷却中稍后自动重试", (long)coolingSnap6953]];
-                                why6953 = [NSString stringWithFormat:@"；其中%@", [whyParts6953 componentsJoinedByString:@"、"]];
+                                why6953 = [NSString stringWithFormat:@"；其中 %@", [whyParts6953 componentsJoinedByString:@"、"]];
                             }
                             [strongSelf6926 recordStage:[NSString stringWithFormat:@"%@：当前有效%@任务已全部完成（已完成 %ld/%ld 项，其余 %ld 项需手动交互已跳过%@%@）", modPrefix, taskLabel, (long)sceneDone6926, (long)sceneTotal6926, (long)skippedCnt, hint6938, why6953]];
                         } else {
@@ -13035,6 +13120,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         gDailyTaskDate = nil;                 // 活力任务每日缓存（触发 checkDailyTaskCacheIfNeeded 重读新号 key）
         gDailyCompletedTasks = nil;
         gDailyFailedTasks = nil;
+        gDailyManualTasks = nil;               // v6.9.55: 切号清手动任务账
         gTaskCooldownUntil6950 = nil;          // v6.9.50: 切号清空短冷却
         gTaskCooldownLogAt6950 = nil;
         sEcoLifeDoneDate = nil;               // 光盘每日完成
@@ -23007,7 +23093,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
         makeItem(@"金豆", @"GOLDENBEAN", self.enableAutoGoldenBean && globalOn, @[@"金豆夺宝：金豆乐园砸蛋", @"金豆夺宝：金猫矿工下钩", @"金豆夺宝：求签夺宝", @"金豆夺宝：今日", @"金豆夺宝：当前有效支金豆任务已全部完成"], @[@"GOLDEN_BEAN", @"GOLDENBEAN"], NO),
         makeItem(@"农场", @"FARM", self.enableAutoFarmTasks && globalOn, @[@"芭芭农场：当前所有任务奖励已全部领取完毕"], @[@"FARM", @"ORCHARD", @"BABA_"], NO),
         makeItem(@"领奖励", @"REWARD", self.enableAutoRewardTasks && globalOn, @[@"领奖励：本轮常规任务与阶梯大奖已全部调度执行完毕"], @[@"VITALITY", @"DRAW", @"LOTTERY", @"LEYUAN", @"SIGN_TODAY"], NO),
-        makeItem(@"绿洲乐园", @"", self.enableAutoLeyuanTasks && globalOn, @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"], @[@"LEYUAN"], NO),
+        makeItem(@"绿洲乐园", @"LEYUAN", self.enableAutoLeyuanTasks && globalOn, @[@"绿洲乐园：当前有效限时福利任务已全部完成", @"绿洲乐园：当前有效乐园任务已全部完成", @"绿洲乐园：当前所有任务奖励已全部领取完毕"], @[@"LEYUAN", @"COMMON", @"GAME"], NO),
         makeItem(@"保护地", @"MONOPOLY", self.enableAutoPatrolNew && globalOn, @[@"新版保护地：当前所有任务奖励已全部领取完毕"], @[@"MONOPOLY", @"HSDWY"], NO),
         makeItem(@"海洋", @"OCEAN", (self.enableCleanOcean || self.enableAutoOceanTasks) && globalOn, @[@"神奇海洋：当前所有有效海洋任务与拼图已全部领取完毕"], @[@"OCEAN", @"RESCUE"], YES),
         makeItem(@"摸鱼", @"AIFISH", self.enableAutoAIFish && globalOn, @[@"AI摸鱼：当前所有任务奖励已全部领取完毕", @"AI摸鱼：今日可用摸鱼次数已全部摸完"], @[@"AIFISH"], NO),
@@ -24982,7 +25068,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.54"
+#define AF_PLUGIN_VERSION @"6.9.55"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
