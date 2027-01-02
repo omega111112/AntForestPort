@@ -4087,6 +4087,31 @@ static NSMutableDictionary<NSString *, NSNumber *> *gFarmTaskRetryCounts = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gVitalityTaskRetryCounts = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gLastTaskRightsTimes = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gDailyTaskExecCounts = nil;
+// v6.9.50: 重试耗尽改「短冷却」不再整天封死（按 taskKey 10 分钟）；多圈任务文案解析圈数上限
+static NSMutableDictionary<NSString *, NSNumber *> *gTaskCooldownUntil6950 = nil;
+static NSMutableDictionary<NSString *, NSNumber *> *gTaskCooldownLogAt6950 = nil;
+static const NSTimeInterval kAFTaskRetryCooldownSec6950 = 600.0;
+
+static BOOL afTaskCoolingDown6950(NSString *key) {
+    if (!key.length) return NO;
+    NSNumber *until = gTaskCooldownUntil6950[key];
+    if (!until) return NO;
+    return [[NSDate date] timeIntervalSince1970] < until.doubleValue;
+}
+static void afSetTaskCooldown6950(NSString *key, NSTimeInterval sec) {
+    if (!key.length) return;
+    if (!gTaskCooldownUntil6950) gTaskCooldownUntil6950 = [NSMutableDictionary dictionary];
+    gTaskCooldownUntil6950[key] = @([[NSDate date] timeIntervalSince1970] + sec);
+}
+static void afClearTaskCooldown6950(NSString *key) {
+    if (!key.length) return;
+    [gTaskCooldownUntil6950 removeObjectForKey:key];
+    [gTaskCooldownLogAt6950 removeObjectForKey:key];
+}
+static void afResetTaskCooldownAll6950(void) {
+    [gTaskCooldownUntil6950 removeAllObjects];
+    [gTaskCooldownLogAt6950 removeAllObjects];
+}
 static BOOL sSerialRoutineRunning = NO;
 // v6.9.46: 无纸化阅读串行前置——登录态静态抓取在途标志 + 最近一次前置抓取时间（240s 节流）
 static BOOL sSerialBookTokenWaiting6926 = NO;
@@ -4801,6 +4826,7 @@ static void initDailyTaskCache(void) {
         gDailyTaskDate = today;
         [gDailyLoggedClaimKeys removeAllObjects];
         [gDailyTaskExecCounts removeAllObjects];
+        afResetTaskCooldownAll6950(); // v6.9.50: 跨天清空短冷却
         if (!gFarmTaskRetryCounts) {
             gFarmTaskRetryCounts = [NSMutableDictionary dictionary];
         } else {
@@ -9009,7 +9035,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                 BOOL isDone = NO;
                 @synchronized(self) {
                     if (!isMultiIncomplete) {
-                        if ([gDailyFailedTasks containsObject:taskKey]) {
+                        if ([gDailyFailedTasks containsObject:taskKey] || afTaskCoolingDown6950(taskKey)) {
                             isDone = YES;
                         } else if (![action isEqualToString:@"receive"] && [gDailyCompletedTasks containsObject:taskKey] && !isFarmScene) {
                             // 农场任务在服务端确认已领取前不以本地缓存阻断
@@ -9298,6 +9324,20 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                 }
             } else if ([action isEqualToString:@"receive"]) {
                 if (taskKey.length) {
+                    static NSMutableDictionary<NSString *, NSNumber *> *sLastReceiveDispatch6950 = nil;
+                    if (!sLastReceiveDispatch6950) sLastReceiveDispatch6950 = [NSMutableDictionary dictionary];
+                    NSTimeInterval nowRD6950 = [[NSDate date] timeIntervalSince1970];
+                    NSNumber *lastRD6950 = sLastReceiveDispatch6950[taskKey];
+                    if (lastRD6950 && nowRD6950 - lastRD6950.doubleValue < 3.0) {
+                        // v6.9.50: 2.5 秒批次刷新把同一任务的领取重复入队 → 3 秒内去重，避免重复发包与重复日志
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [self executeNextVitalityTask];
+                        });
+                        return;
+                    }
+                    sLastReceiveDispatch6950[taskKey] = @(nowRD6950);
+                }
+                if (taskKey.length) {
                     @synchronized(self) {
                         if (!gVitalityTaskRetryCounts) gVitalityTaskRetryCounts = [NSMutableDictionary dictionary];
                         NSInteger curr = [gVitalityTaskRetryCounts[taskKey] integerValue];
@@ -9462,6 +9502,60 @@ static BOOL isMultiStageTaskFromDict(NSDictionary *taskDict, NSDictionary *baseI
     }
     
     return NO;
+}
+
+// v6.9.50: 多圈任务识别——文案「每转 1 圈得 10g 能量，最多可得 60g 能量」→ 6 圈；
+//   服务端 rightsTimesLimit 缺失(=0/1) 时用它补出圈数上限，避免被「3 次即熔断」截断在 2~3 圈。
+static NSString *afTaskRuleText6950(NSDictionary *baseInfo, NSDictionary *bizInfo, NSString *taskTitle) {
+    NSMutableArray<NSString *> *parts = [NSMutableArray array];
+    if (taskTitle.length) [parts addObject:taskTitle];
+    void (^add)(NSDictionary *, NSString *) = ^(NSDictionary *d, NSString *k) {
+        if ([d isKindOfClass:NSDictionary.class]) {
+            id v = d[k];
+            if ([v isKindOfClass:NSString.class] && [(NSString *)v length]) [parts addObject:(NSString *)v];
+        }
+    };
+    for (NSString *k in @[@"taskDesc", @"desc", @"taskContent", @"subTitle", @"awardTitle", @"title"]) add(bizInfo, k);
+    for (NSString *k in @[@"taskDesc", @"desc", @"title"]) add(baseInfo, k);
+    if ([baseInfo isKindOfClass:NSDictionary.class] && [baseInfo[@"taskDisplayConfig"] isKindOfClass:NSDictionary.class]) {
+        NSDictionary *d = baseInfo[@"taskDisplayConfig"];
+        for (NSString *k in @[@"desc", @"subTitle", @"title"]) add(d, k);
+    }
+    if ([bizInfo isKindOfClass:NSDictionary.class] && [bizInfo[@"taskDisplayConfig"] isKindOfClass:NSDictionary.class]) {
+        NSDictionary *d = bizInfo[@"taskDisplayConfig"];
+        for (NSString *k in @[@"desc", @"subTitle", @"title"]) add(d, k);
+    }
+    return [parts componentsJoinedByString:@" "];
+}
+
+static NSInteger afMultiRoundLimitFromText6950(NSString *text) {
+    if (![text isKindOfClass:NSString.class] || text.length < 4) return 0;
+    static NSRegularExpression *reTotal = nil, *rePer = nil, *reTimes = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        reTotal = [NSRegularExpression regularExpressionWithPattern:@"最多(?:可|能)?(?:得|领|获得|获取|拿)?\\s*(\\d{1,4})\\s*(?:g|G|克|能量)" options:0 error:nil];
+        rePer = [NSRegularExpression regularExpressionWithPattern:@"每[^，,。;；\\n]{0,12}?得\\s*(\\d{1,4})\\s*(?:g|G|克|能量)" options:0 error:nil];
+        reTimes = [NSRegularExpression regularExpressionWithPattern:@"最多(?:可|能)?(?:转|玩|参与|领取|完成)?\\s*(\\d{1,2})\\s*(?:圈|次)" options:0 error:nil];
+    });
+    NSRange full = NSMakeRange(0, text.length);
+    NSTextCheckingResult *mt = [reTotal firstMatchInString:text options:0 range:full];
+    NSTextCheckingResult *mp = [rePer firstMatchInString:text options:0 range:full];
+    if (mt && mp && mt.numberOfRanges > 1 && mp.numberOfRanges > 1) {
+        NSInteger total = [[text substringWithRange:[mt rangeAtIndex:1]] integerValue];
+        NSInteger per = [[text substringWithRange:[mp rangeAtIndex:1]] integerValue];
+        if (total > 0 && per > 0 && total > per) {
+            NSInteger n = total / per;
+            if (n >= 2 && n <= 20) return MIN(n, 10);
+        }
+    }
+    if ([text containsString:@"最多"] && [text containsString:@"每"]) {
+        NSTextCheckingResult *mTimes = [reTimes firstMatchInString:text options:0 range:full];
+        if (mTimes && mTimes.numberOfRanges > 1) {
+            NSInteger n = [[text substringWithRange:[mTimes rangeAtIndex:1]] integerValue];
+            if (n >= 2 && n <= 20) return MIN(n, 10);
+        }
+    }
+    return 0;
 }
 
 static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *bizInfo, NSString *taskTitle) {
@@ -10380,16 +10474,16 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                                 shouldLogClaimSuccess = YES;
                             }
                         }
-                        if (isRightsSuccess) {
-                            [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
-                        }
+                        // v6.9.50: 领取成功即视为推进——清重试计数与冷却（多圈任务每圈都是合法成功，不能被 3 次重试熔断）
+                        [gVitalityTaskRetryCounts removeObjectForKey:resolvedKey];
+                        afClearTaskCooldown6950(resolvedKey);
                         saveDailyTaskCache();
                     }
                     if (afStopRepeat6920) {
                         [self recordStage:[NSString stringWithFormat:@"芭芭农场：任务“%@”连续领取 %ld 次后服务端状态未变，今日跳过避免重复刷屏", (gCurrentExecutingTaskTitle ?: @""), (long)afRepeatCnt6920]];
                     }
                     if (shouldLogClaimSuccess) {
-                        NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励"))))));
+                        NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : (([resolvedKey containsString:@"LEYUAN"] || [resolvedKey containsString:@"ANTFOREST_COMMON"] || [resolvedKey containsString:@"ANTFOREST_GAME"]) ? @"绿洲乐园" : ([resolvedKey containsString:@"acc_task"] ? @"阶梯大奖" : @"领奖励")))))));
                         if (isRightsSuccess) {
                             NSDictionary *tcVO = [data[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? data[@"taskConfigResultVO"] : ([args[@"taskConfigResultVO"] isKindOfClass:NSDictionary.class] ? args[@"taskConfigResultVO"] : nil);
                             NSString *awardType = tcVO[@"awardType"] ?: @"";
@@ -10493,7 +10587,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 // 旧版 antiep RPC 对导流/浏览/淘宝类任务不支持直接调用属于正常回包，已被 OpenGreen 覆盖，严禁误将任务加入失败黑名单
                 return;
             }
-            NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : @"领奖励")))));
+            NSString *moduleTag = ([resolvedKey containsString:@"FARM"] || [resolvedKey containsString:@"ORCHARD"]) ? @"芭芭农场" : (([resolvedKey containsString:@"DRAW"] || [resolvedKey containsString:@"LOTTERY"]) ? @"森林寻宝" : (([resolvedKey containsString:@"MONOPOLY"] || [resolvedKey containsString:@"HSDWY"]) ? @"新版保护地" : ([resolvedKey containsString:@"AIFISH"] ? @"AI摸鱼" : (([resolvedKey containsString:@"RESCUE"] || [resolvedKey containsString:@"OCEAN"]) ? @"神奇海洋" : (([resolvedKey containsString:@"ANTDODO"] || [resolvedKey containsString:@"DODO"]) ? @"神奇物种" : (([resolvedKey containsString:@"LEYUAN"] || [resolvedKey containsString:@"ANTFOREST_COMMON"] || [resolvedKey containsString:@"ANTFOREST_GAME"]) ? @"绿洲乐园" : @"领奖励"))))));
             BOOL alreadyFailed = NO;
             if (resolvedKey.length) {
                 @synchronized(self) {
@@ -10796,8 +10890,12 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (awardCount <= 0) awardCount = [t[@"awardCount"] integerValue];
             if (awardCount <= 0) awardCount = [baseInfo[@"awardCount"] integerValue];
             
+            // v6.9.50: 多圈任务（如「每转 1 圈得 10g 能量，最多可得 60g 能量」）识别圈数上限
+            NSInteger roundLimit6950 = (rightsTimesLimit <= 1) ? afMultiRoundLimitFromText6950(afTaskRuleText6950(baseInfo, bizInfo, taskTitle)) : 0;
+            NSInteger dailyExecs6950 = [gDailyTaskExecCounts[taskKey] integerValue];
+            BOOL roundDone6950 = (roundLimit6950 > 1) && (rightsTimes >= roundLimit6950 || [taskStatus isEqualToString:@"RECEIVED"] || dailyExecs6950 >= roundLimit6950);
             // 优先评估多阶段任务未完成状态
-            BOOL isMultiIncomplete = isMultiStageIncompleteTask(taskTitle, taskProgress, taskRequire) || isMultiStageTaskFromDict(t, baseInfo, bizInfo);
+            BOOL isMultiIncomplete = isMultiStageIncompleteTask(taskTitle, taskProgress, taskRequire) || isMultiStageTaskFromDict(t, baseInfo, bizInfo) || (roundLimit6950 > 1 && !roundDone6950);
             // v6.9.24 ②: 记录本任务当前服务端阶段指纹（仅内存，不参与任何发包参数）
             NSString *fpKey6924 = afStageFpKey6924(taskTitle, sceneCode);
             NSString *fpVal6924 = afStageFingerprint6924(taskTitle, rightsTimes, alreadyReceive, rightsTimesLimit,
@@ -10853,7 +10951,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             BOOL isAllFinished = !hasPendingAward && !isMultiIncomplete && (
                 ([taskStatus isEqualToString:@"RECEIVED"] && (rightsTimesLimit <= 0 || rightsTimes >= rightsTimesLimit)) ||
                 isCountLimitReached ||
-                isAwardAmountReached
+                isAwardAmountReached ||
+                roundDone6950
             );
             if (isAllFinished) {
                 @synchronized(self) {
@@ -10927,9 +11026,10 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 continue;
             }
             
-            // 针对失败任务，坚决跳过，杜绝重复排队重试导致死循环
-            if ([gDailyFailedTasks containsObject:taskKey]) {
-                if (leyuanTasks && [leyuanTasks containsObject:t]) {
+            // 针对失败任务/冷却中的任务，坚决跳过，杜绝重复排队重试导致死循环
+            // v6.9.50: 冷却中（10 分钟）暂不排队、也不计入「需手动交互已跳过」，到期自动恢复尝试
+            if ([gDailyFailedTasks containsObject:taskKey] || afTaskCoolingDown6950(taskKey)) {
+                if ([gDailyFailedTasks containsObject:taskKey] && leyuanTasks && [leyuanTasks containsObject:t]) {
                     leyuanSkippedCount++;
                 }
                 continue;
@@ -11013,19 +11113,30 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             // 跨轮次硬性每日执行上限熔断（封顶 effectiveLimit <= 10，杜绝服务端下发高配额任务无限刷屏）
             NSInteger dailyExecs = [gDailyTaskExecCounts[taskKey] integerValue];
             NSInteger effectiveLimit = (rightsTimesLimit > 0) ? MIN(rightsTimesLimit, 10) : 1;
-            NSInteger maxDailyExecs = (effectiveLimit > 1) ? (effectiveLimit + 2) : 3;
+            // v6.9.50: 多圈任务按文案解析出的圈数上限（如 6 圈）计算每日上限 = 圈数 + 2
+            if (roundLimit6950 > effectiveLimit) effectiveLimit = MIN(roundLimit6950, 10);
+            NSInteger maxDailyExecs = (effectiveLimit > 1) ? (effectiveLimit + 2) : 4;
             if (dailyExecs >= maxDailyExecs) {
                 @synchronized(self) {
-                    if (![gDailyFailedTasks containsObject:taskKey]) {
+                    if (roundLimit6950 > 1) {
+                        // 多圈任务已打满今日圈数上限 → 记为今日已完成，不再报「需手动交互」
+                        [gDailyCompletedTasks addObject:taskKey];
+                        [gDailyFailedTasks removeObject:taskKey];
+                    } else if (![gDailyFailedTasks containsObject:taskKey]) {
                         [gDailyFailedTasks addObject:taskKey];
-                        saveDailyTaskCache();
                     }
+                    saveDailyTaskCache();
+                }
+                if (roundLimit6950 > 1) {
+                    if (!isAccOrParentStat && !isFarmIgnoredScene) sceneDoneCount++;
+                    if (modKey6551.length) moduleDone6551[modKey6551] = @(moduleDone6551[modKey6551].integerValue + 1);
+                    if (leyuanTasks && [leyuanTasks containsObject:t]) leyuanDoneCount++;
                 }
                 continue;
             }
 
             // 进度感知防死循环熔断：仅当多轮任务真实推进了 rightsTimes（如 0/6 -> 1/6 -> 2/6）才清零重试计数；
-            // 若连续尝试无进度，无论 rightsTimesLimit 多大均在 maxRetries=3 内立即熔断
+            // 若连续尝试无进度，无论 rightsTimesLimit 多大均在 maxRetries 内进入冷却
             @synchronized(self) {
                 if (!gLastTaskRightsTimes) gLastTaskRightsTimes = [NSMutableDictionary dictionary];
                 NSNumber *prevRightsNum = gLastTaskRightsTimes[taskKey];
@@ -11037,29 +11148,39 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 }
             }
             NSInteger vRetries = [gVitalityTaskRetryCounts[taskKey] integerValue];
-            NSInteger maxRetries = (rightsTimesLimit > 1 || hasPendingAward) ? 3 : 2;
-            if (vRetries >= maxRetries || [gDailyFailedTasks containsObject:taskKey]) {
+            NSInteger maxRetries = (rightsTimesLimit > 1 || hasPendingAward || roundLimit6950 > 1) ? 3 : 2;
+            NSString *retryModuleTag6950 = @"森林寻宝/任务中心";
+            if ([sceneCode containsString:@"AIFISH"]) {
+                retryModuleTag6950 = @"AI摸鱼";
+            } else if ([sceneCode containsString:@"OCEAN"] || [sceneCode containsString:@"RESCUE"]) {
+                retryModuleTag6950 = @"神奇海洋";
+            } else if ([sceneCode containsString:@"FARM"] || [sceneCode containsString:@"ORCHARD"] || [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] || [sceneCode hasPrefix:@"BABA_"]) {
+                retryModuleTag6950 = @"芭芭农场";
+            } else if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) {
+                retryModuleTag6950 = @"神奇物种";
+            } else if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) {
+                retryModuleTag6950 = @"新版保护地";
+            } else if ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"GAME"] || [sceneCode containsString:@"COMMON"]) {
+                retryModuleTag6950 = @"绿洲乐园";
+            }
+            if ([gDailyFailedTasks containsObject:taskKey]) {
+                // 明确服务端不支持 RPC / 需端内手动交互（400000040 等）→ 维持当日跳过，避免死循环发包
+                [self recordStage:[NSString stringWithFormat:@"%@：任务 [%@] 连续多次尝试未成功，判定需端内手动交互，跳过本轮", retryModuleTag6950, taskTitle]];
+                continue;
+            }
+            if (vRetries >= maxRetries) {
+                // v6.9.50: 重试耗尽不再写入当日失败表整天封死，改为 10 分钟短冷却 + 清零重试计数，冷却后自动再试
                 @synchronized(self) {
-                    if (![gDailyFailedTasks containsObject:taskKey]) {
-                        [gDailyFailedTasks addObject:taskKey];
-                        saveDailyTaskCache();
-                    }
+                    afSetTaskCooldown6950(taskKey, kAFTaskRetryCooldownSec6950);
+                    gVitalityTaskRetryCounts[taskKey] = @0;
+                    if (!gTaskCooldownLogAt6950) gTaskCooldownLogAt6950 = [NSMutableDictionary dictionary];
                 }
-                NSString *moduleTag = @"森林寻宝/任务中心";
-                if ([sceneCode containsString:@"AIFISH"]) {
-                    moduleTag = @"AI摸鱼";
-                } else if ([sceneCode containsString:@"OCEAN"] || [sceneCode containsString:@"RESCUE"]) {
-                    moduleTag = @"神奇海洋";
-                } else if ([sceneCode containsString:@"FARM"] || [sceneCode containsString:@"ORCHARD"] || [sceneCode isEqualToString:@"10021"] || [sceneCode isEqualToString:@"3646"] || [sceneCode hasPrefix:@"BABA_"]) {
-                    moduleTag = @"芭芭农场";
-                } else if ([sceneCode containsString:@"ANTDODO"] || [sceneCode containsString:@"DODO"]) {
-                    moduleTag = @"神奇物种";
-                } else if ([sceneCode containsString:@"MONOPOLY"] || [sceneCode containsString:@"HSDWY"]) {
-                    moduleTag = @"新版保护地";
-                } else if ([sceneCode containsString:@"LEYUAN"] || [sceneCode containsString:@"GAME"] || [sceneCode containsString:@"COMMON"]) {
-                    moduleTag = @"绿洲乐园";
+                NSTimeInterval nowCD6950 = [[NSDate date] timeIntervalSince1970];
+                NSNumber *lastCDLog6950 = gTaskCooldownLogAt6950[taskKey];
+                if (!lastCDLog6950 || nowCD6950 - lastCDLog6950.doubleValue > 90.0) {
+                    @synchronized(self) { gTaskCooldownLogAt6950[taskKey] = @(nowCD6950); }
+                    [self recordStage:[NSString stringWithFormat:@"%@：任务“%@”本轮连续 %ld 次未推进，暂停 10 分钟后自动重试（不写入今日失败）", retryModuleTag6950, taskTitle, (long)maxRetries]];
                 }
-                [self recordStage:[NSString stringWithFormat:@"%@：任务 [%@] 连续多次尝试未成功，判定需端内手动交互，跳过本轮", moduleTag, taskTitle]];
                 continue;
             }
             
@@ -11196,6 +11317,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     @"caQuotaId": caQuotaId ?: @""
                 }];
             } else if (hasPendingAward) {
+                @synchronized(self) {
+                    gDailyTaskExecCounts[taskKey] = @([gDailyTaskExecCounts[taskKey] integerValue] + 1);
+                }
                 [newlyParsedTasks addObject:@{
                     @"action": @"receive",
                     @"taskType": taskType,
@@ -11541,7 +11665,24 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
             if (!self.enableAutoOceanTasks) continue;
             
             NSString *taskKey = [NSString stringWithFormat:@"%@:%@", sceneCode, taskType];
-            BOOL isMultiIncomplete = isMultiStageIncompleteTask(taskTitle, 0, 0) || isMultiStageTaskFromDict(t, nil, bizInfo);
+            NSDictionary *rights = [t[@"taskRights"] isKindOfClass:NSDictionary.class] ? t[@"taskRights"] : nil;
+            NSInteger alreadyReceive = [rights[@"alreadyReceiveAwardCount"] integerValue];
+            NSInteger rightsTimesLimit = [rights[@"rightsTimesLimit"] integerValue];
+            NSInteger rightsTimes = [rights[@"rightsTimes"] integerValue];
+            if (rightsTimesLimit <= 0) rightsTimesLimit = [t[@"rightsTimesLimit"] integerValue];
+            if (rightsTimes <= 0) rightsTimes = [t[@"rightsTimes"] integerValue];
+            if (alreadyReceive <= 0) {
+                id ext = t[@"extend"];
+                if ([ext isKindOfClass:NSString.class] && [ext containsString:@"alreadyReceiveAwardCount"]) {
+                    NSDictionary *ed = [NSJSONSerialization JSONObjectWithData:[ext dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+                    alreadyReceive = [ed[@"alreadyReceiveAwardCount"] integerValue];
+                }
+            }
+            // v6.9.50: 多圈任务从文案解析圈数上限（如「每转 1 圈得 10g，最多可得 60g」→ 6 圈）
+            NSInteger roundLimit6950 = (rightsTimesLimit <= 1) ? afMultiRoundLimitFromText6950([NSString stringWithFormat:@"%@ %@", taskTitle ?: @"", taskDesc ?: @""]) : 0;
+            NSInteger dailyExecs6950 = [gDailyTaskExecCounts[taskKey] integerValue];
+            BOOL roundDone6950 = (roundLimit6950 > 1) && (rightsTimes >= roundLimit6950 || [taskStatus isEqualToString:@"RECEIVED"] || dailyExecs6950 >= roundLimit6950);
+            BOOL isMultiIncomplete = isMultiStageIncompleteTask(taskTitle, 0, 0) || isMultiStageTaskFromDict(t, nil, bizInfo) || (roundLimit6950 > 1 && !roundDone6950);
             
             BOOL canClaim = [taskStatus isEqualToString:@"FINISHED"] ||
                             [taskStatus isEqualToString:@"CAN_RECEIVE"] ||
@@ -11555,6 +11696,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     if ([gDailyFailedTasks containsObject:taskKey]) {
                         [gDailyFailedTasks removeObject:taskKey];
                     }
+                    afClearTaskCooldown6950(taskKey);
+                    [gVitalityTaskRetryCounts removeObjectForKey:taskKey];
                     saveDailyTaskCache();
                 }
                 [tasksToQueue addObject:@{
@@ -11569,20 +11712,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 continue;
             }
             
-            NSDictionary *rights = [t[@"taskRights"] isKindOfClass:NSDictionary.class] ? t[@"taskRights"] : nil;
-            NSInteger alreadyReceive = [rights[@"alreadyReceiveAwardCount"] integerValue];
-            NSInteger rightsTimesLimit = [rights[@"rightsTimesLimit"] integerValue];
-            NSInteger rightsTimes = [rights[@"rightsTimes"] integerValue];
-            if (rightsTimesLimit <= 0) rightsTimesLimit = [t[@"rightsTimesLimit"] integerValue];
-            if (rightsTimes <= 0) rightsTimes = [t[@"rightsTimes"] integerValue];
-            if (alreadyReceive <= 0) {
-                id ext = t[@"extend"];
-                if ([ext isKindOfClass:NSString.class] && [ext containsString:@"alreadyReceiveAwardCount"]) {
-                    NSDictionary *ed = [NSJSONSerialization JSONObjectWithData:[ext dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-                    alreadyReceive = [ed[@"alreadyReceiveAwardCount"] integerValue];
-                }
-            }
-            BOOL isDoneAll = !isMultiIncomplete && ([taskStatus isEqualToString:@"RECEIVED"] || (rightsTimesLimit > 0 && rightsTimes >= rightsTimesLimit));
+            BOOL isDoneAll = roundDone6950 || (!isMultiIncomplete && ([taskStatus isEqualToString:@"RECEIVED"] || (rightsTimesLimit > 0 && rightsTimes >= rightsTimesLimit)));
             if (isDoneAll) {
                 oceanDoneCount++;
                 @synchronized(self) {
@@ -11600,10 +11730,44 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                     }
                 }
             }
-            if ([gDailyFailedTasks containsObject:taskKey]) {
+            if ([gDailyFailedTasks containsObject:taskKey] || afTaskCoolingDown6950(taskKey)) {
                 continue;
             }
             if ([gDailyCompletedTasks containsObject:taskKey] && !isMultiIncomplete) {
+                continue;
+            }
+            
+            // v6.9.50: 与主任务中心同口径——每日执行硬上限 + 重试耗尽 10 分钟短冷却（不再整天封死）
+            NSInteger oceanEffLimit6950 = (rightsTimesLimit > 0) ? MIN(rightsTimesLimit, 10) : 1;
+            if (roundLimit6950 > oceanEffLimit6950) oceanEffLimit6950 = MIN(roundLimit6950, 10);
+            NSInteger oceanMaxDaily6950 = (oceanEffLimit6950 > 1) ? (oceanEffLimit6950 + 2) : 4;
+            if (dailyExecs6950 >= oceanMaxDaily6950) {
+                @synchronized(self) {
+                    if (roundLimit6950 > 1) {
+                        [gDailyCompletedTasks addObject:taskKey];
+                        [gDailyFailedTasks removeObject:taskKey];
+                    } else if (![gDailyFailedTasks containsObject:taskKey]) {
+                        [gDailyFailedTasks addObject:taskKey];
+                    }
+                    saveDailyTaskCache();
+                }
+                if (roundLimit6950 > 1) oceanDoneCount++;
+                continue;
+            }
+            NSInteger oceanRetries6950 = [gVitalityTaskRetryCounts[taskKey] integerValue];
+            NSInteger oceanMaxRetries6950 = (rightsTimesLimit > 1 || roundLimit6950 > 1) ? 3 : 2;
+            if (oceanRetries6950 >= oceanMaxRetries6950) {
+                @synchronized(self) {
+                    afSetTaskCooldown6950(taskKey, kAFTaskRetryCooldownSec6950);
+                    gVitalityTaskRetryCounts[taskKey] = @0;
+                    if (!gTaskCooldownLogAt6950) gTaskCooldownLogAt6950 = [NSMutableDictionary dictionary];
+                }
+                NSTimeInterval nowOCD6950 = [[NSDate date] timeIntervalSince1970];
+                NSNumber *lastOCD6950 = gTaskCooldownLogAt6950[taskKey];
+                if (!lastOCD6950 || nowOCD6950 - lastOCD6950.doubleValue > 90.0) {
+                    @synchronized(self) { gTaskCooldownLogAt6950[taskKey] = @(nowOCD6950); }
+                    [self recordStage:[NSString stringWithFormat:@"神奇海洋：任务“%@”本轮未推进，暂停 10 分钟后自动重试（不写入今日失败）", taskTitle]];
+                }
                 continue;
             }
             
@@ -11611,6 +11775,9 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 if ([taskTitle containsString:@"答题"] || [taskType.lowercaseString containsString:@"dati"]) {
                     [self triggerOceanDailyQuizWithForce:YES];
                 } else if (isSafeOceanTask(taskType, taskTitle)) {
+                    @synchronized(self) {
+                        gDailyTaskExecCounts[taskKey] = @([gDailyTaskExecCounts[taskKey] integerValue] + 1);
+                    }
                     NSInteger browseSec = extractTaskBrowseSeconds(t, bizInfo, taskTitle);
                     if (browseSec > 0) {
                         NSString *jumpUrl = bizInfo[@"targetUrl"] ?: bizInfo[@"jumpUrl"] ?: @"";
@@ -12754,6 +12921,8 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         gDailyTaskDate = nil;                 // 活力任务每日缓存（触发 checkDailyTaskCacheIfNeeded 重读新号 key）
         gDailyCompletedTasks = nil;
         gDailyFailedTasks = nil;
+        gTaskCooldownUntil6950 = nil;          // v6.9.50: 切号清空短冷却
+        gTaskCooldownLogAt6950 = nil;
         sEcoLifeDoneDate = nil;               // 光盘每日完成
         sEcoLifeNoPhotoLoggedDate = nil;
         sEcoLifeAlreadyDoneLoggedDate = nil;
@@ -19581,12 +19750,15 @@ static BOOL oceanPlanLoggedThisRound = NO;
                     [steps addObject:^{
                         [self queryVitalityTaskListWithForce:YES];
                         [self claimVitalityStageAwardsIfNeeded];
+                        // v6.9.50: 绿洲开关解耦后，1V1 能量挑战每日奖励检查不能只挂在绿洲步骤里
+                        if (!self.enableAutoLeyuanTasks) [self runBackgroundPvpRewardCheckWithForce:YES];
                     }];
                 } else {
                     [steps addObject:^{
                         if (sSerialRoutineHadWork) {
                             [self claimVitalityStageAwardsIfNeeded];
                         }
+                        if (!self.enableAutoLeyuanTasks) [self runBackgroundPvpRewardCheckWithForce:YES];
                     }];
                 }
                 [stepKeys addObject:@"rewardFinal"];
@@ -24670,7 +24842,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.49"
+#define AF_PLUGIN_VERSION @"6.9.50"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
