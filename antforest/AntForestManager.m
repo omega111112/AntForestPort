@@ -41,6 +41,10 @@ void AFDiagNSLog6943(NSString *fmt, ...);
 - (BOOL)afBookReadSeedOpenAllowedNow6949;
 - (void)afBookReadReloginPageIfAllowed6949;
 @end
+// v6.9.51: 签到统一发送入口（实现在主实现内，供文件前部/回包多处前向调用）
+@interface AntForestManager (AFSignEnsure6951)
+- (void)afSignEnsurePending6951:(NSString *)signId sceneCode:(NSString *)sceneCode;
+@end
 // v6.9.43: 本轮模块证据（纯展示，定义见文件中部 live 状态区）
 static void afLiveMarkEvidence6943(NSString *stage);
 
@@ -5754,8 +5758,9 @@ static BOOL afStationShouldSkipActions(NSString *stationKey) {
     }
     
     // 1.4 若今日尚未完成签到，主动发送一次默认签到 RPC（双发保障：即使 queryTaskList 回包慢，也能直接签到成功）
+    // v6.9.51: 走签到统一入口（4 秒同参数合并 + 今日已完成即不重复发包）
     if (!isSignedToday) {
-        [self signVitalityTask:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
+        [self afSignEnsurePending6951:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
     }
     
     // 2. 现代任务中心领奖励任务 (ANTFOREST_VITALITY_TASK，携带真实抽屉 extend 与 source，确保首页即可返回并自动领取 +40g/+60g/+100g 阶梯累计奖励)
@@ -7592,6 +7597,30 @@ static NSTimeInterval sLastPvpRewardClaimAt = 0;
     [self claimAllVisibleFarmRewardsOnWebView];
 }
 
+// v6.9.51: 签到统一发送入口——全插件「检测到未签到 → 清误缓存 → 发起签到」只走这一处：
+//   ① 今日已签到（SIGN_TODAY）直接返回，零重复发包；
+//   ② 同一 signId|scene 4 秒内只放行一次，多桥/多路径同刻检测到未签到只发一份（统一去重，替代各处各自计时）；
+//   ③ 未带 signId 时沿用原口径：signVitalityTask 空 signId 只查签到实体再签，绝不盲发空 entityId。
+-(void)afSignEnsurePending6951:(NSString *)signId sceneCode:(NSString *)sceneCode {
+    NSString *scene = sceneCode.length ? sceneCode : @"ANTFOREST_ENERGY_TASK_SIGN";
+    NSString *eid = signId ?: @"";
+    NSString *sig = [NSString stringWithFormat:@"%@|%@", eid, scene];
+    static NSString *sLastSignEnsureSig6951 = nil;
+    static NSTimeInterval sLastSignEnsureAt6951 = 0;
+    initDailyTaskCache();
+    NSTimeInterval now6951 = [[NSDate date] timeIntervalSince1970];
+    @synchronized(self) {
+        if ([gDailyCompletedTasks containsObject:@"SIGN_TODAY"]) return;
+        if (sLastSignEnsureSig6951 && [sLastSignEnsureSig6951 isEqualToString:sig] && now6951 - sLastSignEnsureAt6951 < 4.0) {
+            NSLog(@"[AntForestPort] 签到：4 秒内同参数请求已合并（%@），不重复发包", sig);
+            return;
+        }
+        sLastSignEnsureSig6951 = [sig copy];
+        sLastSignEnsureAt6951 = now6951;
+    }
+    [self signVitalityTask:eid sceneCode:scene];
+}
+
 -(void)signVitalityTask:(NSString *)signId {
     [self signVitalityTask:signId sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
 }
@@ -9071,7 +9100,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                         if (now - sLastSignPromptTime > 5.0) {
                             sLastSignPromptTime = now;
                             [self recordStage:@"领奖励：签到尚未完成，常规任务暂挂起等待签到就绪（保护阶梯奖励）..."];
-                            [self signVitalityTask:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
+                            [self afSignEnsurePending6951:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
                             [self queryVitalityTaskListWithForce:YES];
                         }
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -9091,7 +9120,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                         vitalityTaskRunning = NO;
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                        [self signVitalityTask:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
+                        [self afSignEnsurePending6951:@"" sceneCode:@"ANTFOREST_ENERGY_TASK_SIGN"];
                         [self queryVitalityTaskListWithForce:YES];
                     });
                     return;
@@ -9147,7 +9176,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                 NSString *signScene = [item[@"sceneCode"] isKindOfClass:NSString.class] ? [item[@"sceneCode"] copy] : @"ANTFOREST_ENERGY_TASK_SIGN";
                 if (!signId.length) {
                     [self recordStage:[NSString stringWithFormat:@"%@：正在获取签到实体并执行每日签到...", scenePrefix]];
-                    [self signVitalityTask:@"" sceneCode:signScene];
+                    [self afSignEnsurePending6951:@"" sceneCode:signScene];
                     [self queryVitalityTaskListWithForce:YES];
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                         [self executeNextVitalityTask];
@@ -9155,7 +9184,7 @@ static void silentlyPrefetchTaskUrl(NSString *jumpUrl) {
                     return;
                 }
                 [self recordStage:[NSString stringWithFormat:@"%@：正在完成每日签到...", scenePrefix]];
-                [self signVitalityTask:signId sceneCode:signScene];
+                [self afSignEnsurePending6951:signId sceneCode:signScene];
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     [self executeNextVitalityTask];
                 });
@@ -10568,7 +10597,7 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
                 NSString *eid = [signModel[@"entityId"] isKindOfClass:NSString.class] ? signModel[@"entityId"] : ([signModel[@"signId"] isKindOfClass:NSString.class] ? signModel[@"signId"] : @"");
                 NSString *sc = [signModel[@"sceneCode"] isKindOfClass:NSString.class] ? signModel[@"sceneCode"] : @"ANTFOREST_ENERGY_TASK_SIGN";
                 [self recordStage:@"领奖励：检测到今日尚未签到，正在执行每日能量签到以激活阶梯大奖..."];
-                [self signVitalityTask:eid sceneCode:sc];
+                [self afSignEnsurePending6951:eid sceneCode:sc];
             }
         } else if ([resCode isEqualToString:@"3000"] || [args[@"error"] integerValue] == 3000 || [data[@"error"] integerValue] == 3000 || [args[@"error"] integerValue] == 999) {
             BOOL isLegacyAntiepRpc = [opType hasPrefix:@"com.alipay.antiep."] && ![opType containsString:@"antieptask"];
@@ -11619,6 +11648,25 @@ static NSInteger extractTaskBrowseSeconds(NSDictionary *baseInfo, NSDictionary *
         }
         NSArray *oceanList = [data[@"antOceanTaskVOList"] isKindOfClass:NSArray.class] ? data[@"antOceanTaskVOList"] : nil;
         if (!oceanList.count) return;
+        // v6.9.51: 同负载回包 1 秒合并窗口——同一任务列表会被双桥（森林首页桥/任务桥）各回一次，
+        //   内容完全一致的 1 秒内重复回包直接合并跳过，压低「探测到 N 个任务」与逐条探针刷屏（纯降噪，不改解析/发包）
+        {
+            NSMutableString *oceanSig6951 = [NSMutableString stringWithFormat:@"%lu", (unsigned long)oceanList.count];
+            for (id tSig in oceanList) {
+                if (![tSig isKindOfClass:NSDictionary.class]) continue;
+                NSDictionary *tRights = [tSig[@"taskRights"] isKindOfClass:NSDictionary.class] ? tSig[@"taskRights"] : nil;
+                [oceanSig6951 appendFormat:@"|%@:%@:%@:%@", tSig[@"taskType"] ?: @"", tSig[@"taskStatus"] ?: @"", tRights[@"rightsTimes"] ?: @"", tRights[@"alreadyReceiveAwardCount"] ?: @""];
+            }
+            static NSString *sLastOceanListSig6951 = nil;
+            static NSTimeInterval sLastOceanListSigAt6951 = 0;
+            NSTimeInterval oceanSigNow6951 = [[NSDate date] timeIntervalSince1970];
+            if (sLastOceanListSig6951 && [oceanSig6951 isEqualToString:sLastOceanListSig6951] && oceanSigNow6951 - sLastOceanListSigAt6951 < 1.0) {
+                NSLog(@"[AntForestPort] 神奇海洋：1 秒内相同任务列表回包（%lu 项）已合并跳过", (unsigned long)oceanList.count);
+                return;
+            }
+            sLastOceanListSig6951 = [oceanSig6951 copy];
+            sLastOceanListSigAt6951 = oceanSigNow6951;
+        }
         
         NSLog(@"\n🌊 [神奇海洋·任务探测] ══════════════ 共发现 %lu 个海洋任务 ══════════════", (unsigned long)oceanList.count);
         if (!sSerialRoutineSilentScout) {
@@ -19934,10 +19982,14 @@ static BOOL oceanPlanLoggedThisRound = NO;
             __block NSUInteger sWaitingStepIdx = NSNotFound;
             __block NSTimeInterval sWaitingStepSince = 0;
             __block BOOL anyStepTimedOut = NO;
+            // v6.9.51: 轮询代次——每次进入 runStepAtIndex 自增，本轮所有 1.5s/120s 延时回调只认自己那一代，
+            //   上一代残留的过期回调直接作废，杜绝旧轮询帧在新一步继续推进/重置等待计时（假「等待已 150s」日志）
+            __block NSUInteger sRunLoopGen6951 = 0;
             __weak typeof(self) weakSelf = self;
             runStepAtIndex = ^(NSUInteger idx) {
                 __attribute__((objc_precise_lifetime)) void (^keepStepAlive)(NSUInteger) = runStepAtIndex;
                 (void)keepStepAlive;
+                NSUInteger myGen6951 = ++sRunLoopGen6951;
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (!strongSelf || myRunToken != sSerialRoutineRunToken || ![strongSelf afAutomationBaseGateOpen] || isForestFriendRestricted()) { // v6.5.8 P1: 三件套门禁单一出口
                     if (myRunToken == sSerialRoutineRunToken) {
@@ -19947,6 +19999,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         sSerialNextStepKey6932 = nil; // v6.9.33: 门禁退出同步清活跃/下一步骤键
                         afLiveSetPhase6943(@"已停止");
                     }
+                    sRunLoopGen6951++;
                     runStepAtIndex = nil;
                     return;
                 }
@@ -20001,6 +20054,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         [strongSelf recordStage:[NSString stringWithFormat:@"日常任务：本轮已达总时长预算，收口当前步骤并保留剩余 %lu 步，约 2 分钟后自动接续（第 %ld/2 次接续）",
                             (unsigned long)remain6935, (long)sSerialRoundExtCount6935]];
                         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                            if (myGen6951 != sRunLoopGen6951) return; // v6.9.51: 过期代次的延时帧直接作废
                             if (myRunToken == sSerialRoutineRunToken && runStepAtIndex) runStepAtIndex(idx);
                         });
                         return;
@@ -20180,6 +20234,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                         afLiveSetPhase6943(@"硬上限安全收口");
                     }
                     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        if (myGen6951 != sRunLoopGen6951 || myRunToken != sSerialRoutineRunToken) return; // v6.9.51: runToken+代次双校验
                         if (runStepAtIndex) runStepAtIndex(idx);
                     });
                     return;
@@ -20324,6 +20379,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                             }
                         }
                     }
+                    sRunLoopGen6951++; // v6.9.51: 链结束作废所有在途轮询帧
                     runStepAtIndex = nil;
                     // v6.9.20 ①: 链已结束，清可能残留的在途锁，避免排队手工动作被永久挡住或与遗留队列并发
                     @synchronized(strongSelf) {
@@ -20402,6 +20458,7 @@ static BOOL oceanPlanLoggedThisRound = NO;
                 // v6.9.23: 删掉原 3s 稳定窗直接开闸路径——等待分支每 1.5s 轮询、连续 2 次全空即等价 3s 稳定窗，
                 //   且必须先完成信号到齐才开闸；此处仅按 1.5s 推进等待分支，全链保持单一开闸出口。
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (myGen6951 != sRunLoopGen6951 || myRunToken != sSerialRoutineRunToken) return; // v6.9.51: runToken+代次双校验，旧帧不再推进下一步
                     if (runStepAtIndex) runStepAtIndex(idx + 1);
                 });
             };
@@ -21917,7 +21974,7 @@ static NSString *sAFLogLoadedScope6545 = nil;
                                     if (now - sLastSignAttemptTime > 10.0) {
                                         sLastSignAttemptTime = now;
                                         [self recordStage:@"领奖励：检测到每日能量签到，正在执行签到..."];
-                                        [self signVitalityTask:signId sceneCode:sceneCode];
+                                        [self afSignEnsurePending6951:signId sceneCode:sceneCode];
                                     }
                                 }
                             }
@@ -24842,7 +24899,7 @@ static NSDictionary *parseAntVillageBizInfo(id rawBizInfo) {
 //   Release（版本号/发布时间/更新说明/跳转链接，各自 afIsVersionNewer 独立判断，一方 404/限流
 //   不影响另一方）。afIsVersionNewer 已兼容 v/V 前缀与多段版本号比较，纯展示/联网检查，
 //   不触碰任何发包判据、成功判据、门禁、去重与风控。
-#define AF_PLUGIN_VERSION @"6.9.50"
+#define AF_PLUGIN_VERSION @"6.9.51"
 #define AF_GITHUB_LATEST_RELEASE_API @"https://api.github.com/repos/omega111112/AntForestPort/releases/latest"
 #define AF_GITHUB_RELEASES_PAGE @"https://github.com/omega111112/AntForestPort/releases/latest"
 #define AF_ZHIYAO_LATEST_RELEASE_API @"https://api.github.com/repos/linjianyi1998/AntForest-ZhiYao/releases/latest"
